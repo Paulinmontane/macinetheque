@@ -25,6 +25,12 @@ export const state = {
   v2: false,
   // Migration V3 (supabase/migration_v3.sql) : durées, acteurs, récaps, réglages.
   v3: false,
+  // Migration V4 (supabase/migration_v4.sql) : admin, amis, listes, badges, sauvegardes…
+  v4: false,
+  isAdmin: false,
+  profile: null, // pseudo + choix de partage avec les amis (V4)
+  prefs: {}, // objectif de l'année, notifications… (V4)
+  badges: new Map(), // badge → date d'obtention (V4)
   recaps: new Map(), // « kind:période » → { kind, period, signature, seen_at, generated_at }
   settings: null, // réglages enregistrés (thème) ou null
   loaded: false,
@@ -78,7 +84,7 @@ async function fetchAll(table, orderColumn) {
 /** Charge toutes les données de l'utilisateur connecté. */
 export async function loadAll(user) {
   state.user = user;
-  const [items, ratings, watchlist, probe, probe3] = await Promise.all([
+  const [items, ratings, watchlist, probe, probe3, probe4] = await Promise.all([
     fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'),
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
@@ -91,6 +97,12 @@ export async function loadAll(user) {
       sb.from('recaps').select('kind, period, signature, seen_at, generated_at'),
       sb.from('user_settings').select('theme, updated_at').maybeSingle(),
     ]),
+    // … et celles de la migration V4 (profil, préférences, badges) ?
+    Promise.all([
+      sb.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
+      sb.from('user_settings').select('prefs').maybeSingle(),
+      sb.from('user_badges').select('badge, earned_at'),
+    ]),
   ]);
   state.items = new Map(items.map((item) => [item.id, item]));
   state.ratings = ratings;
@@ -100,6 +112,12 @@ export async function loadAll(user) {
   state.v3 = state.v2 && probe3.every((result) => !result.error);
   state.recaps = new Map((state.v3 ? probe3[1].data : []).map((row) => [`${row.kind}:${row.period}`, row]));
   state.settings = state.v3 ? probe3[2].data : null;
+  state.v4 = state.v3 && probe4.every((result) => !result.error);
+  state.profile = state.v4 ? probe4[0].data : null;
+  state.prefs = (state.v4 && probe4[1].data?.prefs) || {};
+  state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
+  // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer)
+  state.isAdmin = user.app_metadata?.role === 'admin';
   state.loaded = true;
   emit();
 }
@@ -338,7 +356,7 @@ export const importViewings = serial(async (itemData, rows) => {
   // un film vu sort de la liste « à voir »
   if (item.type === 'film' && state.watchlist.has(item.id)) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
-  return { item, added: fresh.length, dated: toDate.length };
+  return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: toDate.length };
 });
 
 export const addToWatchlist = serial(async (itemData) => {
@@ -509,4 +527,32 @@ export async function saveSettings(theme) {
     { onConflict: 'user_id' },
   ).select('theme, updated_at').single());
   state.settings = row;
+}
+
+// ---------------------------------------------------------------------------
+//  Compteurs anonymes du site (V4) : visites, connexions, imports.
+//  Rien de détaillé : un compteur par jour. Sans effet tant que la
+//  migration V4 n'est pas collée.
+// ---------------------------------------------------------------------------
+export function trackEvent(kind) {
+  if (!state.v4 || !state.user) return;
+  sb.rpc('track_event', { kind }).then(() => {}, () => {});
+}
+
+/** Erreur technique anonyme (page, message, navigateur), 10 au plus par visite. */
+let errorsSent = 0;
+export function logError(message) {
+  if (state.loaded && !state.v4) return;
+  if (errorsSent >= 10 || /abort/i.test(String(message))) return; // une recherche annulée n'est pas une erreur
+  errorsSent += 1;
+  sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});
+}
+
+/** Enregistre les préférences (objectif de l'année, notifications…). */
+export async function savePrefs(patch) {
+  state.prefs = { ...state.prefs, ...patch };
+  if (!state.v4) return state.prefs;
+  check(await sb.from('user_settings').upsert({ user_id: state.user.id, prefs: state.prefs }, { onConflict: 'user_id' }).select().single());
+  emit();
+  return state.prefs;
 }

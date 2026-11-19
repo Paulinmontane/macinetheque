@@ -1,0 +1,45 @@
+{
+  "request": {
+    "id": "DPR-123",
+    "type": "access"
+  },
+  "data": {
+    "profiles": [
+      {
+        "name": "Principal",
+        "viewingActivity": [
+          {
+            "contentTitle": "Andor",
+            "viewedOn": "2025-05-02",
+            "contentType": "Series",
+            "episode": "S2:E1"
+          },
+          {
+            "contentTitle": "Coco",
+            "viewedOn": "2025-04-28",
+            "contentType": "Movie",
+            "episode": ""
+          },
+          {
+            "contentTitle": "The Mandalorian",
+            "viewedOn": "2025-04-20",
+            "contentType": "Series",
+            "episode": "S1:E1"
+          },
+          {
+            "contentTitle": "Encanto",
+            "viewedOn": "2025-04-12",
+            "contentType": "Movie",
+            "episode": ""
+          },
+          {
+            "contentTitle": "Toy Story",
+            "viewedOn": "2025-04-01",
+            "contentType": "Movie",
+            "episode": ""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -18,7 +18,9 @@ export function authMessage(error) {
   if (code === 'same_password' || /different from the old/i.test(text)) return 'Le nouveau mot de passe doit être différent de l’ancien.';
   if (/rate limit|only request this after|too many requests/i.test(text) || error?.status === 429) return 'Trop de tentatives. Patiente une minute avant de réessayer (les emails gratuits sont limités).';
   if (/not authorized|email address .* invalid|invalid.*email/i.test(text)) return 'Cette adresse email n’est pas acceptée. Vérifie-la (voir le README, partie « emails »).';
-  if (/expired|invalid.*link|otp/i.test(text)) return 'Ce lien n’est plus valable. Redemande un email.';
+  if (code === 'otp_expired' || /token has expired|expired/i.test(text)) return 'Ce code a expiré (il est valable 15 minutes). Touche « Renvoyer un code ».';
+  if (/invalid.*(token|otp)|token.*invalid|otp/i.test(text)) return 'Code incorrect. Vérifie les 6 chiffres reçus par email.';
+  if (/invalid.*link/i.test(text)) return 'Ce lien n’est plus valable. Redemande un email.';
   if (/failed to fetch|network|load failed/i.test(text)) return 'Connexion impossible. Vérifie ta connexion internet.';
   if (/signups? not allowed|disabled/i.test(text)) return 'Les inscriptions sont désactivées sur ce site.';
   return text || 'Une erreur est survenue. Réessaie.';
@@ -30,6 +32,13 @@ export function authMessage(error) {
 //  pré-remplir la connexion et à aider en cas d'« email oublié ».
 // ---------------------------------------------------------------------------
 const EMAILS_KEY = 'macinetheque:emails';
+
+/**
+ * Réinitialisation par code en cours : pendant ce temps, app.js n'ouvre pas
+ * le site (la vérification du code connecte déjà le compte, mais le nouveau
+ * mot de passe n'est pas encore choisi). `done` est appelée à la fin.
+ */
+export const codeReset = { active: false, done: null };
 
 export function knownEmails() {
   try { return JSON.parse(localStorage.getItem(EMAILS_KEY) || '[]').filter((e) => typeof e === 'string'); } catch { return []; }
@@ -81,7 +90,7 @@ function renderForgotEmail(root, { onPick }) {
  *   mode  : 'login' | 'signup' | 'forgot' | 'reset' | 'email' (email oublié)
  *   notice: message d'information à afficher en haut (facultatif)
  */
-export function renderAuth(root, { mode = 'login', notice = null, onRecovered = null, email: prefill = null } = {}) {
+export function renderAuth(root, { mode = 'login', notice = null, onRecovered = null, email: prefill = null, autoSend = false } = {}) {
   if (mode === 'email') {
     renderForgotEmail(root, { onPick: (address) => renderAuth(root, { mode: 'login', email: address }) });
     return;
@@ -89,7 +98,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
   const titles = {
     login: ['Connexion', 'Retrouve ta collection de films et de séries.'],
     signup: ['Créer un compte', 'Quelques secondes suffisent pour commencer à noter.'],
-    forgot: ['Mot de passe oublié', 'Indique ton email : tu recevras un lien pour en choisir un nouveau.'],
+    forgot: ['Mot de passe oublié', 'Tu reçois un code à 6 chiffres par email, tu le tapes ici avec ton nouveau mot de passe, et c’est fini.'],
     reset: ['Nouveau mot de passe', 'Choisis ton nouveau mot de passe.'],
   };
   const [title, subtitle] = titles[mode];
@@ -117,17 +126,31 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
   const confirm = needsConfirm
     ? passwordField({ id: 'auth-password-confirm', label: 'Confirmer le mot de passe', autocomplete: 'new-password', placeholder: 'Le même mot de passe' })
     : null;
-  const submitLabels = { login: 'Se connecter', signup: 'Créer mon compte', forgot: 'Recevoir le lien', reset: 'Enregistrer le mot de passe' };
+  const submitLabels = { login: 'Se connecter', signup: 'Créer mon compte', forgot: 'Recevoir le code', reset: 'Enregistrer le mot de passe' };
   const submit = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, submitLabels[mode]);
   // Le bouton reste désactivé tant que les deux mots de passe ne sont pas identiques.
   const passwordsMatch = needsConfirm
     ? linkConfirmation({ password, confirm: confirm.input, hint: confirm.hint, submit })
     : () => true;
 
+  // « Mot de passe incorrect — Réinitialiser en 30 secondes », sous le champ
+  const wrong = h('p', { class: 'auth__wrong', hidden: true, role: 'alert' }, 'Mot de passe incorrect — ',
+    h('button', { class: 'link', type: 'button', onClick: () => renderAuth(root, { mode: 'forgot', email: email.value.trim(), autoSend: true }) }, 'Réinitialiser en 30 secondes'));
+  password.addEventListener('input', () => { wrong.hidden = true; });
+
+  /** Envoie le code et passe à l'écran « code + nouveau mot de passe ». */
+  async function sendCode(address) {
+    if (!address) { show('Indique ton adresse email.'); return; }
+    const { error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL });
+    if (error) throw error;
+    renderCodeStep(root, address);
+  }
+
   const form = h('form', { class: 'form', novalidate: false },
     message,
     mode !== 'reset' && h('label', { class: 'field', for: 'auth-email' }, h('span', { class: 'field__label' }, 'Email'), email),
     mode !== 'forgot' && pass.field,
+    mode === 'login' && wrong,
     confirm && confirm.field,
     submit);
 
@@ -140,7 +163,16 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
     try {
       if (mode === 'login') {
         const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value });
-        if (error) throw error;
+        if (error) {
+          // mauvais mot de passe : le raccourci vers la réinitialisation, juste sous le champ
+          if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) {
+            message.hidden = true;
+            wrong.hidden = false;
+            password.select();
+            return;
+          }
+          throw error;
+        }
         // la suite (chargement des données) est déclenchée par onAuthStateChange dans app.js
       } else if (mode === 'signup') {
         const { data, error } = await sb.auth.signUp({
@@ -154,10 +186,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
             `Presque fini ! Un email de confirmation vient d’être envoyé à ${email.value.trim()}. Clique sur le lien qu’il contient pour activer ton compte (pense à regarder dans les indésirables).`));
         }
       } else if (mode === 'forgot') {
-        const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: SITE_URL });
-        if (error) throw error;
-        form.replaceChildren(h('p', { class: 'form__message form__message--success' },
-          'Si un compte existe avec cette adresse, un email vient de partir. Clique sur le lien qu’il contient pour choisir un nouveau mot de passe.'));
+        await sendCode(email.value.trim());
       } else if (mode === 'reset') {
         const { error } = await sb.auth.updateUser({ password: password.value });
         if (error) throw error;
@@ -190,4 +219,89 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
       links.length ? h('div', { class: 'auth__links' }, links) : null)));
 
   (mode === 'reset' || (mode === 'login' && email.value) ? password : email).focus({ preventScroll: true });
+  // venu de « Réinitialiser en 30 secondes » avec l'email déjà tapé : le code part tout de suite
+  if (mode === 'forgot' && autoSend && email.value) form.requestSubmit();
+}
+
+/**
+ * Écran unique : code à 6 chiffres reçu par email → nouveau mot de passe +
+ * confirmation → connecté automatiquement. Le lien de l'email marche aussi.
+ */
+function renderCodeStep(root, address) {
+  let wrongCodes = 0;
+  let lockedUntil = 0;
+  const message = h('p', { class: 'form__message form__message--success', role: 'alert' },
+    `Code envoyé à ${address}. Regarde aussi dans les indésirables.`);
+  const show = (text, kind = 'error') => { message.hidden = false; message.textContent = text; message.className = `form__message form__message--${kind}`; };
+  const code = h('input', { class: 'input auth__code', id: 'auth-code', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', placeholder: '123456', required: true, 'aria-label': 'Code à 6 chiffres reçu par email' });
+  code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); });
+  const pass = passwordField({ id: 'auth-password', label: 'Nouveau mot de passe', autocomplete: 'new-password', placeholder: '6 caractères minimum' });
+  const confirm = passwordField({ id: 'auth-password-confirm', label: 'Confirmer le mot de passe', autocomplete: 'new-password', placeholder: 'Le même mot de passe' });
+  const submit = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, 'Changer et me connecter');
+  const passwordsMatch = linkConfirmation({ password: pass.input, confirm: confirm.input, hint: confirm.hint, submit });
+
+  // renvoyer un code : au plus une fois par minute
+  const resend = h('button', { class: 'link', type: 'button' }, 'Renvoyer un code');
+  let wait = 60;
+  const tick = setInterval(() => {
+    wait -= 1;
+    resend.disabled = wait > 0;
+    resend.textContent = wait > 0 ? `Renvoyer un code (${wait} s)` : 'Renvoyer un code';
+    if (wait <= 0) clearInterval(tick);
+  }, 1000);
+  resend.disabled = true;
+  resend.addEventListener('click', async () => {
+    resend.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL });
+    if (error) { show(authMessage(error)); resend.disabled = false; return; }
+    wrongCodes = 0;
+    show('Nouveau code envoyé.', 'success');
+    wait = 60;
+    const again = setInterval(() => { wait -= 1; resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Renvoyer un code (${wait} s)` : 'Renvoyer un code'; if (wait <= 0) clearInterval(again); }, 1000);
+  });
+
+  const form = h('form', { class: 'form' },
+    message,
+    h('label', { class: 'field', for: 'auth-code' }, h('span', { class: 'field__label' }, 'Code reçu par email'), code),
+    pass.field, confirm.field, submit);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!passwordsMatch()) return;
+    if (!/^\d{6}$/.test(code.value)) { show('Le code fait 6 chiffres.'); code.focus(); return; }
+    if (Date.now() < lockedUntil) { show(`Trop d’essais : patiente ${Math.ceil((lockedUntil - Date.now()) / 1000)} s ou demande un nouveau code.`); return; }
+    submit.disabled = true;
+    submit.classList.add('is-loading');
+    codeReset.active = true; // la vérification connecte le compte : app.js attend la fin
+    try {
+      const { error } = await sb.auth.verifyOtp({ email: address, token: code.value, type: 'recovery' });
+      if (error) {
+        wrongCodes += 1;
+        if (wrongCodes >= 5) lockedUntil = Date.now() + 60000; // limite anti-abus (la base limite aussi)
+        throw error;
+      }
+      const { error: updateError } = await sb.auth.updateUser({ password: pass.input.value });
+      if (updateError && !/different from the old/i.test(updateError.message)) throw updateError;
+      clearInterval(tick);
+      rememberEmail(address);
+      codeReset.active = false;
+      codeReset.done?.();
+    } catch (error) {
+      codeReset.active = false;
+      show(authMessage(error));
+    } finally {
+      submit.disabled = false;
+      submit.classList.remove('is-loading');
+      passwordsMatch();
+    }
+  });
+
+  root.replaceChildren(h('main', { class: 'auth' },
+    h('div', { class: 'auth__card' },
+      brand({ big: true }),
+      h('h1', { class: 'auth__title' }, 'Nouveau mot de passe'),
+      h('p', { class: 'auth__sub' }, 'Tape le code à 6 chiffres reçu par email, puis choisis ton nouveau mot de passe.'),
+      form,
+      h('div', { class: 'auth__links' }, resend,
+        h('button', { class: 'link', type: 'button', onClick: () => { clearInterval(tick); renderAuth(root, { mode: 'login', email: address }); } }, 'Retour à la connexion')))));
+  code.focus({ preventScroll: true });
 }

@@ -30,6 +30,7 @@
   --star-empty: #2E3642;    /* étoile vide */
   --danger: #E07A7A;
   --success: #7FC8A9;
+  --warning: #E2B36B;
   --overlay: rgba(13, 16, 21, 0.86);        /* barres translucides */
   --overlay-strong: rgba(13, 16, 21, 0.92);
   --scrim: rgba(7, 9, 12, 0.8);             /* voile derrière les fenêtres */
@@ -977,3 +978,69 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---- Import V4 : dépôt, cartes, tutoriels, vérification ---- */
+.import__drop { position: relative; display: grid; justify-items: center; gap: 8px; padding: 28px 18px; margin-bottom: 14px; text-align: center; border: 2px dashed var(--line-strong); border-radius: 18px; background: var(--surface); color: var(--text); cursor: pointer; transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease); }
+.import__drop:hover, .import__drop.is-over { border-color: var(--accent); background: var(--accent-soft); }
+.import__drop svg { color: var(--accent-text); }
+.import__drop .muted { max-width: 46ch; font-size: 0.88rem; }
+.import__drop .import__file { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.import__pastebox { margin-bottom: 18px; }
+.import__pastebox > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.import__pastebox > summary::-webkit-details-marker { display: none; }
+.import__pastebox[open] > summary { margin-bottom: 10px; }
+.import__cards { display: grid; gap: 14px; }
+@media (min-width: 900px) { .import__cards { grid-template-columns: repeat(3, 1fr); } }
+.import__card { display: grid; gap: 12px; align-content: start; }
+.import__card-head { display: flex; align-items: center; gap: 10px; }
+.import__method { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.import__method-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; color: var(--text); }
+.import__delay { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
+.import__express-btn { justify-self: start; }
+.import__art { width: 100%; max-width: 300px; height: auto; color: var(--accent-text); margin: 4px 0; }
+.import__tuto .modal__panel { max-width: 620px; }
+.import__steps kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; font: inherit; font-size: 0.82em; background: var(--surface-2); }
+.import__trouble { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.import__trouble summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.import__trouble dl { display: grid; gap: 4px; margin: 10px 0 0; }
+.import__trouble dt { font-weight: 700; color: var(--text); margin-top: 6px; }
+.import__trouble dd { margin: 0; color: var(--muted); }
+.import__verified { color: var(--faint); font-size: 0.8rem; }
+.import__choices { display: grid; gap: 10px; max-width: 420px; }
+.import__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 4px; }
+.import__tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.import__tabs .segmented__btn { white-space: nowrap; }
+.import__proposals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+.import__proposal { display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--text); text-align: left; font-size: 0.84rem; font-weight: 600; }
+.import__proposal .import__thumb { width: 34px; }
+.import__proposal small { display: block; color: var(--muted); font-weight: 500; }
+.import__proposal:hover, .import__proposal[aria-checked='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.import__manual { display: flex; gap: 8px; margin-top: 8px; }
+.import__manual .input { flex: 1; min-width: 0; }
+.import__express { display: grid; gap: 10px; margin-bottom: 14px; }
+.import__resume { margin-bottom: 14px; display: grid; gap: 10px; }
+.auth__wrong { margin-top: -6px; color: var(--danger); font-size: 0.9rem; font-weight: 600; }
+.auth__wrong .link { color: var(--accent-text); font-weight: 700; text-decoration: underline; }
+.auth__code { font-size: 1.6rem; letter-spacing: 0.4em; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ---- Admin ---- */
+.admin { display: grid; gap: 16px; }
+.admin__tiles { grid-template-columns: repeat(2, 1fr); }
+@media (min-width: 760px) { .admin__tiles { grid-template-columns: repeat(4, 1fr); } .admin__tiles .tile:last-child { grid-column: auto; } }
+.health { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.health__row { display: grid; grid-template-columns: 14px 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.health__name { font-weight: 700; color: var(--text); }
+.health__status { color: var(--muted); font-size: 0.85rem; }
+.health__msg { grid-column: 2 / -1; color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+.health__history { grid-column: 2 / -1; display: flex; gap: 3px; }
+.health__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+.health__history .health__dot { width: 7px; height: 7px; }
+.health__dot--ok { background: var(--success); }
+.health__dot--warn { background: var(--warning); }
+.admin__table-wrap { overflow-x: auto; }
+.admin__table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.admin__table th, .admin__table td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin__table th { color: var(--muted); font-weight: 600; }
+.admin__errors { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.admin__errors li { display: grid; gap: 2px; }
+.admin__errors code { overflow-wrap: anywhere; font-size: 0.82rem; }

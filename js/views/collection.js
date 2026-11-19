@@ -25,7 +25,8 @@ export function ratingBadge(entry) {
   return entry.isAverage ? `≈ ${formatNumber(entry.rating, 1)}` : `★ ${entry.rating}`;
 }
 
-export function renderCollection(root) {
+export function renderCollection(root, { query = '' } = {}) {
+  if (new URLSearchParams(query).get('notes') === 'aucune') filters.minRating = -1; // « Noter mes imports »
   const entries = collection();
   const results = h('div', { class: 'results' });
   const count = h('p', { class: 'toolbar__count', 'aria-live': 'polite' });
@@ -90,7 +91,7 @@ export function renderCollection(root) {
     h('div', { class: 'toolbar__row toolbar__row--filters' },
       select('genre', 'Genre', [option('', 'Tous les genres', filters.genre), ...genres.map((g) => option(g, g, filters.genre))]),
       select('minRating', 'Note minimale', [option(0, 'Toutes les notes', filters.minRating),
-        ...[5, 4, 3, 2].map((n) => option(n, n === 5 ? '★ 5 uniquement' : `★ ${n} et plus`, filters.minRating))]),
+        ...[5, 4, 3, 2].map((n) => option(n, n === 5 ? '★ 5 uniquement' : `★ ${n} et plus`, filters.minRating)), option(-1, 'Pas encore notées', filters.minRating)]),
       select('year', 'Année de sortie', [option('', 'Toutes les années', filters.year), ...years.map((y) => option(y, y, filters.year))]),
       h('div', { class: 'toolbar__sort' }, sortSelect, direction)));
 
@@ -100,7 +101,7 @@ export function renderCollection(root) {
     const visible = entries.filter((e) =>
       (filters.type === 'all' || e.item.type === filters.type)
       && (!filters.genre || (e.item.genres || []).includes(filters.genre))
-      && (!minRating || (e.rating != null && e.rating >= minRating))
+      && (!minRating || (minRating === -1 ? e.rating == null : e.rating != null && e.rating >= minRating))
       && (!filters.year || e.item.year === Number(filters.year))
       && (!needle || normalize(e.item.title).includes(needle)));
 

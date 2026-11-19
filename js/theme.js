@@ -130,6 +130,7 @@
       p['accent-strong'] = mix(p.accent, '#000000', 0.1);
       p['accent-press'] = mix(p.accent, '#000000', 0.2);
       p.success = '#2E7D5B';
+      p.warning = '#8A5A00'; // pastilles « attention » (admin)
       p.danger = '#B83B44';
       p.overlay = rgba(p.bg, 0.88);
       p['overlay-strong'] = rgba(p.surface, 0.94);
@@ -155,6 +156,7 @@
       p['accent-strong'] = base ? base['accent-strong'] : mix(p.accent, '#FFFFFF', 0.25);
       p['accent-press'] = base ? base['accent-press'] : mix(p.accent, '#000000', 0.14);
       p.success = '#7FC8A9';
+      p.warning = '#E2B36B';
       p.danger = '#E07A7A';
       p.overlay = rgba(p.bg, 0.86);
       p['overlay-strong'] = rgba(p.bg, 0.92);

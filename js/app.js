@@ -3,8 +3,8 @@
 // ============================================================================
 import { h, icon, toast } from './utils.js';
 import { sb, isConfigured, urlAuth } from './supabase.js';
-import { state, loadAll, reset } from './store.js';
-import { renderAuth, authMessage, rememberEmail } from './views/auth.js';
+import { state, loadAll, reset, trackEvent, logError } from './store.js';
+import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
 import { renderCollection } from './views/collection.js';
 import { renderWatchlist } from './views/watchlist.js';
 import { renderStats } from './views/stats.js';
@@ -23,6 +23,7 @@ let view = null; // zone centrale où s'affichent les pages
 let leaveView = null; // fonction de nettoyage de la page affichée
 let recovering = urlAuth.type === 'recovery'; // arrivé par un lien « mot de passe oublié »
 let loadingUser = null; // identifiant du compte en cours de chargement
+let justSignedIn = false; // connexion à l'instant (compteur « connexions » du jour)
 const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
@@ -117,7 +118,7 @@ function route() {
   else if (page === 'recherche' && parts[1]) leaveView = renderResults(view, parts.slice(1).join('/'));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {
     leaveView = renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter') });
-  } else renderCollection(view);
+  } else renderCollection(view, { query });
 
   for (const node of document.querySelectorAll('.nav__link, .topbar__settings')) {
     const active = node.dataset.match.split(' ').includes(page);
@@ -163,9 +164,16 @@ async function onSession(session) {
     loadingUser = null;
   }
   applyRemoteTheme(); // le thème enregistré en ligne suit d'un appareil à l'autre
+  // une visite comptée au plus une fois par session (simple compteur du jour)
+  try { if (!sessionStorage.getItem('macinetheque:visite')) { sessionStorage.setItem('macinetheque:visite', '1'); trackEvent('visit'); } } catch { /* navigation privée */ }
+  if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
   showShell();
   route();
 }
+
+// erreurs techniques : gardées anonymement pour le tableau de bord admin
+window.addEventListener('error', (event) => logError(event.message));
+window.addEventListener('unhandledrejection', (event) => logError(event.reason?.message || event.reason));
 
 function start() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -180,8 +188,12 @@ function start() {
   });
   // Supabase prévient à chaque changement : session retrouvée au démarrage,
   // connexion, déconnexion, lien de récupération de mot de passe…
+  // fin d'une réinitialisation par code : on ouvre le site, connecté
+  codeReset.done = () => { toast('Mot de passe modifié'); sb.auth.getSession().then(({ data }) => onSession(data.session)); };
   sb.auth.onAuthStateChange((event, session) => {
+    if (codeReset.active) return; // code vérifié, nouveau mot de passe en cours d'enregistrement
     if (event === 'PASSWORD_RECOVERY') recovering = true;
+    if (event === 'SIGNED_IN' && !state.user) justSignedIn = true;
     if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') return;
     // setTimeout : on ne doit pas rappeler Supabase directement depuis ce signal
     setTimeout(() => onSession(session), 0);
