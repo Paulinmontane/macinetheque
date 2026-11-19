@@ -1,0 +1,26 @@
+# MaCinéthèque — règles du projet
+
+Site perso pour noter films et séries. HTML/CSS/JS sans étape de build (GitHub Pages) + Supabase (auth + base).
+Le propriétaire est lycéen, pas développeur : explications en **français**, simples, avec des étapes numérotées.
+
+## À chaque réponse
+- Quand une réponse touche au site, la **terminer par le lien** : 🔗 **https://paulinmontane.github.io/macinetheque/**
+
+## Sécurité et données
+- **Jamais de test sur les vraies données** : toujours un compte de test sur la pile Supabase locale (scratchpad, `stack/up.sh`).
+- Row Level Security sur **toutes** les tables : chacun ne voit et ne modifie que ses propres données.
+  Seules `translations_cache`, `people`, `item_cast` sont partagées (lecture + ajout, jamais de modification ni de suppression).
+- La clé `anon`/publishable peut être dans le front ; **jamais la clé `service_role`**.
+- Toute évolution de la base = un fichier `supabase/migration_vN.sql` rejouable, sans perte de données, **et** le même contenu ajouté à `supabase/schema.sql`.
+
+## Code
+- Couleurs uniquement via les variables CSS du thème (`js/theme.js`) : aucune couleur écrite en dur.
+- Règles de calcul du temps de visionnage, stats, récaps et acteurs : un seul endroit, `js/stats/core.js`.
+- Le site doit rester utilisable quand une migration n'est pas encore collée (`state.v3`, etc.) et quand une source (Wikidata, TVMaze…) est en panne.
+- Ne jamais insérer `null`/`undefined`/`false` dans le DOM (utiliser des tableaux et `...spread`).
+- Changer la liste des fichiers ou les icônes → augmenter `CACHE` dans `sw.js` et lister les nouveaux fichiers.
+- Code commenté en français.
+
+## Avant de livrer
+- Tester dans un vrai navigateur (Playwright), y compris iPhone et mode clair ; donner le résultat de chaque test.
+- Mettre à jour le README (utilisation, tests) ; commit + push sur `main`, vérifier le déploiement.
