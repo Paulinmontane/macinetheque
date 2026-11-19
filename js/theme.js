@@ -188,8 +188,10 @@
   // ---- lecture / application ----------------------------------------------
   function normalize(theme) {
     theme = theme && typeof theme === 'object' ? theme : {};
+    // couleur personnalisée invalide (valeur abîmée dans le navigateur ou dans Supabase) → Bleu givré
+    var validCustom = theme.preset === 'custom' && !!hexToRgb(theme.accent);
     var out = {
-      preset: theme.preset === 'custom' || presetOf(theme) ? theme.preset : DEFAULT.preset,
+      preset: validCustom || presetOf(theme) ? theme.preset : DEFAULT.preset,
       accent: hexToRgb(theme.accent) ? rgbToHex(hexToRgb(theme.accent)) : DEFAULT.accent,
       mode: theme.mode === 'light' || theme.mode === 'auto' ? theme.mode : 'dark',
     };

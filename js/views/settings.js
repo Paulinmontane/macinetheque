@@ -54,31 +54,71 @@ export function renderSettings(root) {
   const modes = [['dark', 'Sombre'], ['light', 'Clair'], ['auto', 'Automatique']].map(([value, label]) =>
     h('button', { class: 'segmented__btn', type: 'button', dataset: { mode: value }, onClick: () => { chooseTheme({ mode: value }); paint(); } }, label));
 
-  function paint() {
+  // Carte « Personnalisée » construite UNE seule fois : le sélecteur de couleur
+  // ne doit jamais être retiré de la page pendant qu'on fait glisser la roue
+  // (sinon le sélecteur natif se referme ou saute, surtout sur iPhone).
+  const customPreview = preview({ preset: 'custom', accent: T.get().accent });
+  const customCheck = h('span', { class: 'swatch__check' }, icon('check', 14));
+  customCard.append(customPreview, h('span', { class: 'swatch__name' }, 'Personnalisée'), customCheck, custom);
+
+  /** Met à jour la carte personnalisée sans la reconstruire. */
+  function syncCustom() {
     const theme = T.get();
-    swatches.replaceChildren(...T.PRESETS.map((preset) => h('button', {
-      class: 'swatch', type: 'button', role: 'radio', 'aria-checked': String(theme.preset === preset.id),
-      'aria-label': preset.name, dataset: { preset: preset.id },
-      onClick: () => { chooseTheme({ preset: preset.id }); paint(); },
-    }, preview({ preset: preset.id }), h('span', { class: 'swatch__name' }, preset.name), theme.preset === preset.id && h('span', { class: 'swatch__check' }, icon('check', 14)))));
-    custom.value = theme.accent.toLowerCase();
+    const p = T.palette(T.normalize({ preset: 'custom', accent: theme.accent }), T.resolvedMode());
+    Object.entries(p).forEach(([k, v]) => customPreview.style.setProperty(`--${k}`, v));
+    customCheck.hidden = theme.preset !== 'custom';
+    if (document.activeElement !== custom && custom.value !== theme.accent.toLowerCase()) custom.value = theme.accent.toLowerCase();
     if (document.activeElement !== hex) hex.value = theme.accent.toUpperCase();
-    customCard.replaceChildren(preview({ preset: 'custom', accent: theme.accent }),
-      h('span', { class: 'swatch__name' }, 'Personnalisée'),
-      ...(theme.preset === 'custom' ? [h('span', { class: 'swatch__check' }, icon('check', 14))] : []),
-      custom);
     custom.setAttribute('aria-label', theme.preset === 'custom' ? 'Couleur personnalisée (choisie) : changer la couleur' : 'Choisir une couleur personnalisée');
+  }
+
+  /** Coches des thèmes prédéfinis (sans recalculer leurs aperçus). */
+  function syncChecks() {
+    const theme = T.get();
+    for (const node of swatches.querySelectorAll('.swatch[data-preset]')) {
+      const on = node.dataset.preset === theme.preset;
+      node.setAttribute('aria-checked', String(on));
+      node.querySelector('.swatch__check').hidden = !on;
+    }
     modes.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === theme.mode)));
   }
 
-  // couleur personnalisée : la roue / palette du téléphone, ou un code hexadécimal
-  custom.addEventListener('input', () => { chooseTheme({ preset: 'custom', accent: custom.value }); paint(); });
+  /** Aperçus des thèmes prédéfinis : recalculés seulement quand le mode change. */
+  function paint() {
+    swatches.replaceChildren(...T.PRESETS.map((preset) => h('button', {
+      class: 'swatch', type: 'button', role: 'radio', 'aria-label': preset.name, dataset: { preset: preset.id },
+      onClick: () => { chooseTheme({ preset: preset.id }); syncChecks(); syncCustom(); },
+    }, preview({ preset: preset.id }), h('span', { class: 'swatch__name' }, preset.name), h('span', { class: 'swatch__check' }, icon('check', 14)))));
+    syncChecks();
+    syncCustom();
+  }
+
+  // Couleur personnalisée : appliquée au plus une fois par image affichée
+  // (la roue envoie des dizaines d'événements par seconde).
+  let wanted = null;
+  let frame = 0;
+  let calm = 0;
+  function liveColor(value) {
+    wanted = value;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      document.documentElement.classList.add('is-live-color'); // pas de fondu pendant le glissement
+      chooseTheme({ preset: 'custom', accent: wanted });
+      syncChecks();
+      syncCustom();
+      clearTimeout(calm);
+      calm = setTimeout(() => document.documentElement.classList.remove('is-live-color'), 300);
+    });
+  }
+  custom.addEventListener('input', () => liveColor(custom.value));
+  custom.addEventListener('change', () => liveColor(custom.value));
   hex.addEventListener('input', () => {
     const value = hex.value.trim().replace(/^([0-9a-f])/i, '#$1');
-    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) { chooseTheme({ preset: 'custom', accent: value }); paint(); }
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) liveColor(value);
   });
 
-  const reset = h('button', { class: 'btn', type: 'button', onClick: () => { chooseTheme(T.DEFAULT); paint(); toast('Thème Bleu givré rétabli'); } }, icon('refresh', 16), 'Réinitialiser');
+  const reset = h('button', { class: 'btn', type: 'button', onClick: () => { chooseTheme(T.DEFAULT); syncChecks(); syncCustom(); toast('Thème Bleu givré rétabli'); } }, icon('refresh', 16), 'Réinitialiser');
 
   root.replaceChildren(
     pageHeader('Réglages'),
