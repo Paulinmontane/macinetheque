@@ -25,23 +25,37 @@
 -- ============================================================================
 
 create extension if not exists pg_cron;
+create schema if not exists extensions;
 create extension if not exists pg_net with schema extensions;
 
 
 -- ----------------------------------------------------------------------------
 -- 1. Rôle admin
 -- ----------------------------------------------------------------------------
---   Le rôle est rangé dans « app_metadata » du compte (Supabase Auth) : un
---   utilisateur ne peut PAS le modifier lui-même. Pour se donner le rôle :
---     update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"admin"}'
---     where email = 'ton.email@exemple.fr';
---   (puis se déconnecter et se reconnecter sur le site).
+--   Les administrateurs sont rangés dans la table « admins », que personne ne
+--   peut modifier directement. Pour te déclarer administrateur PERMANENT
+--   (une seule fois, après cette migration) :
+--     insert into public.admins (user_id, permanent)
+--     select id, true from auth.users where email = 'ton.email@exemple.fr'
+--     on conflict (user_id) do update set permanent = true;
+--   Ensuite, c'est toi qui donnes ou retires l'accès aux autres, depuis la page Admin.
 --   La base elle-même (SQL Editor, connecteur Claude, Edge Functions avec la
 --   clé de service) est aussi considérée comme admin.
+create table if not exists public.admins (
+  user_id     uuid primary key references auth.users (id) on delete cascade,
+  permanent   boolean not null default false,   -- le propriétaire : personne ne peut lui retirer l'accès
+  granted_by  uuid references auth.users (id) on delete set null,
+  granted_at  timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+revoke all on public.admins from anon, authenticated;
+
 create or replace function public.is_admin() returns boolean
-  language sql stable set search_path = '' as $$
-  select coalesce((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin', false)
-      or current_user in ('postgres', 'service_role', 'supabase_admin')
+  language sql stable security definer set search_path = '' as $$
+  select session_user in ('postgres', 'supabase_admin')
+      or coalesce(auth.role() = 'service_role', false)
+      or coalesce((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin', false)
+      or exists (select 1 from public.admins a where a.user_id = auth.uid())
 $$;
 grant execute on function public.is_admin() to anon, authenticated;
 
@@ -544,7 +558,7 @@ create or replace function public.export_user(uid uuid) returns jsonb
   language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'format', 'macinetheque', 'version', 4, 'exporte_le', now(),
-    'oeuvres', coalesce((select jsonb_agg(to_jsonb(i) - 'user_id') from public.items i where i.user_id = uid), '[]'::jsonb),
+    'oeuvres', coalesce((select jsonb_agg(to_jsonb(i) - 'user_id') from public.items i where i.user_id = uid), '[]'::jsonb), -- statut « abandonnée » compris
     'notes', coalesce((select jsonb_agg(to_jsonb(r) - 'user_id') from public.ratings r where r.user_id = uid), '[]'::jsonb),
     'a_voir', coalesce((select jsonb_agg(jsonb_build_object('item_id', w.item_id, 'added_at', w.added_at)) from public.watchlist w where w.user_id = uid), '[]'::jsonb),
     'listes', coalesce((select jsonb_agg(jsonb_build_object('name', l.name, 'description', l.description, 'emoji', l.emoji, 'visibility', l.visibility,
@@ -607,6 +621,94 @@ alter table public.items add column if not exists refreshed_at timestamptz;     
 
 
 -- ----------------------------------------------------------------------------
+-- 12. Actions d'administration (page Admin) + journal des administrateurs
+-- ----------------------------------------------------------------------------
+create table if not exists public.admin_log (
+  id      bigint generated always as identity primary key,
+  at      timestamptz not null default now(),
+  admin   text not null,
+  action  text not null,
+  target  text
+);
+alter table public.admin_log enable row level security;
+revoke all on public.admin_log from anon, authenticated;
+grant select on public.admin_log to authenticated;
+drop policy if exists "admin : lire le journal" on public.admin_log;
+create policy "admin : lire le journal" on public.admin_log for select to authenticated using (public.is_admin());
+
+create or replace function public.is_permanent_admin() returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select session_user in ('postgres', 'supabase_admin') or exists (select 1 from public.admins where user_id = auth.uid() and permanent)
+$$;
+grant execute on function public.is_permanent_admin() to authenticated;
+
+/** Mon statut : { admin, permanent } (sert à afficher ou non la page Admin). */
+create or replace function public.my_admin_status() returns jsonb
+  language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('admin', public.is_admin(), 'permanent', public.is_permanent_admin())
+$$;
+revoke all on function public.my_admin_status() from public, anon;
+grant execute on function public.my_admin_status() to authenticated;
+
+/** Tous les comptes, pour la page Admin (rien si on n'est pas admin). Peu précis : pas d'œuvres. */
+create or replace function public.admin_users() returns table (
+  id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
+  notes bigint, oeuvres bigint, admin boolean, permanent boolean, banni boolean, confirme boolean)
+  language sql stable security definer set search_path = '' as $$
+  select u.id, u.email::text, p.pseudo, (u.created_at at time zone 'Europe/Paris')::date,
+    (select max(v.day) from public.daily_visits v where v.user_id = u.id),
+    coalesce((select sum(v.visits) from public.daily_visits v where v.user_id = u.id and v.day > (now() at time zone 'Europe/Paris')::date - 30), 0),
+    (select count(*) from public.ratings r where r.user_id = u.id and r.rating is not null),
+    (select count(*) from public.items i where i.user_id = u.id),
+    exists (select 1 from public.admins a where a.user_id = u.id),
+    coalesce((select a.permanent from public.admins a where a.user_id = u.id), false),
+    coalesce(u.banned_until > now(), false),
+    u.email_confirmed_at is not null
+  from auth.users u left join public.profiles p on p.user_id = u.id
+  where public.is_admin()
+  order by 5 desc nulls last, u.created_at desc
+$$;
+revoke all on function public.admin_users() from public, anon;
+grant execute on function public.admin_users() to authenticated;
+
+/** Une action sur un compte : donner_admin / retirer_admin (admin permanent seulement),
+    bannir / debannir / deconnecter / supprimer (tout admin, jamais sur un admin permanent ni sur soi). */
+create or replace function public.admin_action(action text, target uuid) returns text
+  language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); who text; whom text; perm boolean;
+begin
+  if not public.is_admin() then return 'pas_admin'; end if;
+  select email into whom from auth.users where id = target;
+  if whom is null then return 'compte'; end if;
+  if target = me then return 'soi_meme'; end if;
+  select coalesce(permanent, false) into perm from public.admins where user_id = target;
+  if coalesce(perm, false) then return 'permanent'; end if;
+  select coalesce(email, 'base') into who from auth.users where id = me;
+  if action = 'donner_admin' then
+    if not public.is_permanent_admin() then return 'reserve_proprietaire'; end if;
+    insert into public.admins (user_id, granted_by) values (target, me) on conflict (user_id) do nothing;
+  elsif action = 'retirer_admin' then
+    if not public.is_permanent_admin() then return 'reserve_proprietaire'; end if;
+    delete from public.admins where user_id = target;
+  elsif action = 'bannir' then
+    update auth.users set banned_until = 'infinity' where id = target;
+    delete from auth.sessions where user_id = target;
+  elsif action = 'debannir' then
+    update auth.users set banned_until = null where id = target;
+  elsif action = 'deconnecter' then
+    delete from auth.sessions where user_id = target;
+  elsif action = 'supprimer' then
+    delete from auth.users where id = target;
+  else
+    return 'action';
+  end if;
+  insert into public.admin_log (admin, action, target) values (coalesce(who, 'base'), action, whom);
+  return 'ok';
+end $$;
+revoke all on function public.admin_action(text, uuid) from public, anon;
+grant execute on function public.admin_action(text, uuid) to authenticated;
+
+-- ----------------------------------------------------------------------------
 -- 11. Tâches planifiées (pg_cron)
 -- ----------------------------------------------------------------------------
 --   Sauvegardes : chaque lundi à 4 h (UTC). Purge : chaque 1er du mois.
@@ -619,6 +721,7 @@ create or replace function public.purge_old_activity() returns void
   delete from public.error_log     where at  < now() - interval '12 months';
   delete from public.health_checks where at  < now() - interval '12 months';
   delete from public.notifications_sent where sent_at < now() - interval '12 months';
+  delete from public.admin_log where at < now() - interval '12 months';
 $$;
 revoke all on function public.purge_old_activity() from public, anon, authenticated;
 

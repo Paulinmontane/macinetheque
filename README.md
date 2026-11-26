@@ -18,7 +18,7 @@ Un site personnel pour **noter les films et les séries que tu regardes** : rech
 6. [Créer ton compte sur le site](#étape-6--créer-ton-compte-sur-le-site)
 7. [Installer le site sur l'iPhone](#étape-7--installer-le-site-sur-lécran-daccueil-de-liphone)
 
-Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2) puis à [Passer à la version 3](#passer-à-la-version-3).
+Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4).
 
 Puis : [utilisation](#utilisation), [modifier le site](#modifier-le-site-plus-tard), [dépannage](#dépannage), [comment c'est fait](#comment-cest-fait), [limites à connaître](#limites-à-connaître), [tests réalisés](#tests-réalisés).
 
@@ -246,6 +246,43 @@ Tant que ce script n'est pas collé, le site fonctionne : les statistiques de te
 - Page **Stats** : la première ouverture complète les durées et les acteurs de tes œuvres (une barre de progression l'indique, quelques dizaines de secondes) ; ensuite tout est immédiat.
 - Choisis un thème dans **Réglages** (engrenage en haut à droite) puis ouvre le site sur un autre appareil : après connexion, le même thème s'affiche.
 
+## Passer à la version 4
+
+La version 4 ajoute : la page **Prochainement**, la rangée **À reprendre**, les pages **acteur / réalisateur**, les **amis**, les **listes**, les **badges** et l'objectif de l'année, les **sauvegardes** (export, réimport, sauvegarde automatique, suppression du compte), les **notifications** sur l'iPhone, le **mot de passe oublié par code à 6 chiffres**, l'**import Netflix / Prime Video / Disney+** refait, et l'**administration** (tableau de bord réservé).
+
+Tant que les étapes ci-dessous ne sont pas faites, le site fonctionne comme avant ; les nouvelles pages affichent simplement « colle supabase/migration_v4.sql ».
+
+### 4.1 Le SQL (5 minutes, obligatoire)
+1. Supabase → **SQL Editor** → **+** → **Create a new snippet**.
+2. Colle tout le fichier [`supabase/migration_v4.sql`](supabase/migration_v4.sql) → **Run** → « Success. No rows returned ». (Si Supabase prévient d'une « destructive operation », confirme : ce sont des `drop … if exists` qui permettent de relancer le script.)
+3. Nouveau snippet, pour te déclarer **administrateur permanent** (remplace l'email par celui de ton compte MaCinéthèque) :
+   ```sql
+   insert into public.admins (user_id, permanent)
+   select id, true from auth.users where email = 'ton.email@exemple.fr'
+   on conflict (user_id) do update set permanent = true;
+   ```
+   → **Run** → « Success. 1 row affected ». (« 0 rows » = l'email ne correspond à aucun compte.)
+
+### 4.2 L'administration
+- Adresse : **https://paulinmontane.github.io/macinetheque/admin.html** (aussi : **Compte → Administration**, visible seulement pour un admin).
+- Connexion avec ton email et ton mot de passe habituels.
+- Onglets : **Tableau de bord** (chiffres clés, visites par jour, derniers venus, nouveaux inscrits), **Utilisateurs** (recherche, filtres, tri ; fiche de chaque compte avec **Donner / Retirer l'accès admin**, **Déconnecter partout**, **Bannir**, **Supprimer**), **Santé**, **Erreurs**, **Journal** (qui a fait quoi).
+- Toi seul (admin permanent) peux nommer ou retirer un admin ; personne ne peut toucher à ton compte. Un compte qui n'est pas admin ne voit rien, même en appelant la base directement.
+- Par respect de la vie privée, l'administration ne montre jamais ce que chacun regarde ou note : seulement des compteurs (visites par jour, nombre de notes).
+
+### 4.3 Le code à 6 chiffres (mot de passe oublié)
+1. Supabase → **Authentication** → **Emails** (ou **Email Templates**) → **Reset password** : remplace le contenu par celui de [`supabase/email-templates/reset-password.html`](supabase/email-templates/reset-password.html) → **Save**. (Il contient `{{ .Token }}`, le code, et garde le lien en secours.)
+2. **Authentication** → **Providers** (ou **Sign In / Providers**) → **Email** : **Email OTP Expiration** = `900` (15 minutes) et **Email OTP Length** = `6` → **Save**.
+
+### 4.4 Les vérifications de santé et les notifications (facultatif)
+Ces deux fonctions tournent sur les serveurs de Supabase (gratuit).
+1. **Invente un mot de passe** pour les tâches planifiées (ex. 30 lettres et chiffres au hasard) : c'est ton `CRON_SECRET`.
+2. Pour les notifications, génère tes clés : sur un ordinateur avec Node, `node supabase/functions/generate-vapid-keys.mjs`. Colle la **clé publique** dans `js/config.js` (`VAPID_PUBLIC_KEY = '…'`) et garde la clé privée pour l'étape 3.
+3. Supabase → **Edge Functions** → **Secrets** : ajoute `CRON_SECRET`, et pour les notifications `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (et facultatif `VAPID_SUBJECT` = `mailto:ton.email`).
+4. **Edge Functions** → **Deploy a new function** → **Via Editor** : nom `health-check`, colle tout le fichier `supabase/functions/health-check/dashboard.ts` → **Deploy**. Pareil avec `send-notifications` et `supabase/functions/send-notifications/dashboard.ts`. Dans les réglages de chaque fonction, **décoche « Verify JWT »** (la fonction vérifie elle-même qui l'appelle).
+5. SQL Editor : colle [`supabase/cron_setup.sql`](supabase/cron_setup.sql) après y avoir remplacé `TON-PROJET` (dans l'adresse de ton projet) et `TON-SECRET` → **Run**.
+6. Vérifie : page **Administration → Santé → Lancer une vérification maintenant**. Sur l'iPhone : site ajouté à l'écran d'accueil (iOS 16.4 ou plus), **Réglages → Notifications** → active un type → autorise → **Envoyer une notification test**.
+
 ## Utilisation
 
 | Action | Comment |
@@ -270,9 +307,11 @@ Tant que ce script n'est pas collé, le site fonctionne : les statistiques de te
 | Comment le temps est compté | Chaque film ou épisode compte à sa date de visionnage ; « date inconnue » ne compte que dans « Depuis toujours ». Sans durée connue : 110 min pour un film, 45 min pour un épisode (« durée estimée »). Une saison notée ou marquée vue sans ses épisodes compte tous ses épisodes à la date de la saison, sans jamais compter deux fois un épisode noté à part. Une note donnée à la série entière seule n'ajoute pas de temps. |
 | Acteurs | Page **Stats**, en bas : **le plus regardé** (au temps passé, puis au nombre d'œuvres) et **le préféré** (meilleure moyenne, au moins 2 œuvres notées). Filtre **Films / Séries / Les deux**. Touche un acteur pour voir ses œuvres que tu as vues. |
 | Récaps | Le récap d'un mois arrive le 1er du mois suivant ; celui de l'année, « en cours » dès le 1er décembre puis définitif le 1er janvier. Une bannière sur l'accueil prévient. Touche à droite (ou glisse) pour avancer, à gauche pour revenir, ✕ pour fermer. Le dernier écran propose **Partager** : une image 1080 × 1920 pour le menu de partage de l'iPhone (ou téléchargée sur ordinateur). |
-| Importer Netflix | Page **Compte** → **Importer Netflix / Prime Video**. Sur [netflix.com/viewingactivity](https://www.netflix.com/viewingactivity) (dans le navigateur, pas l'application), choisis ton profil puis **Télécharger tout** en bas de la liste ; choisis ce fichier `NetflixViewingHistory.csv` sur le site. |
-| Importer Prime Video | Sur ordinateur : fais glisser le bouton **📥 Copier mon historique Prime** dans ta barre de favoris, ouvre [ton historique Prime Video](https://www.primevideo.com/settings/watch-history), clique le favori (la page défile toute seule et l'historique est copié), puis colle-le sur le site. Sur iPhone : sélectionne tout le texte de la page d'historique, copie, colle. Un fichier de données demandé à Amazon marche aussi. |
-| Après le choix du fichier | Le site retrouve chaque film et série (les titres français sont reconnus). Ce qui est sûr est coché ; ce qui est « à vérifier » ne l'est pas : coche-le ou choisis la bonne œuvre dans la liste. **Importer** ajoute tout comme « vu », sans note, à la date du visionnage. Tes notes, commentaires et dates existants ne sont jamais modifiés (seule une date « inconnue » est complétée), et réimporter le même fichier ne crée pas de doublon. |
+| Importer | **Compte → Importer Netflix / Prime / Disney+**. Dépose ton fichier (glisser-déposer sur ordinateur, « Choisir un fichier » sur iPhone ; ZIP, CSV, JSON, Excel ou PDF acceptés tels quels) : le site reconnaît tout seul Netflix, Prime Video ou Disney+. Chaque carte a un bouton **Voir le tutoriel** (étapes, délai réel, dépannage). Rien ne quitte ton appareil avant ta validation ; aucun site extérieur n'est ouvert, aucun code à coller. |
+| Netflix | Méthode rapide (immédiate) : netflix.com → Compte → Profils → ton profil → Activité de visionnage → **Tout télécharger** → dépose `NetflixViewingHistory.csv`. Export complet (jusqu'à 30 jours) : dépose le ZIP reçu, le site te demande quel profil importer. |
+| Prime Video | Méthode rapide : sur ordinateur, page **Historique de visionnage** de Prime Video → Ctrl+A, Ctrl+C → **Coller du texte** sur le site. Méthode officielle (quelques jours) : amazon.fr → Demander vos données → Prime Video → dépose le ZIP reçu. |
+| Disney+ | Pas d'export direct : demande d'accès à tes données dans le centre de confidentialité de Disney (jours à semaines). En attendant : **Saisie express** (recherche + « Vu » en rafale). |
+| Après le choix du fichier | Écran de vérification en 3 onglets : **Reconnus** (cochés), **À vérifier** (choisis parmi 3 propositions), **Non reconnus** (recherche à la main ou « Ignorer ») ; « Tout accepter ». Un import interrompu (page fermée) se reprend où il s'était arrêté. À la fin : « 142 épisodes, 12 séries et 37 films importés · 6 ignorés », et **Noter mes imports**. **Importer** ajoute tout comme « vu », sans note, à la date du visionnage. Tes notes, commentaires et dates existants ne sont jamais modifiés (seule une date « inconnue » est complétée), et réimporter le même fichier ne crée pas de doublon. |
 | Couleurs | **Réglages** (engrenage en haut à droite, ou page **Compte**) : 10 thèmes, une couleur personnalisée (roue de couleur ou code), mode **Sombre / Clair / Automatique**, **Réinitialiser**. Le choix suit ton compte sur tous tes appareils. L'icône de l'application sur l'iPhone reste en Bleu givré. |
 
 ## Modifier le site plus tard
@@ -412,7 +451,7 @@ Toutes les API utilisées autorisent les appels depuis un site web : **aucun ser
 - **Supabase gratuit** : un projet sans aucune visite pendant une semaine est **mis en pause**. Tes données ne sont pas perdues : rouvre le tableau de bord Supabase et relance le projet avec le bouton proposé.
 - **Acteurs des films** : Wikidata ne donne pas l'ordre de l'affiche ; les « acteurs principaux » d'un film sont donc ses 10 acteurs les plus connus. Pour les séries, ce sont les 10 premiers de la distribution TVMaze. Quelques photos manquent : un rond avec les initiales les remplace.
 - **Durées** : quand ni Wikidata ni TVMaze ne connaissent la durée, le site compte 110 min par film et 45 min par épisode, et l'indique (« durée estimée »).
-- **Netflix et Prime Video** : aucun des deux ne permet à un autre site de se connecter à ton compte (pas d'accès officiel), et il ne faut jamais donner ce mot de passe à un autre site. L'import part donc du fichier que Netflix te laisse télécharger et du texte de la page d'historique de Prime Video. Netflix donne les titres d'épisodes en français et TVMaze en anglais : quand le titre ne correspond pas, l'épisode est placé au plus petit numéro libre de la saison, dans l'ordre où tu les as vus. Netflix compte aussi ce qui a seulement été commencé. Le bouton-favori Prime Video a été testé sur une page qui imite la vraie : si Amazon change sa page, le copier-coller manuel reste possible.
+- **Netflix et Prime Video** : aucun des deux ne permet à un autre site de se connecter à ton compte (pas d'accès officiel), et il ne faut jamais donner ce mot de passe à un autre site. L'import part donc du fichier que Netflix te laisse télécharger et du texte de la page d'historique de Prime Video. Netflix donne les titres d'épisodes en français et TVMaze en anglais : quand le titre ne correspond pas, l'épisode est placé au plus petit numéro libre de la saison, dans l'ordre où tu les as vus. Netflix compte aussi ce qui a seulement été commencé. Les procédures des tutoriels ont été vérifiées le 19/11/2026 sur les pages d'aide officielles ; si une plateforme change ses menus, la date en bas de chaque tutoriel le signale.
 - **Hors-ligne** : l'application s'ouvre sans réseau, mais noter ou chercher demande une connexion.
 
 ## Tests réalisés

@@ -18,7 +18,8 @@ export function authMessage(error) {
   if (code === 'same_password' || /different from the old/i.test(text)) return 'Le nouveau mot de passe doit être différent de l’ancien.';
   if (/rate limit|only request this after|too many requests/i.test(text) || error?.status === 429) return 'Trop de tentatives. Patiente une minute avant de réessayer (les emails gratuits sont limités).';
   if (/not authorized|email address .* invalid|invalid.*email/i.test(text)) return 'Cette adresse email n’est pas acceptée. Vérifie-la (voir le README, partie « emails »).';
-  if (code === 'otp_expired' || /token has expired|expired/i.test(text)) return 'Ce code a expiré (il est valable 15 minutes). Touche « Renvoyer un code ».';
+  // Supabase répond la même chose pour un code faux et un code périmé
+  if (code === 'otp_expired' || /expired or is invalid|token has expired|expired/i.test(text)) return 'Code incorrect ou expiré (il est valable 15 minutes). Vérifie les 6 chiffres, ou touche « Renvoyer un code ».';
   if (/invalid.*(token|otp)|token.*invalid|otp/i.test(text)) return 'Code incorrect. Vérifie les 6 chiffres reçus par email.';
   if (/invalid.*link/i.test(text)) return 'Ce lien n’est plus valable. Redemande un email.';
   if (/failed to fetch|network|load failed/i.test(text)) return 'Connexion impossible. Vérifie ta connexion internet.';

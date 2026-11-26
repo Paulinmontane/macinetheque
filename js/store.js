@@ -120,6 +120,10 @@ export async function loadAll(user) {
   state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
   // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer)
   state.isAdmin = user.app_metadata?.role === 'admin';
+  if (state.v4 && !state.isAdmin) { // table « admins » (vérifiée par la base)
+    const { data: st } = await sb.rpc('my_admin_status');
+    state.isAdmin = !!st?.admin;
+  }
   state.loaded = true;
   emit();
 }

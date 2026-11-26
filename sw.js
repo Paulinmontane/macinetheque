@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v5'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v6'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -25,6 +25,10 @@ const SHELL = [
   // badges, objectif de l'année, sauvegardes, notifications (V4)
   'css/extras.css', 'js/badges.js', 'js/backup.js', 'js/push.js',
   'js/views/badges.js', 'js/views/data.js', 'js/views/extras-settings.js',
+  // Prochainement, À reprendre, personnes, amis, listes, import (ZIP), admin (V4)
+  'css/upcoming.css', 'css/resume.css', 'css/person.css', 'css/social.css',
+  'js/refresh.js', 'js/api/upcoming.js', 'js/api/people.js', 'js/friends.js', 'js/lists.js', 'js/import/files.js', 'lib/jszip.min.js',
+  'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 

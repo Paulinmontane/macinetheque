@@ -1049,3 +1049,37 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .nav--bottom .nav__long { display: none; }
 .nav--bottom .nav__short { display: inline; }
 .topbar__account { margin-left: -6px; }
+
+/* ---- Administration (admin.html et #/admin) ---- */
+.admin__page { max-width: 1100px; margin: 0 auto; padding: calc(var(--safe-top) + 20px) var(--gutter) 40px; display: grid; gap: 14px; }
+.admin__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.admin__head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.admin__live { color: var(--muted); font-size: 0.84rem; }
+.admin__tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; justify-self: start; }
+.admin__tabs .segmented__btn { white-space: nowrap; }
+.admin__count { color: var(--muted); font-weight: 600; }
+.admin__alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.admin__two { display: grid; gap: 14px; }
+@media (min-width: 760px) { .admin__two { grid-template-columns: 1fr 1fr; } }
+.admin__people { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.admin__person { width: 100%; display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 6px; border-radius: 10px; color: var(--text); text-align: left; }
+.admin__person:hover { background: var(--surface-2); }
+.admin__avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text); font-weight: 800; }
+.admin__avatar--lg { width: 56px; height: 56px; font-size: 1.4rem; }
+.admin__badge--owner { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-soft); }
+.admin__badge--ban { color: var(--danger); border-color: var(--danger); }
+.admin__toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.admin__toolbar .input { flex: 1; min-width: 200px; }
+.admin__sort { color: inherit; font: inherit; font-weight: 600; }
+.admin__row { cursor: pointer; }
+.admin__row:hover td, .admin__row:focus-visible td { background: var(--surface-2); }
+.admin__row .badge { margin-left: 6px; }
+.admin__foot { margin-top: 8px; }
+.admin__sheet { display: grid; gap: 14px; }
+.admin__sheet-head { display: flex; gap: 14px; align-items: center; }
+.admin__sheet-head .badge { margin-left: 8px; vertical-align: middle; }
+.admin__facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.admin__facts dt { color: var(--muted); }
+.admin__facts dd { margin: 0; color: var(--text); font-weight: 600; }
+.admin__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tile__sub { color: var(--muted); font-size: 0.78rem; }

@@ -46,7 +46,7 @@ export function renderAccount(root) {
       // « mon espace » : toutes les pages qui ne sont pas dans la barre de navigation
       ...[['#/listes', 'grid', 'Mes listes'], ['#/amis', 'user', 'Amis'], ['#/badges', 'sparkles', 'Badges et objectif'],
         ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'], ['#/reglages', 'gear', 'Réglages'],
-        ...(state.isAdmin ? [['#/admin', 'chart', 'Admin']] : [])]
+        ...(state.isAdmin ? [['admin.html', 'chart', 'Administration']] : [])]
         .map(([href, name, label]) => h('a', { class: 'btn account__settings', href }, icon(name, 18), label))),
     h('section', { class: 'panel' },
       h('h2', { class: 'panel__title' }, 'Connecté en tant que'),

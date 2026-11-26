@@ -1,0 +1,3 @@
+# Historiques personnels : jamais envoyés sur GitHub (dépôt public)
+tests/real-data/*
+!tests/real-data/LISEZMOI.md
