@@ -11,7 +11,17 @@ import { sb } from './supabase.js';
 import { state } from './store.js';
 
 // (import « en bloc » : un js/config.js plus ancien, sans cette clé, ne casse pas le site)
-export const vapidKey = () => String(config.VAPID_PUBLIC_KEY || '').trim();
+// Clé publique : celle de js/config.js, sinon celle que la fonction « send-notifications »
+// a créée et rangée dans la base (lue par vapid_public_key()).
+let dbKey = '';
+export const vapidKey = () => String(config.VAPID_PUBLIC_KEY || dbKey || '').trim();
+export async function loadVapidKey() {
+  if (!vapidKey() && state.v4) {
+    const { data } = await sb.rpc('vapid_public_key').then((r) => r, () => ({ data: null }));
+    dbKey = typeof data === 'string' ? data : '';
+  }
+  return vapidKey();
+}
 
 /** Types de notifications et leurs réglages par défaut. */
 export const NOTIFY_TYPES = [
@@ -63,6 +73,7 @@ export async function currentSubscription() {
  * Lève une erreur au message lisible en cas de refus ou de problème.
  */
 export async function enablePush() {
+  await loadVapidKey();
   const support = pushSupport();
   if (!support.configured) throw new Error('Les notifications ne sont pas encore configurées sur ce site (clé VAPID manquante).');
   if (support.needsInstall) throw new Error('Sur iPhone, ajoute d’abord le site à l’écran d’accueil (iOS 16.4 ou plus).');

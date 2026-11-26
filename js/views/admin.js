@@ -106,12 +106,12 @@ export function renderAdmin(root, { standalone = false } = {}) {
   // ------------------------------------------------------------------ données
   async function refresh(manual = false) {
     const [overview, daily, users, health, history, errors, log] = await Promise.all([
-      sb.from('admin_overview').select('*').maybeSingle(),
-      sb.from('admin_daily').select('*'),
+      sb.rpc('admin_overview_data').maybeSingle(),
+      sb.rpc('admin_daily_data'),
       sb.rpc('admin_users'),
-      sb.from('admin_latest_health_checks').select('*'),
+      sb.rpc('admin_health_data'),
       sb.from('health_checks').select('at, check_name, status').order('at', { ascending: false }).limit(300),
-      sb.from('admin_recent_errors').select('*'),
+      sb.rpc('admin_errors_data'),
       sb.from('admin_log').select('*').order('at', { ascending: false }).limit(200),
     ]);
     const failed = [overview, daily, users, health, history, errors, log].find((r) => r.error);

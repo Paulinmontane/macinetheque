@@ -37,10 +37,11 @@ async function caller(req, env) {
   if (env.CRON_SECRET && req.headers.get('x-cron-secret') === env.CRON_SECRET) return 'cron';
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!token) return null;
-  const r = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
+  // la base dit elle-même si ce compte est admin (table « admins » ou app_metadata)
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_admin_status`, { method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
   if (!r.ok) return null;
-  const user = await r.json();
-  return user?.app_metadata?.role === 'admin' ? 'admin' : null;
+  const status = await r.json();
+  return status?.admin ? 'admin' : null;
 }
 
 const CORS = {
@@ -50,6 +51,21 @@ const CORS = {
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
+/**
+ * Secrets rangés dans la table protégée public.app_secrets (lisible par le
+ * serveur seulement) : évite de les saisir à la main dans le tableau de bord.
+ * Un secret défini dans les réglages de la fonction reste prioritaire.
+ */
+async function withDbSecrets(env) {
+  if (env.CRON_SECRET && env.VAPID_PRIVATE_KEY) return env;
+  try {
+    const r = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets?select=name,value`, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } });
+    if (!r.ok) return env;
+    const rows = await r.json();
+    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...Object.fromEntries(Object.entries(env).filter(([, v]) => v)) };
+  } catch { return env; }
+}
+
 
 // ---- health-check/handler.js
 // ============================================================================
@@ -58,6 +74,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 //  « Lancer une vérification maintenant » de la page Admin (compte admin).
 //  Chaque test est enregistré dans la table health_checks.
 // ============================================================================
+
 
 /** Exécute une vérification en mesurant le temps ; ne lève jamais d'erreur. */
 async function measure(name, fn) {
@@ -121,6 +138,7 @@ async function runChecks(env) {
 
 async function handler(req, env) {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  env = await withDbSecrets(env); // CRON_SECRET peut être rangé dans la base
   const who = await caller(req, env);
   if (!who) return json({ error: 'réservé à l’admin' }, 403);
   const checks = await runChecks(env);

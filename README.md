@@ -274,7 +274,9 @@ Tant que les étapes ci-dessous ne sont pas faites, le site fonctionne comme ava
 1. Supabase → **Authentication** → **Emails** (ou **Email Templates**) → **Reset password** : remplace le contenu par celui de [`supabase/email-templates/reset-password.html`](supabase/email-templates/reset-password.html) → **Save**. (Il contient `{{ .Token }}`, le code, et garde le lien en secours.)
 2. **Authentication** → **Providers** (ou **Sign In / Providers**) → **Email** : **Email OTP Expiration** = `900` (15 minutes) et **Email OTP Length** = `6` → **Save**.
 
-### 4.4 Les vérifications de santé et les notifications (facultatif)
+### 4.4 Les vérifications de santé et les notifications
+> Sur le projet MaCinéthèque, c'est **déjà fait** (fonctions déployées le 26/11/2026, tâches planifiées, clés créées par le serveur et rangées dans la table protégée `app_secrets`). Les étapes ci-dessous ne servent que pour un nouveau projet.
+
 Ces deux fonctions tournent sur les serveurs de Supabase (gratuit).
 1. **Invente un mot de passe** pour les tâches planifiées (ex. 30 lettres et chiffres au hasard) : c'est ton `CRON_SECRET`.
 2. Pour les notifications, génère tes clés : sur un ordinateur avec Node, `node supabase/functions/generate-vapid-keys.mjs`. Colle la **clé publique** dans `js/config.js` (`VAPID_PUBLIC_KEY = '…'`) et garde la clé privée pour l'étape 3.

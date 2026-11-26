@@ -15,7 +15,8 @@
 //  (facultatifs : VAPID_SUBJECT, SITE_URL). SUPABASE_* sont fournis par Supabase.
 // ============================================================================
 import { db, json, CORS } from '../_shared/rest.js';
-import { sendPush } from '../_shared/webpush.js';
+import { withDbSecrets } from '../_shared/rest.js';
+import { sendPush, generateVapidKeys } from '../_shared/webpush.js';
 
 const DEFAULT_HOUR = 18;
 const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé (cron manqué)
@@ -214,10 +215,18 @@ async function notifyUser(base, env, vapid, uid, { test, today, hour, prefs, cac
 // ---------------------------------------------------------------------------
 /** handler(req, env, { now }) — `now` ne sert qu'aux tests. */
 export default async function handler(req, env, { now = new Date() } = {}) {
+  env = await withDbSecrets(env); // CRON_SECRET et clés VAPID peuvent être rangés dans la base
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'POST seulement' }, 405);
   const who = await identify(req, env);
   if (!who) return json({ error: 'non autorisé' }, 403);
+  // pas encore de clés : la fonction les crée elle-même et les range dans la base (table protégée)
+  if (!env.VAPID_PUBLIC_KEY && !env.VAPID_PRIVATE_KEY && env.SUPABASE_SERVICE_ROLE_KEY) {
+    const keys = await generateVapidKeys();
+    const saved = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets`, { method: 'POST', headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify([{ name: 'VAPID_PUBLIC_KEY', value: keys.publicKey }, { name: 'VAPID_PRIVATE_KEY', value: keys.privateKey }]) }).catch(() => null);
+    if (saved?.ok) env = await withDbSecrets({ ...env, CRON_SECRET: env.CRON_SECRET });
+  }
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return json({ error: 'VAPID non configuré : clés VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY manquantes dans les secrets de la fonction' }, 503);
   const vapid = { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || env.SITE_URL || 'https://paulinmontane.github.io/macinetheque/' };
 

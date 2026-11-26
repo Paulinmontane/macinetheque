@@ -37,10 +37,11 @@ async function caller(req, env) {
   if (env.CRON_SECRET && req.headers.get('x-cron-secret') === env.CRON_SECRET) return 'cron';
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!token) return null;
-  const r = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
+  // la base dit elle-même si ce compte est admin (table « admins » ou app_metadata)
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_admin_status`, { method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
   if (!r.ok) return null;
-  const user = await r.json();
-  return user?.app_metadata?.role === 'admin' ? 'admin' : null;
+  const status = await r.json();
+  return status?.admin ? 'admin' : null;
 }
 
 const CORS = {
@@ -49,6 +50,21 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+/**
+ * Secrets rangés dans la table protégée public.app_secrets (lisible par le
+ * serveur seulement) : évite de les saisir à la main dans le tableau de bord.
+ * Un secret défini dans les réglages de la fonction reste prioritaire.
+ */
+async function withDbSecrets(env) {
+  if (env.CRON_SECRET && env.VAPID_PRIVATE_KEY) return env;
+  try {
+    const r = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets?select=name,value`, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } });
+    if (!r.ok) return env;
+    const rows = await r.json();
+    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...Object.fromEntries(Object.entries(env).filter(([, v]) => v)) };
+  } catch { return env; }
+}
 
 
 // ---- _shared/webpush.js
@@ -131,6 +147,14 @@ async function vapidKey(publicKey, privateKey) {
  *   endpoint : adresse de l'abonnement (seule son origine sert d'« audience »)
  *   subject  : « mailto:… » ou « https://… » (contact du site)
  */
+/** Nouvelle paire de clés VAPID : { publicKey (65 octets, base64url), privateKey (d, base64url) }. */
+async function generateVapidKeys() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return { publicKey: bytesToB64u(raw), privateKey: jwk.d };
+}
+
 async function vapidAuthorization({ endpoint, publicKey, privateKey, subject, now = Date.now(), ttl = 12 * 3600 }) {
   const header = bytesToB64u(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const claims = bytesToB64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + ttl, sub: subject })));
@@ -180,6 +204,7 @@ async function sendPush({ subscription, payload, vapid, ttl = 86400, urgency = '
 //  Secrets à définir : VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET
 //  (facultatifs : VAPID_SUBJECT, SITE_URL). SUPABASE_* sont fournis par Supabase.
 // ============================================================================
+
 
 
 const DEFAULT_HOUR = 18;
@@ -379,10 +404,18 @@ async function notifyUser(base, env, vapid, uid, { test, today, hour, prefs, cac
 // ---------------------------------------------------------------------------
 /** handler(req, env, { now }) — `now` ne sert qu'aux tests. */
 async function handler(req, env, { now = new Date() } = {}) {
+  env = await withDbSecrets(env); // CRON_SECRET et clés VAPID peuvent être rangés dans la base
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'POST seulement' }, 405);
   const who = await identify(req, env);
   if (!who) return json({ error: 'non autorisé' }, 403);
+  // pas encore de clés : la fonction les crée elle-même et les range dans la base (table protégée)
+  if (!env.VAPID_PUBLIC_KEY && !env.VAPID_PRIVATE_KEY && env.SUPABASE_SERVICE_ROLE_KEY) {
+    const keys = await generateVapidKeys();
+    const saved = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets`, { method: 'POST', headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify([{ name: 'VAPID_PUBLIC_KEY', value: keys.publicKey }, { name: 'VAPID_PRIVATE_KEY', value: keys.privateKey }]) }).catch(() => null);
+    if (saved?.ok) env = await withDbSecrets({ ...env, CRON_SECRET: env.CRON_SECRET });
+  }
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return json({ error: 'VAPID non configuré : clés VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY manquantes dans les secrets de la fonction' }, 503);
   const vapid = { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || env.SITE_URL || 'https://paulinmontane.github.io/macinetheque/' };
 

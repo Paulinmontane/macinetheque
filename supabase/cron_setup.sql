@@ -4,7 +4,6 @@
 -- ============================================================================
 --  Remplace avant de coller :
 --    TON-PROJET   → l'identifiant de ton projet (dans l'adresse https://TON-PROJET.supabase.co)
---    TON-SECRET   → le mot de passe inventé et enregistré comme secret CRON_SECRET des fonctions
 --  Puis : SQL Editor → Create a new snippet → coller → Run.
 -- ============================================================================
 
@@ -16,7 +15,7 @@ begin
   perform cron.schedule('macinetheque-sante', '7 */6 * * *', $job$
     select net.http_post(
       url := 'https://TON-PROJET.supabase.co/functions/v1/health-check',
-      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'TON-SECRET'),
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select value from public.app_secrets where name = 'CRON_SECRET')),
       body := '{"source":"cron"}'::jsonb)
   $job$);
 
@@ -24,7 +23,7 @@ begin
   perform cron.schedule('macinetheque-notifications', '2 * * * *', $job$
     select net.http_post(
       url := 'https://TON-PROJET.supabase.co/functions/v1/send-notifications',
-      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'TON-SECRET'),
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select value from public.app_secrets where name = 'CRON_SECRET')),
       body := '{"source":"cron"}'::jsonb)
   $job$);
 end $$;

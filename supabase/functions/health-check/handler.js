@@ -5,6 +5,7 @@
 //  Chaque test est enregistré dans la table health_checks.
 // ============================================================================
 import { db, caller, json, CORS } from '../_shared/rest.js';
+import { withDbSecrets } from '../_shared/rest.js';
 
 /** Exécute une vérification en mesurant le temps ; ne lève jamais d'erreur. */
 async function measure(name, fn) {
@@ -68,6 +69,7 @@ export async function runChecks(env) {
 
 export default async function handler(req, env) {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  env = await withDbSecrets(env); // CRON_SECRET peut être rangé dans la base
   const who = await caller(req, env);
   if (!who) return json({ error: 'réservé à l’admin' }, 403);
   const checks = await runChecks(env);

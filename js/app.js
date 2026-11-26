@@ -17,6 +17,7 @@ import { renderSettings, applyRemoteTheme } from './views/settings.js';
 import { renderImport } from './views/import.js';
 import { renderPerson } from './views/person.js';
 import { renderAdmin } from './views/admin.js';
+import { loadVapidKey } from './push.js';
 import { renderFriends, renderFriend } from './views/friends.js';
 import { renderLists, renderList, renderPublicList, renderPublicPage } from './views/lists.js';
 import { renderBadges, startBadges } from './views/badges.js';
@@ -200,6 +201,7 @@ async function onSession(session) {
     loadingUser = null;
   }
   applyRemoteTheme(); // le thème enregistré en ligne suit d'un appareil à l'autre
+  loadVapidKey().catch(() => {}); // clé publique des notifications (si elle est rangée dans la base)
   // une visite comptée au plus une fois par session (simple compteur du jour)
   try { if (!sessionStorage.getItem('macinetheque:visite')) { sessionStorage.setItem('macinetheque:visite', '1'); trackEvent('visit'); } } catch { /* navigation privée */ }
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }

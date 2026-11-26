@@ -77,6 +77,14 @@ async function vapidKey(publicKey, privateKey) {
  *   endpoint : adresse de l'abonnement (seule son origine sert d'« audience »)
  *   subject  : « mailto:… » ou « https://… » (contact du site)
  */
+/** Nouvelle paire de clés VAPID : { publicKey (65 octets, base64url), privateKey (d, base64url) }. */
+export async function generateVapidKeys() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return { publicKey: bytesToB64u(raw), privateKey: jwk.d };
+}
+
 export async function vapidAuthorization({ endpoint, publicKey, privateKey, subject, now = Date.now(), ttl = 12 * 3600 }) {
   const header = bytesToB64u(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const claims = bytesToB64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + ttl, sub: subject })));

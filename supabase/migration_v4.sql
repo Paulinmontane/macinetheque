@@ -709,6 +709,58 @@ revoke all on function public.admin_action(text, uuid) from public, anon;
 grant execute on function public.admin_action(text, uuid) to authenticated;
 
 -- ----------------------------------------------------------------------------
+-- 13. Secrets du serveur (lisibles par les Edge Functions seulement)
+-- ----------------------------------------------------------------------------
+--   CRON_SECRET (mot de passe des tâches planifiées, créé ici au hasard) et les
+--   clés des notifications (créées par la fonction « send-notifications » à son
+--   premier lancement). Personne ne peut les lire depuis le site : seule la clé
+--   PUBLIQUE des notifications est donnée au site par vapid_public_key().
+create table if not exists public.app_secrets (
+  name        text primary key,
+  value       text not null,
+  created_at  timestamptz not null default now()
+);
+alter table public.app_secrets enable row level security;
+revoke all on public.app_secrets from anon, authenticated;
+insert into public.app_secrets (name, value)
+values ('CRON_SECRET', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''))
+on conflict (name) do nothing;
+create or replace function public.vapid_public_key() returns text
+  language sql stable security definer set search_path = '' as $$
+  select value from public.app_secrets where name = 'VAPID_PUBLIC_KEY'
+$$;
+revoke all on function public.vapid_public_key() from public;
+grant execute on function public.vapid_public_key() to anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 14. Durcissement : les vues admin ne sont pas exposées à l'API
+-- ----------------------------------------------------------------------------
+--   Les vues admin_* restent lisibles par la base elle-même (SQL Editor,
+--   connecteur Claude). La page Admin passe par les fonctions admin_*_data(),
+--   qui vérifient d'abord que le compte est administrateur.
+alter view public.admin_overview set (security_invoker = true);
+alter view public.admin_daily set (security_invoker = true);
+alter view public.admin_user_activity set (security_invoker = true);
+alter view public.admin_latest_health_checks set (security_invoker = true);
+alter view public.admin_recent_errors set (security_invoker = true);
+revoke all on public.admin_overview, public.admin_daily, public.admin_user_activity, public.admin_latest_health_checks, public.admin_recent_errors from anon, authenticated;
+create or replace function public.admin_overview_data() returns setof public.admin_overview
+  language sql stable security definer set search_path = '' as $$ select * from public.admin_overview where public.is_admin() $$;
+create or replace function public.admin_daily_data() returns setof public.admin_daily
+  language sql stable security definer set search_path = '' as $$ select * from public.admin_daily where public.is_admin() $$;
+create or replace function public.admin_health_data() returns setof public.admin_latest_health_checks
+  language sql stable security definer set search_path = '' as $$ select * from public.admin_latest_health_checks where public.is_admin() $$;
+create or replace function public.admin_errors_data() returns setof public.admin_recent_errors
+  language sql stable security definer set search_path = '' as $$ select * from public.admin_recent_errors where public.is_admin() $$;
+revoke all on function public.admin_overview_data(), public.admin_daily_data(), public.admin_health_data(), public.admin_errors_data() from public, anon;
+grant execute on function public.admin_overview_data(), public.admin_daily_data(), public.admin_health_data(), public.admin_errors_data() to authenticated;
+revoke all on function public.count_note() from public, anon, authenticated;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+revoke all on function public.is_permanent_admin() from public, anon;
+grant execute on function public.is_permanent_admin() to authenticated;
+
+-- ----------------------------------------------------------------------------
 -- 11. Tâches planifiées (pg_cron)
 -- ----------------------------------------------------------------------------
 --   Sauvegardes : chaque lundi à 4 h (UTC). Purge : chaque 1er du mois.

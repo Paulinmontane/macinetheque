@@ -11,7 +11,7 @@ const strip = (code) => code
   .replace(/^export (async function|function|const|let)/gm, '$1');
 for (const name of ['health-check', 'send-notifications']) {
   const handler = fs.readFileSync(path.join(dir, name, 'handler.js'), 'utf8');
-  const shared = [...handler.matchAll(/from '\.\.\/_shared\/([a-z]+)\.js'/g)].map((m) => m[1]);
+  const shared = [...new Set([...handler.matchAll(/from '\.\.\/_shared\/([a-z]+)\.js'/g)].map((m) => m[1]))];
   const parts = [
     `// Edge Function « ${name} » de MaCinéthèque — fichier unique généré par build-dashboard.mjs.`,
     '// À coller tel quel dans Supabase (Edge Functions → Deploy a new function → Via Editor).',
