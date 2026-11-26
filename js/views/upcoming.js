@@ -160,7 +160,7 @@ export function renderUpcoming(root) {
       const picks = (data.forYou || []).filter((p) => filter === 'all' || p.item.type === filter);
       parts.push(h('section', { class: 'up-foryou' },
         h('h2', { class: 'section-title' }, icon('sparkles', 18), ' Pour toi'),
-        data.forYouState === 'loading' ? skeleton(4)
+        data.forYouState === 'loading' ? h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Je cherche les sorties qui te correspondent…')
           : data.forYouState === 'cold' ? h('p', { class: 'muted' }, 'Note quelques films ou séries : je repérerai ici les sorties qui te correspondent.')
             : picks.length ? h('div', { class: 'up-row' }, picks.map(upCard))
               : h('p', { class: 'muted' }, 'Rien de particulier pour tes goûts dans les prochaines sorties.')));
