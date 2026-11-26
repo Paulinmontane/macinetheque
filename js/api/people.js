@@ -67,7 +67,7 @@ export async function searchPeople(query, signal, max = 2) {
   if (text.length < 3) return [];
   const key = normalize(text);
   if (!searchCache.has(key)) {
-    const request = sparql(`SELECT ?item ?itemLabel ?itemDescription (MAX(?sl) AS ?links) (SAMPLE(?img) AS ?photo)
+    const request = withRetry(() => sparql(`SELECT ?item ?itemLabel ?itemDescription (MAX(?sl) AS ?links) (SAMPLE(?img) AS ?photo)
         (MAX(?act0) AS ?act) (MAX(?dir0) AS ?dir) WHERE {
       hint:Query hint:optimizer "None".
       { SELECT ?item (MIN(?n0) AS ?n) WHERE {
@@ -83,7 +83,7 @@ export async function searchPeople(query, signal, max = 2) {
       OPTIONAL { ?item wdt:P18 ?img }
       OPTIONAL { ?item wikibase:sitelinks ?sl }
       ${LABELS}
-    } GROUP BY ?item ?itemLabel ?itemDescription ?n`, signal, 12000).then((rows) => rows
+    } GROUP BY ?item ?itemLabel ?itemDescription ?n`, signal, 12000)).then((rows) => rows
       .filter((row) => row.itemLabel && !/^Q\d+$/.test(row.itemLabel))
       .map((row) => ({
         type: 'personne',
