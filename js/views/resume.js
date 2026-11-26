@@ -1,0 +1,239 @@
+// ============================================================================
+//  « À reprendre » (accueil) : pour chaque série commencée, le prochain
+//  épisode à regarder, avec un appui pour le marquer « vu » en un geste.
+//
+//   - prochain épisode = le premier épisode non vu APRÈS le dernier épisode vu ;
+//   - séries non touchées depuis plus de 3 mois → section repliée « En pause » ;
+//   - « Abandonner » (migration V4) : la série quitte la rangée, et reste
+//     retrouvable avec « Voir les séries abandonnées » ;
+//   - les épisodes viennent de items.seasons_meta (déjà enregistré) ; les titres
+//     arrivent ensuite, série par série, depuis TVMaze (mis en cache pendant la visite).
+//   Si TVMaze est en panne, la carte s'affiche quand même (sans le titre de l'épisode).
+// ============================================================================
+import { h, icon, toast, todayISO, shiftDate, formatDuration, isAbort } from '../utils.js';
+import { state, saveRating, updateItem } from '../store.js';
+import { getShow } from '../api/tvmaze.js';
+import { poster, itemUrl } from '../ui/cards.js';
+import { starInput } from '../ui/stars.js';
+import { datePicker } from '../ui/datepicker.js';
+import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
+
+const PAUSE_DAYS = 92; // « plus de 3 mois sans y toucher »
+const shows = new Map(); // id de l'œuvre → série TVMaze complète (cache de la visite)
+const failed = new Set(); // séries dont TVMaze n'a pas répondu (on n'insiste pas)
+
+const pad = (n) => String(n).padStart(2, '0');
+const code = (ep) => `S${pad(ep.season)}E${pad(ep.episode)}`;
+const compare = (a, b) => a.season - b.season || a.episode - b.episode;
+
+/** Tous les épisodes d'une série (ordre saison/épisode), ou null si on ne les connaît pas encore. */
+function episodesOf(item) {
+  const show = shows.get(item.id);
+  if (show) {
+    return show.seasons.flatMap((s) => s.episodes.map((ep) => (
+      { season: s.number, episode: ep.number, title: ep.title, runtime: ep.runtime, airdate: ep.airdate })));
+  }
+  const meta = item.seasons_meta; // {"1": [[1, 58], [2, 48]]} : numéros et durées
+  if (!meta || typeof meta !== 'object') return null;
+  return Object.entries(meta)
+    .flatMap(([season, list]) => (Array.isArray(list) ? list : []).map(([episode, runtime]) => (
+      { season: Number(season), episode: Number(episode), title: null, runtime: runtime || null, airdate: null })))
+    .sort(compare);
+}
+
+/**
+ * Séries commencées : [{ item, next, last, touched }]
+ *   next    : prochain épisode, ou 'chargement' (épisodes pas encore connus) ;
+ *   touched : date du dernier visionnage (AAAA-MM-JJ).
+ * Les séries terminées (aucun épisode après le dernier vu) n'y figurent pas.
+ */
+function startedSeries() {
+  const byItem = new Map();
+  for (const row of state.ratings) {
+    if (row.episode == null || row.season == null) continue; // seuls les épisodes comptent
+    if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
+    byItem.get(row.item_id).push(row);
+  }
+  const today = todayISO();
+  const list = [];
+  for (const [itemId, rows] of byItem) {
+    const item = state.items.get(itemId);
+    if (!item || item.type !== 'serie' || item.source !== 'tvmaze') continue;
+    const last = rows.reduce((best, row) => (compare(row, best) > 0 ? row : best), rows[0]);
+    const dates = rows.map((row) => row.watched_on || (row.created_at || '').slice(0, 10)).filter(Boolean).sort();
+    const touched = dates[dates.length - 1] || today;
+    const seen = new Set(rows.map((row) => `${row.season}/${row.episode}`));
+    const episodes = episodesOf(item);
+    let next = 'chargement';
+    if (episodes) {
+      // pas d'épisode futur : on ne propose que ce qui est déjà sorti
+      next = episodes.find((ep) => compare(ep, last) > 0 && !seen.has(`${ep.season}/${ep.episode}`) && !(ep.airdate && ep.airdate > today)) || null;
+    } else if (failed.has(item.id)) next = null; // épisodes introuvables : on ne propose rien
+    if (next) list.push({ item, next, last, touched });
+  }
+  return list.sort((a, b) => (a.touched < b.touched ? 1 : a.touched > b.touched ? -1 : 0));
+}
+
+/** Séries abandonnées (même celles dont on ne connaît pas le prochain épisode). */
+const abandonedItems = () => [...state.items.values()].filter((item) => item.type === 'serie' && item.status === 'abandoned');
+
+// ---------------------------------------------------------------------------
+//  Rangée
+// ---------------------------------------------------------------------------
+
+/**
+ * La rangée « À reprendre » (un élément à insérer), ou null s'il n'y a rien à
+ * afficher — dans ce cas, ne rien insérer.
+ */
+export function resumeRow() {
+  if (!state.loaded) return null;
+  if (!startedSeries().length && !abandonedItems().length) return null;
+
+  const root = h('section', { class: 'resume', 'aria-label': 'À reprendre' });
+  let pauseOpen = false;
+  let showAbandoned = false;
+
+  /** (Re)dessine toute la rangée à partir des données en mémoire. */
+  function draw() {
+    const cutoff = shiftDate(todayISO(), -PAUSE_DAYS);
+    const all = startedSeries().filter((entry) => entry.item.status !== 'abandoned');
+    const active = all.filter((entry) => entry.touched >= cutoff);
+    const paused = all.filter((entry) => entry.touched < cutoff);
+    const abandoned = abandonedItems();
+    root.hidden = !active.length && !paused.length && !abandoned.length;
+
+    const pauseBox = h('details', { class: 'resume__pause', open: pauseOpen },
+      h('summary', {}, `En pause (${paused.length})`, h('span', { class: 'resume__hint' }, 'pas touchées depuis plus de 3 mois')),
+      h('div', { class: 'resume__row' }, paused.map(cardFor)));
+    pauseBox.addEventListener('toggle', () => { pauseOpen = pauseBox.open; });
+
+    const abandonedBox = h('div', { class: 'resume__abandoned' },
+      h('ul', { class: 'resume__lost' }, abandoned.map((item) => h('li', { class: 'resume__lost-item' },
+        h('a', { class: 'resume__lost-title', href: itemUrl(item) }, item.title),
+        h('button', { class: 'btn btn--small', type: 'button', onClick: () => restore(item) }, 'Reprendre')))));
+
+    root.replaceChildren(
+      ...(active.length ? [
+        h('h2', { class: 'resume__title' }, 'À reprendre'),
+        h('div', { class: 'resume__row' }, active.map(cardFor)),
+      ] : []),
+      ...(paused.length ? [pauseBox] : []),
+      ...(abandoned.length ? [
+        h('button', { class: 'resume__link', type: 'button', 'aria-expanded': String(showAbandoned), onClick: () => { showAbandoned = !showAbandoned; draw(); } },
+          showAbandoned ? 'Masquer les séries abandonnées' : `Voir les séries abandonnées (${abandoned.length})`),
+        ...(showAbandoned ? [abandonedBox] : []),
+      ] : []));
+  }
+
+  /** Une carte : affiche, série, S02E06, titre, durée. */
+  function cardFor(entry) {
+    const { item, next } = entry;
+    const waiting = next === 'chargement';
+    return h('button', {
+      class: `resume-card${waiting ? ' is-loading' : ''}`, type: 'button',
+      'aria-label': waiting ? `${item.title} : prochain épisode en chargement` : `${item.title}, ${code(next)}${next.title ? ` ${next.title}` : ''}`,
+      onClick: () => { if (!waiting) openSheet(entry); },
+    },
+    h('div', { class: 'resume-card__poster' }, poster(item)),
+    h('div', { class: 'resume-card__body' },
+      h('span', { class: 'resume-card__show' }, item.title),
+      h('span', { class: 'resume-card__code' }, waiting ? 'Chargement…' : code(next)),
+      ...(waiting ? [] : [
+        h('span', { class: 'resume-card__ep' }, next.title || ' '),
+        h('span', { class: 'resume-card__time' }, next.runtime ? formatDuration(next.runtime) : ' '),
+      ])));
+  }
+
+  async function restore(item) {
+    try { await updateItem(item.id, { status: null }); toast('Série reprise'); } catch (error) { console.error(error); toast('Impossible pour le moment, réessaie.', 'error'); }
+    draw();
+  }
+
+  // ---- fenêtre « Vu / Ouvrir la fiche / Abandonner »
+  function openSheet({ item, next }) {
+    let rating = null;
+    const stars = starInput({ value: null, label: `Note de ${code(next)}`, size: 'lg', onChange: (n) => { rating = n; } });
+    const date = datePicker();
+    const close = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fermer' }, icon('close', 18));
+    const seen = h('button', { class: 'btn btn--primary', type: 'button' }, icon('check', 18), 'Vu');
+    const panel = h('div', { class: 'modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${item.title} ${code(next)}` },
+      h('div', { class: 'modal__head' },
+        h('div', {},
+          h('h2', { class: 'modal__title' }, item.title),
+          h('p', { class: 'modal__sub' }, [code(next), next.title, next.runtime ? formatDuration(next.runtime) : null].filter(Boolean).join(' · '))),
+        close),
+      h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Ma note (facultative)'), h('div', { class: 'modal__stars' }, stars)),
+      h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Vu le'), date),
+      h('div', { class: 'modal__foot resume-sheet__foot' },
+        h('a', { class: 'btn', href: itemUrl(item), onClick: () => shut() }, 'Ouvrir la fiche'),
+        seen),
+      ...(state.v4 ? [h('button', { class: 'btn btn--ghost btn--small resume-sheet__drop', type: 'button', onClick: abandon }, 'Abandonner cette série')] : []));
+    const modal = h('div', { class: 'modal' }, panel);
+    function shut() {
+      document.removeEventListener('keydown', onKey);
+      modal.classList.remove('is-visible');
+      setTimeout(() => modal.remove(), 220);
+    }
+    const onKey = (event) => { if (event.key === 'Escape' && !document.querySelector('.confirm')) shut(); };
+
+    async function submit() {
+      seen.disabled = true;
+      try {
+        await saveRating(item, { season: next.season, episode: next.episode }, {
+          rating, watched_on: date.getValue(), ...(next.runtime ? { runtime: next.runtime } : {}),
+        });
+        shut();
+        showSaved({ label: rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title, detail: levelLabel(next.season, next.episode), rating, short: !rating });
+        draw(); // la carte passe à l'épisode suivant
+      } catch (error) {
+        console.error(error);
+        seen.disabled = false;
+        showFailed({ message: /futur/.test(error.message) ? error.message : '', onRetry: submit });
+      }
+    }
+    async function abandon() {
+      try {
+        const saved = await updateItem(item.id, { status: 'abandoned' });
+        if (!saved) throw new Error('Champ non disponible');
+        shut();
+        toast(`« ${item.title} » abandonnée`);
+        draw();
+      } catch (error) {
+        console.error(error);
+        toast('Impossible pour le moment, réessaie.', 'error');
+      }
+    }
+    document.addEventListener('keydown', onKey);
+    modal.addEventListener('click', (event) => { if (event.target === modal) shut(); });
+    close.addEventListener('click', shut);
+    seen.addEventListener('click', submit);
+    document.body.append(modal);
+    requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add('is-visible')));
+    panel.tabIndex = -1;
+    panel.focus({ preventScroll: true });
+  }
+
+  // ---- chargement progressif des épisodes (titres), une série à la fois
+  async function loadShows() {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const todo = () => startedSeries().map((entry) => entry.item)
+      .concat([...state.items.values()].filter((item) => item.type === 'serie' && item.status !== 'abandoned' && item.source === 'tvmaze' && state.ratings.some((r) => r.item_id === item.id && r.episode != null)))
+      .filter((item, i, list) => list.indexOf(item) === i && !shows.has(item.id) && !failed.has(item.id));
+    for (let item = todo()[0]; item; item = todo()[0]) {
+      if (!root.isConnected) return; // on a quitté l'accueil
+      try {
+        const show = await getShow(item.source_id);
+        shows.set(item.id, show);
+      } catch (error) {
+        if (isAbort(error)) return;
+        failed.add(item.id); // TVMaze ne répond pas : la carte reste, sans titre d'épisode
+      }
+      draw();
+      await new Promise((resolve) => setTimeout(resolve, 300)); // TVMaze limite le rythme
+    }
+  }
+
+  draw();
+  loadShows();
+  return root;
+}

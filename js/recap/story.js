@@ -13,6 +13,9 @@ import { avatar } from '../views/stats.js';
 import { recapTitle, recapName } from './service.js';
 import { shareRecap } from './share.js';
 import { periodLabel } from '../stats/core.js';
+import { state } from '../store.js';
+import { badgesOfYear } from '../badges.js';
+import { medal } from '../views/badges.js';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const plural = (n, one, many) => `${n > 1 ? many : one}`;
@@ -146,6 +149,14 @@ export function buildScreens(r) {
         w.poster ? h('img', { src: w.poster, alt: '', class: 'story__thumb' }) : h('span', { class: 'story__thumb' }),
         h('span', { class: 'story__top-title' }, w.title), h('span', { class: 'story__rank-v' }, `★ ${formatNumber(w.rating, Number.isInteger(w.rating) ? 0 : 1)}`))))) : null);
     add('top', kicker('Ton top de l’année'), top('Films', r.top5Films), top('Séries', r.top5Series));
+  }
+  // 11 bis. badges gagnés pendant l'année (écran sauté s'il n'y en a pas)
+  const earned = r.kind === 'year' ? (r.badges || badgesOfYear(state.items, state.ratings, r.key)) : [];
+  if (earned.length) {
+    add('badges', kicker(`Tes badges de ${r.key}`),
+      h('p', { class: 'story__big story__big--sm' }, `${formatNumber(earned.length)} ${plural(earned.length, 'badge', 'badges')}`),
+      h('ul', { class: 'story__badges' }, earned.map((b) => h('li', { class: 'story__badge-item' }, medal(b),
+        h('span', { class: 'story__badge-name' }, b.name), ...(b.date ? [h('span', { class: 'story__badge-date' }, formatDate(b.date, { short: true }))] : [])))));
   }
   // 12. carte finale + partage
   const share = h('button', { class: 'btn btn--primary story__share', type: 'button' }, icon('share', 18), 'Partager');

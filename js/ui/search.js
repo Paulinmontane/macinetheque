@@ -7,15 +7,18 @@
 // ============================================================================
 import { h, icon, debounce, normalize, isAbort } from '../utils.js';
 import { searchAll, thumbnail } from '../catalog.js';
+import { searchPeople } from '../api/people.js';
 import { itemUrl, typeLabel } from './cards.js';
 import { findItem, getRating } from '../store.js';
 
 const MIN_CHARS = 2;
 const DEBOUNCE_MS = 300;
 const MAX_SUGGESTIONS = 8;
+const MAX_PEOPLE = 2; // les personnes ne doivent pas noyer les œuvres
 
 export function createSearch() {
-  let results = []; // suggestions affichées
+  let results = []; // suggestions affichées (œuvres, puis au plus 2 personnes)
+  let people = []; // personnes (acteurs, réalisateurs) correspondant au texte
   let active = -1; // index de la suggestion surlignée (-1 = aucune)
   let ghostRest = ''; // fin de titre proposée en gris
   let ghostTitle = ''; // titre complet correspondant
@@ -99,9 +102,10 @@ export function createSearch() {
       thumb.append(img);
     }).catch(() => {});
 
-    const saved = findItem(item.source, item.source_id);
+    const isPerson = item.type === 'personne';
+    const saved = isPerson ? null : findItem(item.source, item.source_id);
     const mine = saved && getRating(saved.id)?.rating;
-    const details = [item.year, item.type === 'film' ? item.description : (item.countries?.[0] || item.description)].filter(Boolean).join(' · ');
+    const details = isPerson ? (item.description || '') : [item.year, item.type === 'film' ? item.description : (item.countries?.[0] || item.description)].filter(Boolean).join(' · ');
     return h('li', {
       class: 'suggestion', id: `suggestion-${index}`, role: 'option', 'aria-selected': 'false',
       onMousedown: (event) => event.preventDefault(), // garde le curseur dans le champ
@@ -113,7 +117,9 @@ export function createSearch() {
       h('span', { class: 'suggestion__title' }, item.title),
       h('span', { class: 'suggestion__meta' }, details || ' ')),
     mine && h('span', { class: 'suggestion__mine' }, `★ ${mine}`),
-    h('span', { class: `badge badge--${item.type}` }, typeLabel(item)));
+    isPerson
+      ? h('span', { class: 'badge badge--personne' }, item.kind === 'realisateur' ? 'Réalisateur' : 'Acteur')
+      : h('span', { class: `badge badge--${item.type}` }, typeLabel(item)));
   }
 
   function render({ pending = 0, failed = [] } = {}, signal) {
@@ -150,9 +156,14 @@ export function createSearch() {
     const { signal } = controller;
     const show = (state) => {
       if (signal.aborted) return;
-      results = state.results.slice(0, MAX_SUGGESTIONS);
+      lastState = state;
+      results = [...state.results.slice(0, MAX_SUGGESTIONS), ...people.slice(0, MAX_PEOPLE)];
       render(state, signal);
     };
+    people = [];
+    let lastState = { results: [], pending: 1, failed: [] };
+    // les personnes arrivent à part : si Wikidata tarde ou ne répond pas, les œuvres s'affichent quand même
+    searchPeople(query, signal, MAX_PEOPLE).then((found) => { if (!signal.aborted) { people = found; show(lastState); } }).catch(() => {});
     if (!results.length) render({ pending: 1 }, signal); // squelettes tout de suite
     try {
       show(await searchAll(query, signal, show));
@@ -166,7 +177,7 @@ export function createSearch() {
 
   function go(item) {
     close(true);
-    location.hash = itemUrl(item);
+    location.hash = item.type === 'personne' ? `#/personne/${encodeURIComponent(item.source_id)}` : itemUrl(item);
   }
 
   function close(clearInput = false) {

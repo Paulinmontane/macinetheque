@@ -6,6 +6,8 @@ import { h, icon, normalize, formatNumber } from '../utils.js';
 import { collection, state } from '../store.js';
 import { card, grid, emptyState, pageHeader } from '../ui/cards.js';
 import { pendingRecap, bannerText } from '../recap/service.js';
+import { resumeRow } from './resume.js';
+import { goalCard } from './badges.js';
 
 // Les réglages sont gardés tant que l'onglet reste ouvert.
 const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true };
@@ -136,7 +138,9 @@ export function renderCollection(root, { query = '' } = {}) {
   }
 
   const banner = recapBanner();
-  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), toolbar, count, results);
+  const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
+  const resume = resumeRow(); // « À reprendre » : prochains épisodes
+  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
   update();
 }
 

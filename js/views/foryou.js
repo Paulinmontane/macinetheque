@@ -12,6 +12,7 @@ import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved, showFailed } from '../ui/confirm.js';
+import { addToListButton } from './lists.js';
 
 const VISIBLE = 12; // nombre de suggestions affichées en même temps
 const filters = { type: 'all', genre: '' }; // gardés tant que l'onglet reste ouvert
@@ -132,7 +133,7 @@ export function renderForYou(root) {
         h('h2', { class: 'reco__title' }, h('a', { href: itemUrl(candidate) }, candidate.title)),
         why,
         summary),
-      h('div', { class: 'reco__actions' }, seen, later, skip));
+      h('div', { class: 'reco__actions' }, seen, later, ...(state.v4 ? [addToListButton(candidate)] : []), skip));
 
     // -- résumé et affiche : complétés quand la carte arrive à l'écran
     const paintSummary = () => { summary.textContent = candidate.blurb_fr || blurbOf(candidate.summary_fr) || blurbOf(candidate.summary_original) || ''; };

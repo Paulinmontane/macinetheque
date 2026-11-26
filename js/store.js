@@ -42,8 +42,10 @@ const ITEM_FIELDS = ['source', 'source_id', 'type', 'title', 'year', 'countries'
 const ITEM_FIELDS_V2 = ['wikidata_id', 'directors', 'actors', 'credits_at'];
 // … et par la migration V3 (durées des épisodes, vérifications)
 const ITEM_FIELDS_V3 = ['seasons_meta', 'meta_at', 'cast_at'];
+// … et par la migration V4 (série abandonnée, date de la dernière actualisation)
+const ITEM_FIELDS_V4 = ['status', 'refreshed_at'];
 const LIST_FIELDS = ['countries', 'genres', 'directors', 'actors'];
-const itemFields = () => [...ITEM_FIELDS, ...(state.v2 ? ITEM_FIELDS_V2 : []), ...(state.v3 ? ITEM_FIELDS_V3 : [])];
+const itemFields = () => [...ITEM_FIELDS, ...(state.v2 ? ITEM_FIELDS_V2 : []), ...(state.v3 ? ITEM_FIELDS_V3 : []), ...(state.v4 ? ITEM_FIELDS_V4 : [])];
 
 /**
  * Durées des épisodes d'une série, saison par saison, au format stocké dans

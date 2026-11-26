@@ -15,6 +15,11 @@ import { renderForYou } from './views/foryou.js';
 import { renderRecaps } from './views/recaps.js';
 import { renderSettings, applyRemoteTheme } from './views/settings.js';
 import { renderImport } from './views/import.js';
+import { renderPerson } from './views/person.js';
+import { renderAdmin } from './views/admin.js';
+import { renderFriends, renderFriend } from './views/friends.js';
+import { renderLists, renderList, renderPublicList, renderPublicPage } from './views/lists.js';
+import { renderBadges, startBadges } from './views/badges.js';
 import { createSearch } from './ui/search.js';
 import { brand } from './ui/logo.js';
 
@@ -29,11 +34,12 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
   { href: '#/a-voir', label: 'À voir', icon: 'bookmark', match: ['a-voir'] },
+  { href: '#/prochainement', label: 'Prochainement', short: 'Bientôt', icon: 'calendar', match: ['prochainement'] },
   { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi'] },
   { href: '#/recaps', label: 'Récaps', icon: 'replay', match: ['recaps'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats'] },
-  { href: '#/compte', label: 'Compte', icon: 'user', match: ['compte'] },
 ];
+// « Compte » (mon espace : listes, amis, badges, import, admin…) est dans l'en-tête, à côté des réglages
 
 // ---------------------------------------------------------------------------
 //  Écrans « hors connexion au compte »
@@ -74,7 +80,8 @@ function showLoadError(error) {
 //  Ossature du site une fois connecté : en-tête, recherche, navigation
 // ---------------------------------------------------------------------------
 function showShell() {
-  const link = (item) => h('a', { class: 'nav__link', href: item.href, dataset: { match: item.match.join(' ') } }, icon(item.icon, 20), h('span', {}, item.label));
+  const link = (item) => h('a', { class: 'nav__link', href: item.href, dataset: { match: item.match.join(' ') }, 'aria-label': item.label },
+    icon(item.icon, 20), item.short ? h('span', {}, h('span', { class: 'nav__long' }, item.label), h('span', { class: 'nav__short' }, item.short)) : h('span', {}, item.label));
   view = h('main', { class: 'view', id: 'view', tabindex: '-1' });
   app.replaceChildren(
     h('header', { class: 'topbar' },
@@ -82,7 +89,8 @@ function showShell() {
         brand({ href: '#/' }),
         createSearch(),
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
-        h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)))),
+        h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)),
+        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste amis ami badges admin' } }, icon('user', 20)))),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
 }
@@ -112,7 +120,15 @@ function route() {
   else if (page === 'pour-toi') leaveView = renderForYou(view);
   else if (page === 'recaps') leaveView = renderRecaps(view, { open: new URLSearchParams(query).get('ouvrir') });
   else if (page === 'reglages') leaveView = renderSettings(view);
+  else if (page === 'badges') leaveView = renderBadges(view);
   else if (page === 'importer') leaveView = renderImport(view);
+  else if (page === 'admin') leaveView = renderAdmin(view);
+  else if (page === 'amis') leaveView = renderFriends(view, { query });
+  else if (page === 'ami' && parts[1]) leaveView = renderFriend(view, parts[1]);
+  else if (page === 'listes') leaveView = renderLists(view);
+  else if (page === 'liste' && parts[1]) leaveView = renderList(view, parts[1]);
+  else if (page === 'l' && parts[1]) leaveView = renderPublicList(view, parts[1], { links: true });
+  else if (page === 'personne' && parts[1]) leaveView = renderPerson(view, parts[1]);
   else if (page === 'stats') renderStats(view);
   else if (page === 'compte') renderAccount(view);
   else if (page === 'recherche' && parts[1]) leaveView = renderResults(view, parts.slice(1).join('/'));
@@ -126,14 +142,29 @@ function route() {
     if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
   }
   // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.
-  const isList = page !== 'oeuvre';
+  const isList = page !== 'oeuvre' && page !== 'personne';
   window.scrollTo(0, isList ? scrollMemory.get(location.hash) || 0 : 0);
 }
 
 // ---------------------------------------------------------------------------
 //  Connexion / déconnexion
 // ---------------------------------------------------------------------------
+/** Lien « #/l/<jeton> » ouvert sans être connecté : on affiche la liste publique (lecture seule). */
+let signedOut = false;
+let publicShown = false;
+let leavePublic = null;
+function showPublicList() {
+  const match = /^#\/l\/([^/?]+)/.exec(location.hash);
+  leavePublic?.();
+  leavePublic = null;
+  publicShown = !!match;
+  if (!match) return false;
+  leavePublic = renderPublicPage(app, decodeURIComponent(match[1]));
+  return true;
+}
+
 async function onSession(session) {
+  if (session) { signedOut = false; publicShown = false; leavePublic?.(); leavePublic = null; }
   if (recovering && session) { // lien « mot de passe oublié » : choisir un nouveau mot de passe
     view = null;
     renderAuth(app, { mode: 'reset', onRecovered: () => { recovering = false; toast('Mot de passe modifié'); onSession(session); } });
@@ -145,6 +176,8 @@ async function onSession(session) {
     view = null;
     currentHash = null;
     reset();
+    signedOut = true;
+    if (showPublicList()) return; // lien de liste partagée : lisible sans compte
     const notice = urlAuth.error ? { kind: 'error', text: authMessage(urlAuth.error.replace(/\+/g, ' ')) } : null;
     urlAuth.error = null;
     renderAuth(app, { mode: 'login', notice });
@@ -169,6 +202,7 @@ async function onSession(session) {
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
   showShell();
   route();
+  startBadges(); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
 }
 
 // erreurs techniques : gardées anonymement pour le tableau de bord admin
@@ -184,6 +218,8 @@ function start() {
   window.addEventListener('hashchange', () => {
     // Les liens reçus par email mettent un jeton après le « # » : ce n'est pas une page.
     if (location.hash && !location.hash.startsWith('#/')) return;
+    // hors connexion : seul le passage vers / depuis une liste publique change l'écran
+    if (signedOut) { if (publicShown || location.hash.startsWith('#/l/')) onSession(null); return; }
     route();
   });
   // Supabase prévient à chaque changement : session retrouvée au démarrage,

@@ -14,13 +14,16 @@ import { loadItem, recall, enrichFromWikidata } from '../catalog.js';
 import {
   findItem, getRating, saveRating, deleteRating, markSeasonSeen,
   addToWatchlist, removeFromWatchlist, isInWatchlist, updateItem,
-  seasonAverage, seriesAverage, seasonsMetaOf,
+  seasonAverage, seriesAverage, seasonsMetaOf, state,
 } from '../store.js';
 import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
 import { translateToFrench, cachedTranslations, looksEnglish } from '../api/translate.js';
 import { starInput, starDisplay } from '../ui/stars.js';
 import { poster, typeLabel, emptyState } from '../ui/cards.js';
+import { refreshItem, applyFresh, isStale } from '../refresh.js';
+import { addToListButton } from './lists.js';
+import { friendsRatingsBlock } from './friends.js';
 
 export function renderItem(root, { source, id, focusRating = false }) {
   const controller = new AbortController();
@@ -78,7 +81,11 @@ export function renderItem(root, { source, id, focusRating = false }) {
   loadItem(source, id, signal).then(async (item) => {
     if (signal.aborted) return;
     draw(item, { loading: false });
-    refreshSavedCopy(item);
+    // fiche enregistrée pas vérifiée depuis plus de 30 jours : mise à jour complète,
+    // sinon on se contente de combler ce qui manquait
+    const savedNow = findItem(source, id);
+    if (state.v4 && savedNow && !item.offline && isStale(savedNow)) applyFresh(savedNow, item).catch(() => {});
+    else refreshSavedCopy(item);
     // 3) Film iTunes : le pays de production vient de Wikidata.
     const patch = await enrichFromWikidata(item, signal);
     if (patch && !signal.aborted) {
@@ -145,13 +152,21 @@ export function renderItem(root, { source, id, focusRating = false }) {
           h('h1', { class: 'item__title' }, item.title),
           facts.length ? h('p', { class: 'item__facts' }, facts.join(' · ')) : null,
           item.genres?.length ? h('ul', { class: 'chips' }, item.genres.map((g) => h('li', { class: 'chip' }, g))) : null,
-          h('div', { class: 'item__actions' }, watchlistButton(item)),
+          h('div', { class: 'item__actions' }, watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : [])),
           h('section', { class: 'item__summary' },
             h('h2', { class: 'sr-only' }, 'Résumé'),
             mainSummary(item, loading)))),
       ratingPanel,
       ...(item.type === 'serie' ? [seasonsSection(item, loading)] : []),
     );
+
+    // « Tes amis l'ont noté » : inséré seulement s'il y a des notes d'amis à montrer
+    if (state.v4) {
+      const mine = drawing;
+      friendsRatingsBlock(item.source, item.source_id).then((block) => {
+        if (block && !mine.signal.aborted && ratingPanel.isConnected) ratingPanel.after(block);
+      }).catch(() => {});
+    }
 
     if (focusRating) {
       focusRating = false;
@@ -204,6 +219,33 @@ export function renderItem(root, { source, id, focusRating = false }) {
       sync();
     });
     onRated(sync); // noter l'œuvre la retire de la liste
+    sync();
+    return button;
+  }
+
+  // ------------------------------------------------------------------ actualiser
+  /** « Actualiser » : recharge la fiche depuis la source (visible seulement si l'œuvre est enregistrée). */
+  function refreshButton(item) {
+    const button = h('button', { class: 'btn', type: 'button', title: 'Recharger la fiche depuis la source (affiche, résumé, épisodes…)' }, icon('refresh', 18), 'Actualiser');
+    const sync = () => { button.hidden = !findItem(item.source, item.source_id); };
+    button.addEventListener('click', async () => {
+      const saved = findItem(item.source, item.source_id);
+      if (!saved) return;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        const { fresh, newEpisodes: added } = await refreshItem(saved, signal);
+        if (signal.aborted) return;
+        draw(fresh, { loading: false }); // le bouton est redessiné avec la fiche
+        toast(added > 0 ? `Fiche actualisée · ${added} nouve${added > 1 ? 'aux épisodes' : 'l épisode'}` : 'Fiche actualisée');
+      } catch (error) {
+        if (isAbort(error) || signal.aborted) return;
+        toast(`Impossible d’actualiser pour le moment : ${error.message}`, 'error');
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
+    });
+    onRated(sync); // noter une œuvre l'enregistre : le bouton apparaît
     sync();
     return button;
   }

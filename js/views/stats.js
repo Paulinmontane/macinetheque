@@ -12,6 +12,7 @@ import {
   buildViewings, periodStats, actorStats, shiftPeriod, periodLabel, workKey, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES,
 } from '../stats/core.js';
 import { ensureStatsData } from '../stats/complete.js';
+import { goalCard } from './badges.js';
 
 // Réglages gardés tant que l'onglet reste ouvert
 const view = { period: { kind: 'all', key: '' }, actors: 'all', notes: 'works' };
@@ -58,10 +59,12 @@ export function renderStats(root) {
     const today = todayISO();
     const data = buildViewings(state.items, state.ratings);
     const s = periodStats(data, state.ratings, state.items, view.period, today);
+    const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
     body.replaceChildren(
       periodBar(data, today),
       timeSection(s),
       countersSection(s),
+      ...(goal ? [goal] : []),
       notesSection(s),
       h('div', { class: 'stats-grid' },
         rankPanel('Genres préférés', 'Œuvres vues sur la période · note moyenne', s.genres),
@@ -235,6 +238,7 @@ export function renderStats(root) {
       h('div', { class: 'actor-sheet__head' }, avatar(person, 'xl'),
         h('h2', { class: 'modal__title' }, person.name),
         h('p', { class: 'modal__sub' }, [formatTime(all.minutes), plural(works.length, 'œuvre vue', 'œuvres vues'), all.average != null ? `${formatNumber(all.average, 1)}★ de moyenne` : null].filter(Boolean).join(' · '))),
+      h('a', { class: 'btn btn--small actor-sheet__more', href: `#/personne/${encodeURIComponent(person.id)}`, onClick: () => shut() }, 'Voir sa filmographie'),
       h('div', { class: 'actor-sheet__works' }, works.map((item) => {
         const note = collection().find((e) => e.item.id === item.id)?.rating;
         return h('a', { class: 'actor-sheet__work', href: itemUrl(item), onClick: () => shut() },

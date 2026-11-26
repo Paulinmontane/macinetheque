@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v4'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v5'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -22,6 +22,9 @@ const SHELL = [
   'js/import/parse.js', 'js/import/match.js', 'js/views/import.js',
   'js/views/auth.js', 'js/views/collection.js', 'js/views/watchlist.js', 'js/views/stats.js',
   'js/views/item.js', 'js/views/results.js', 'js/views/account.js',
+  // badges, objectif de l'année, sauvegardes, notifications (V4)
+  'css/extras.css', 'js/badges.js', 'js/backup.js', 'js/push.js',
+  'js/views/badges.js', 'js/views/data.js', 'js/views/extras-settings.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 
@@ -54,4 +57,37 @@ self.addEventListener('fetch', (event) => {
       .catch(async () => (await caches.match(request, { ignoreSearch: true }))
         || (request.mode === 'navigate' ? caches.match('index.html') : Response.error())),
   );
+});
+
+// ---------------------------------------------------------------------------
+//  Notifications push : affichage du message reçu, puis ouverture de la bonne page au clic.
+//  Le message (JSON chiffré puis déchiffré par le navigateur) contient : title, body, url, tag.
+// ---------------------------------------------------------------------------
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : '' }; }
+  const title = data.title || 'MaCinéthèque';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    tag: data.tag || undefined, // une notification du même type en remplace une autre
+    data: { url: data.url || './' },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  // l'adresse (« #/recaps?ouvrir=… ») est relative au site
+  const target = new URL(event.notification.data?.url || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const open = windows.find((w) => w.url.startsWith(self.registration.scope));
+    if (open) {
+      await open.focus();
+      if ('navigate' in open && open.url !== target) await open.navigate(target).catch(() => {});
+      return;
+    }
+    await self.clients.openWindow(target);
+  })());
 });

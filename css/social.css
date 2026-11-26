@@ -1,0 +1,123 @@
+/* ============================================================================
+   MaCinéthèque — amis et listes personnalisées (V4).
+   Couleurs uniquement via les variables du thème (js/theme.js).
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- éléments communs */
+.social { display: grid; gap: 4px; }
+.social__row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.social__row .input, .social__row .select { flex: 1 1 180px; min-width: 0; width: auto; }
+.social__row--tight { margin-top: 10px; }
+.social__who { margin: 14px 0 6px; }
+.input--emoji { max-width: 90px; flex: 0 0 90px; text-align: center; font-size: 1.2rem; }
+.lists__bar { margin-bottom: 18px; }
+.modal__form { display: grid; gap: 14px; }
+
+/* interrupteurs « oui / non » */
+.switches { display: grid; gap: 2px; }
+.switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; padding: 6px 0; cursor: pointer; }
+.switch__label { font-size: 0.95rem; }
+.switch__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.switch__track { position: relative; flex: none; width: 46px; height: 28px; border-radius: 999px; background: var(--star-empty); border: 1px solid var(--line-strong); transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease); }
+.switch__track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--text); transition: transform 0.2s var(--ease), background-color 0.2s var(--ease); }
+.switch__input:checked ~ .switch__track { background: var(--accent); border-color: var(--accent); }
+.switch__input:checked ~ .switch__track::after { transform: translateX(18px); background: var(--accent-ink); }
+.switch__input:focus-visible ~ .switch__track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch__input:disabled ~ .switch__track { opacity: 0.55; }
+
+/* personnes (amis, demandes, membres) */
+.people { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
+.person { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.person:last-child { border-bottom: 0; }
+.person__avatar { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-text); font-weight: 800; }
+.person__avatar--big { width: 56px; height: 56px; font-size: 1.4rem; }
+.person__name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.person__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* fil d'activité */
+.activity { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.activity__row { display: flex; align-items: center; gap: 12px; }
+.activity__poster { flex: none; width: 36px; }
+.activity__poster .poster { border-radius: 5px; box-shadow: none; }
+.activity__text { flex: 1; min-width: 0; font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
+.activity__text strong { color: var(--text); }
+.activity__text a { color: var(--accent-text); }
+
+/* page d'un ami */
+.friend__head { display: flex; align-items: center; gap: 14px; }
+.friend__tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.friend__tile { display: grid; gap: 2px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.friend__tile strong { color: var(--title); font-size: 1.4rem; font-weight: 800; }
+.friend__tile span { color: var(--muted); font-size: 0.8rem; }
+@media (min-width: 560px) { .friend__tiles { grid-template-columns: repeat(4, 1fr); } }
+
+/* compatibilité */
+.compat__score { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.compat__value { color: var(--accent-text); font-size: 2.4rem; font-weight: 800; letter-spacing: -0.03em; }
+.compat__bar { height: 8px; margin-top: 8px; border-radius: 999px; background: var(--star-empty); overflow: hidden; }
+.compat__bar span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.compat__sub { margin: 8px 0 0; }
+.compat__list { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; }
+.compat__row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 0.92rem; }
+.compat__title { color: var(--accent-text); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.compat__notes { color: var(--muted); font-size: 0.82rem; }
+
+/* « Tes amis l'ont noté » (fiche d'une œuvre) */
+.friendsrate__list { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.friendsrate__row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.friendsrate__who { font-weight: 700; }
+.friendsrate__comment { flex-basis: 100%; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- listes */
+.listgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.listcard { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; transition: border-color 0.2s var(--ease), transform 0.2s var(--ease); }
+.listcard:hover { border-color: var(--line-strong); }
+.listcard:active { transform: scale(0.99); }
+.listcard__covers { display: flex; height: 120px; background: var(--surface-2); }
+.listcard__covers img { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
+.listcard__emoji { margin: auto; font-size: 2.6rem; }
+.listcard__body { padding: 12px 14px 14px; display: grid; gap: 4px; }
+.listcard__name { font-size: 1rem; font-weight: 700; color: var(--title); overflow-wrap: anywhere; }
+.listcard .chips { margin-top: 4px; }
+
+.emojis { display: flex; flex-wrap: wrap; gap: 6px; }
+.emojis__btn { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 1.2rem; }
+.emojis__btn:hover { border-color: var(--line-strong); }
+
+/* liste réordonnable */
+.lrows { list-style: none; display: grid; gap: 8px; margin: 10px 0 0; padding: 0; }
+.lrows__help { margin: 0 0 4px; }
+.lrows__empty { padding: 14px 0; }
+.lrow { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.lrow.is-dragging { border-color: var(--accent); box-shadow: var(--shadow); background: var(--surface); position: relative; z-index: 2; }
+.lrow__handle { flex: none; display: grid; place-items: center; width: 40px; height: 52px; border-radius: 8px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.lrow__handle:hover, .lrow__handle:focus-visible { color: var(--text); background: var(--surface); }
+.lrow.is-dragging .lrow__handle { cursor: grabbing; color: var(--accent-text); }
+.lrow__poster { flex: none; width: 46px; }
+.lrow__poster .poster { border-radius: 5px; box-shadow: none; }
+.lrow__text { flex: 1; min-width: 0; }
+.lrow__title { display: block; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.lrow__remove { flex: none; }
+
+/* bouton « Ajouter à une liste » */
+.list-add { gap: 6px; }
+.list-add--compact { width: 100%; justify-content: center; margin-top: 4px; }
+.card > .list-add { margin-top: 6px; }
+
+/* fenêtre « Ajouter à une liste » */
+.picker { display: grid; gap: 14px; }
+.picker__list { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; max-height: 40dvh; overflow-y: auto; }
+.picker__row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); text-align: left; }
+.picker__row:hover { border-color: var(--line-strong); }
+.picker__row.is-in { border-color: var(--accent-line); color: var(--accent-text); }
+.picker__name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* page publique d'une liste (sans compte) */
+.public { min-height: 100dvh; }
+.public__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: var(--page); margin: 0 auto; padding: calc(12px + var(--safe-top)) var(--gutter) 12px; }
+.public__main { max-width: var(--page); margin: 0 auto; padding: 8px var(--gutter) 60px; }
+.card__link--static { display: block; }
+
+/* petites affiches : le titre de remplacement doit tenir dans la vignette */
+.lrow__poster .poster, .activity__poster .poster { padding: 2px; }
+.lrow__poster .poster__title, .activity__poster .poster__title { font-size: 0.52rem; line-height: 1.15; }

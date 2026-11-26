@@ -8,6 +8,7 @@ import { state, collection } from '../store.js';
 import { pageHeader } from '../ui/cards.js';
 import { authMessage } from './auth.js';
 import { passwordField, linkConfirmation } from '../ui/password.js';
+import { dataSection } from './data.js';
 
 export function renderAccount(root) {
   const count = collection().length;
@@ -31,23 +32,6 @@ export function renderAccount(root) {
     toast('Mot de passe modifié');
   });
 
-  // ---- export (une copie de sécurité de ses notes, au format JSON)
-  const exportButton = h('button', { class: 'btn', type: 'button' }, 'Exporter mes données');
-  exportButton.addEventListener('click', () => {
-    const data = {
-      exporte_le: new Date().toISOString(),
-      oeuvres: [...state.items.values()],
-      notes: state.ratings,
-      liste_a_voir: [...state.watchlist.entries()].map(([item_id, added_at]) => ({ item_id, added_at })),
-    };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    const link = h('a', { href: url, download: 'macinetheque-export.json' });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-
   const logout = h('button', { class: 'btn btn--danger', type: 'button' }, 'Se déconnecter');
   logout.addEventListener('click', async () => {
     logout.disabled = true;
@@ -59,16 +43,16 @@ export function renderAccount(root) {
   root.replaceChildren(
     pageHeader('Compte'),
     h('div', { class: 'account__links' },
-      h('a', { class: 'btn account__settings', href: '#/reglages' }, icon('gear', 18), 'Réglages : couleurs et apparence'),
-      h('a', { class: 'btn account__settings', href: '#/importer' }, icon('download', 18), 'Importer Netflix / Prime Video')),
+      // « mon espace » : toutes les pages qui ne sont pas dans la barre de navigation
+      ...[['#/listes', 'grid', 'Mes listes'], ['#/amis', 'user', 'Amis'], ['#/badges', 'sparkles', 'Badges et objectif'],
+        ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'], ['#/reglages', 'gear', 'Réglages'],
+        ...(state.isAdmin ? [['#/admin', 'chart', 'Admin']] : [])]
+        .map(([href, name, label]) => h('a', { class: 'btn account__settings', href }, icon(name, 18), label))),
     h('section', { class: 'panel' },
       h('h2', { class: 'panel__title' }, 'Connecté en tant que'),
       h('p', { class: 'account__email' }, state.user?.email || ''),
       h('p', { class: 'muted' }, `${count} œuvre${count > 1 ? 's' : ''} dans ta collection · ${state.watchlist.size} à voir. Tes données sont privées : toi seul peux les voir.`),
       logout),
     h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Mot de passe'), form),
-    h('section', { class: 'panel' },
-      h('h2', { class: 'panel__title' }, 'Mes données'),
-      h('p', { class: 'muted' }, 'Télécharge une copie de tes notes, commentaires et de ta liste à voir.'),
-      exportButton));
+    dataSection()); // « Mes données » : exports, réimport, sauvegardes, suppression du compte (js/views/data.js)
 }

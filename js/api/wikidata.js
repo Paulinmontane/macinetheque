@@ -20,14 +20,14 @@ const SPARQL = 'https://query.wikidata.org/sparql';
 
 // Types Wikidata considérés comme « un film » (film, film d'animation,
 // long métrage, téléfilm, documentaire, court métrage…).
-const FILM_TYPES = [
+export const FILM_TYPES = [
   'Q11424', 'Q202866', 'Q29168811', 'Q24869', 'Q506240', 'Q93204',
   'Q226730', 'Q20650540', 'Q24862', 'Q17517379',
 ].map((q) => `wd:${q}`).join(' ');
 
 // Types Wikidata considérés comme « une série » (série télévisée, série web,
 // mini-série, série d'animation, anime, sitcom, docu-série…).
-const SERIE_TYPES = [
+export const SERIE_TYPES = [
   'Q5398426', 'Q526877', 'Q1259759', 'Q581714', 'Q63952888', 'Q117467246',
   'Q15416', 'Q21188110',
 ].map((q) => `wd:${q}`).join(' ');
@@ -36,12 +36,12 @@ const SERIE_TYPES = [
 // par défaut, commun à toutes les langues — c'est là que Wikidata range les
 // titres et les noms identiques partout, comme « Avatar » ou « Christopher
 // Nolan »), puis anglais.
-const LABELS = 'SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,mul,en". }';
-const qidOf = (uri) => String(uri).split('/').pop();
+export const LABELS = 'SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,mul,en". }';
+export const qidOf = (uri) => String(uri).split('/').pop();
 const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
 /** Exécute une requête SPARQL et renvoie des lignes { variable: valeur }. */
-async function sparql(query, signal, timeout = 12000) {
+export async function sparql(query, signal, timeout = 12000) {
   const url = `${SPARQL}?format=json&query=${encodeURIComponent(query)}`;
   let data;
   // « trop de demandes » (429) ou surcharge passagère (503) : on patiente puis on réessaie

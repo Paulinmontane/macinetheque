@@ -8,6 +8,8 @@ import { h, icon, toast } from '../utils.js';
 import { state, saveSettings } from '../store.js';
 import { pageHeader } from '../ui/cards.js';
 import { logo } from '../ui/logo.js';
+import { privacyPanel } from './friends.js';
+import { goalSection, notificationsSection } from './extras-settings.js';
 
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 let saveTimer = null;
@@ -135,7 +137,10 @@ export function renderSettings(root) {
       h('div', { class: 'settings__actions' }, reset)),
     ...(state.v3 ? [] : [h('div', { class: 'banner' },
       h('p', {}, h('strong', {}, 'Thème gardé sur cet appareil seulement.')),
-      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))]));
+      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))]),
+    privacyPanel(), // « Amis et confidentialité » (V4)
+    goalSection(), // « Objectif de l'année » (V4)
+    notificationsSection()); // « Notifications » (V4)
   paint();
   return () => {};
 }

@@ -1044,3 +1044,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .admin__errors { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .admin__errors li { display: grid; gap: 2px; }
 .admin__errors code { overflow-wrap: anywhere; font-size: 0.82rem; }
+/* navigation : libellé court sur téléphone (« Bientôt » pour « Prochainement ») */
+.nav__short { display: none; }
+.nav--bottom .nav__long { display: none; }
+.nav--bottom .nav__short { display: inline; }
+.topbar__account { margin-left: -6px; }

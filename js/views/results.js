@@ -5,7 +5,8 @@
 import { h, isAbort } from '../utils.js';
 import { searchAll, thumbnail } from '../catalog.js';
 import { card, grid, skeletonGrid, emptyState, pageHeader, poster } from '../ui/cards.js';
-import { findItem, getRating } from '../store.js';
+import { findItem, getRating, state } from '../store.js';
+import { addToListButton } from './lists.js';
 
 export function renderResults(root, query) {
   const controller = new AbortController();
@@ -32,7 +33,7 @@ export function renderResults(root, query) {
     body.replaceChildren(grid(results.map((item) => {
       const saved = findItem(item.source, item.source_id);
       const mine = saved && getRating(saved.id)?.rating;
-      const node = card(item, { badge: mine ? `★ ${mine}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · ') });
+      const node = card(item, { badge: mine ? `★ ${mine}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · '), action: state.v4 ? addToListButton(item, { compact: true }) : null });
       if (!item.thumb_url && !item.poster_url) {
         // film Wikidata : l'affiche arrive de Wikipédia un instant plus tard
         thumbnail(item, signal).then((url) => {

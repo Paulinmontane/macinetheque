@@ -1,0 +1,107 @@
+/* ============================================================================
+   Extras V4 : badges, objectif de l'année, sauvegardes, notifications.
+   Couleurs uniquement via les variables du thème (js/theme.js).
+   ========================================================================== */
+
+/* ---- barre de progression (objectif, badges à débloquer) */
+.pbar { display: block; position: relative; height: 10px; border-radius: 999px; background: var(--star-empty); overflow: hidden; }
+.pbar__fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.6s var(--ease); }
+.pbar.is-done .pbar__fill { background: var(--success); }
+
+/* ---- carte « objectif de l'année » */
+.goal { display: grid; gap: 8px; margin: -6px 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.goal__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.goal__title { color: var(--title); font-size: 1rem; font-weight: 800; letter-spacing: -0.01em; }
+.goal__count { color: var(--accent-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.goal__status { color: var(--muted); font-size: 0.88rem; text-wrap: pretty; }
+.goal__link { display: inline-flex; align-items: center; gap: 2px; justify-self: start; color: var(--accent-text); font-size: 0.86rem; font-weight: 600; }
+.goal__link:hover { color: var(--accent-strong); }
+.stats-body > .goal { margin: 0 0 16px; }
+.view > .goal:not(:first-child) { margin-top: 0; }
+
+/* ---- réglage de l'objectif */
+.goal-form { display: grid; gap: 12px; max-width: 320px; }
+.goal-form__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.input--number { max-width: 160px; font-variant-numeric: tabular-nums; }
+
+/* ---- médaille d'un badge */
+.medal { flex: none; display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--accent-ink); background: var(--accent); border: 3px solid var(--accent-strong); font-weight: 800; letter-spacing: -0.03em; box-shadow: 0 2px 10px var(--shadow-color); }
+.medal__text { font-size: 1.15rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.medal__text.is-long { font-size: 0.98rem; }
+.medal.is-locked { background: var(--surface-2); border-color: var(--line-strong); color: var(--faint); box-shadow: none; }
+
+/* ---- page « Badges » */
+.badge-list { list-style: none; display: grid; gap: 12px; grid-template-columns: 1fr; }
+.badge-card { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 12px 14px; border: 1px solid var(--accent-line); border-radius: 14px; background: var(--accent-soft); }
+.badge-card.is-locked { border-color: var(--line); background: var(--surface); }
+.badge-card.is-locked .badge-card__name { color: var(--muted); }
+.badge-card__body { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.badge-card__name { color: var(--title); font-size: 1rem; font-weight: 800; letter-spacing: -0.01em; }
+.badge-card__text { color: var(--muted); font-size: 0.86rem; text-wrap: pretty; }
+.badge-card__date { color: var(--accent-text); font-size: 0.82rem; font-weight: 600; }
+.badge-card__progress { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.badge-card__progress .pbar { flex: 1; height: 8px; }
+.badge-card__count { color: var(--muted); font-size: 0.82rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ---- animation de déblocage (même esprit que la confirmation de note) */
+.badge-pop {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px;
+  background: var(--scrim); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  opacity: 0; transition: opacity 0.25s var(--ease); cursor: pointer;
+}
+.badge-pop.is-visible { opacity: 1; }
+.badge-pop__box { display: grid; justify-items: center; gap: 10px; max-width: 440px; text-align: center; transform: scale(0.94); transition: transform 0.25s var(--ease); }
+.badge-pop.is-visible .badge-pop__box { transform: scale(1); }
+.badge-pop .confirm__mark { width: 72px; height: 72px; }
+.badge-pop.is-visible .confirm__draw { stroke-dashoffset: 0; transition: stroke-dashoffset 0.42s var(--ease) 0.14s; }
+.badge-pop__medal { margin: 4px 0; opacity: 0; transform: scale(0.5) rotate(-12deg); }
+.badge-pop__medal .medal { width: 84px; height: 84px; }
+.badge-pop__medal .medal__text { font-size: 1.6rem; }
+.badge-pop.is-visible .badge-pop__medal { opacity: 1; transform: none; transition: opacity 0.3s var(--ease) 0.35s, transform 0.45s var(--ease) 0.35s; }
+.badge-pop__more { color: var(--muted); font-size: 0.88rem; text-wrap: balance; }
+
+/* ---- écran « badges » du récap annuel */
+.story__badges { list-style: none; display: grid; gap: 10px; width: 100%; max-width: 360px; max-height: 52dvh; overflow-y: auto; margin-top: 8px; }
+.story__badge-item { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--accent-line); border-radius: 14px; background: var(--accent-soft); text-align: left; }
+.story__badge-item .medal { width: 42px; height: 42px; border-width: 2px; }
+.story__badge-item .medal__text { font-size: 0.9rem; }
+.story__badge-name { flex: 1; min-width: 0; color: var(--title); font-weight: 700; }
+.story__badge-date { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+
+/* ---- Mes données : exports, vérification d'import, sauvegardes */
+.data__row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.data .settings__label { margin-top: 22px; }
+.verify { list-style: none; display: grid; gap: 8px; }
+.verify__row { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.verify__label { color: var(--title); font-weight: 700; }
+.verify__value { color: var(--muted); font-size: 0.9rem; text-wrap: pretty; }
+.verify__progress.is-done { color: var(--success); }
+.backups { list-style: none; display: grid; gap: 8px; }
+.backups__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.backups__what { display: grid; gap: 2px; min-width: 0; }
+.backups__what strong { color: var(--title); font-size: 0.95rem; }
+.backups__actions { display: flex; gap: 8px; }
+
+/* ---- Notifications */
+.notify__list { list-style: none; display: grid; gap: 10px; margin-bottom: 14px; }
+.notify__row { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.notify__label { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; cursor: pointer; }
+.notify__box { flex: none; width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); }
+.notify__text { display: grid; gap: 2px; min-width: 0; }
+.notify__text strong { color: var(--title); }
+.notify__text .muted { font-size: 0.84rem; }
+.notify__hour { margin-bottom: 4px; }
+.notify__status { min-height: 1.3em; margin-top: 10px; text-wrap: pretty; }
+.select--auto { width: auto; min-width: 90px; }
+
+@media (min-width: 720px) {
+  .badge-list { grid-template-columns: 1fr 1fr; }
+}
+
+/* Moins d'animations : simple fondu, sans zoom ni tracé. */
+@media (prefers-reduced-motion: reduce) {
+  .badge-pop__box { transform: none !important; }
+  .badge-pop__medal { opacity: 1 !important; transform: none !important; }
+  .badge-pop .confirm__draw { stroke-dashoffset: 0 !important; }
+  .pbar__fill { transition: none; }
+}

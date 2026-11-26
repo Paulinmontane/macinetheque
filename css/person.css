@@ -1,0 +1,49 @@
+/* ============================================================================
+   Page d'une personne (#/personne/<id>). Couleurs : variables du thème seulement.
+   ========================================================================== */
+.person { display: grid; gap: 18px; min-width: 0; }
+.person__back { justify-self: start; }
+.person__head { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.person__id { display: grid; gap: 6px; min-width: 0; }
+.person__name { color: var(--title); font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; overflow-wrap: anywhere; }
+.person__desc { color: var(--muted); font-size: 0.9rem; }
+.person__kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.person__seen { color: var(--muted); font-size: 0.88rem; }
+.person__seen strong { color: var(--accent-text); font-size: 1.05rem; }
+.person__loading { display: flex; align-items: center; gap: 10px; }
+.person__error { display: grid; gap: 10px; justify-items: start; }
+
+.person__bio:empty { display: none; }
+.person__bio { max-width: 72ch; }
+.person__bio-text { line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.person__source { margin-top: 6px; color: var(--faint); font-size: 0.76rem; }
+
+.person__tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.person-works { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.person-work { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.person-work:hover { border-color: var(--line-strong); }
+.person-work__main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; min-height: 44px; }
+.person-work__year { flex: none; width: 3.1em; color: var(--accent-text); font-weight: 700; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.person-work__text { display: grid; gap: 1px; min-width: 0; }
+.person-work__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-work__meta { color: var(--muted); font-size: 0.78rem; }
+.person-work__seen { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.person-work__vu { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-text); font-size: 0.74rem; font-weight: 700; }
+.person-work__note { color: var(--accent-text); font-weight: 700; font-size: 0.86rem; }
+.person-work__queued { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-size: 0.78rem; font-weight: 600; }
+.person-work .btn { flex: none; }
+
+@media (max-width: 420px) {
+  .person__head { flex-direction: column; text-align: center; }
+  .person__kinds { justify-content: center; }
+  .person-work { padding: 6px 10px; }
+  .person-work__year { width: 2.8em; }
+}
+
+/* lien « Voir sa filmographie » dans la fiche acteur des stats */
+.actor-sheet__more { justify-self: center; }
+
+/* badge « Acteur » / « Réalisateur » dans l'autocomplétion de la recherche */
+.badge--personne { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
+.person__partial { color: var(--warning); font-size: 0.84rem; margin-bottom: 10px; }
+.person__partial .resume__link { margin: 0; padding: 0; color: var(--accent-text); }

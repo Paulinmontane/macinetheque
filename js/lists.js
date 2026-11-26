@@ -1,0 +1,106 @@
+// ============================================================================
+//  Listes personnalisées : appels à Supabase (lists, list_items, list_members).
+//  Les règles d'accès (propriétaire, ami invité) sont vérifiées par la base.
+// ============================================================================
+import { sb } from './supabase.js';
+import { state } from './store.js';
+
+function check({ data, error }) {
+  if (error) {
+    console.error('[Listes]', error);
+    throw new Error(error.message || 'Erreur de base de données');
+  }
+  return data;
+}
+
+/** Mes listes (et celles où je suis invité), avec quelques affiches pour l'aperçu. */
+export async function fetchLists() {
+  const rows = check(await sb.from('lists')
+    .select('*, list_items(poster_url, position)').order('updated_at', { ascending: false }));
+  return rows.map((list) => {
+    const items = [...(list.list_items || [])].sort((a, b) => a.position - b.position);
+    return { ...list, count: items.length, covers: items.map((i) => i.poster_url).filter(Boolean).slice(0, 3), mine: list.user_id === state.user.id };
+  });
+}
+
+export async function createList({ name, description = '', emoji = '' }) {
+  // Identifiant choisi ici et pas de « RETURNING » : la règle de lecture des listes
+  // (can_edit_list) ne voit pas encore la ligne en cours de création. On relit ensuite.
+  const id = crypto.randomUUID();
+  check(await sb.from('lists').insert({
+    id, user_id: state.user.id, name: name.trim(), description: description.trim() || null, emoji: emoji.trim() || null,
+  }));
+  return check(await sb.from('lists').select('*').eq('id', id).single());
+}
+
+export async function updateList(id, patch) {
+  return check(await sb.from('lists').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select().single());
+}
+
+export async function deleteList(id) {
+  check(await sb.from('lists').delete().eq('id', id));
+}
+
+/** Une liste, ses œuvres dans l'ordre et ses membres (avec pseudo). */
+export async function fetchList(id) {
+  const list = check(await sb.from('lists').select('*').eq('id', id).maybeSingle());
+  if (!list) return null;
+  const [items, members] = await Promise.all([
+    sb.from('list_items').select('*').eq('list_id', id).order('position').order('id'),
+    sb.from('list_members').select('user_id').eq('list_id', id),
+  ]);
+  const memberIds = check(members).map((m) => m.user_id);
+  const ids = [...new Set([list.user_id, ...memberIds])];
+  const profiles = check(await sb.from('profiles').select('user_id, pseudo').in('user_id', ids));
+  const pseudoOf = new Map(profiles.map((p) => [p.user_id, p.pseudo]));
+  return {
+    ...list, mine: list.user_id === state.user.id,
+    items: check(items),
+    owner: pseudoOf.get(list.user_id) || 'Le propriétaire',
+    members: memberIds.map((uid) => ({ id: uid, pseudo: pseudoOf.get(uid) || 'Ami' })),
+  };
+}
+
+/** Œuvres déjà présentes dans une liste (pour cocher dans « Ajouter à une liste »). */
+export async function listIdsContaining(source, sourceId) {
+  const rows = check(await sb.from('list_items').select('list_id').eq('source', source).eq('source_id', String(sourceId)));
+  return new Set(rows.map((r) => r.list_id));
+}
+
+/** Ajoute une œuvre en fin de liste. Renvoie false si elle y était déjà. */
+export async function addToList(listId, item) {
+  const last = check(await sb.from('list_items').select('position').eq('list_id', listId).order('position', { ascending: false }).limit(1));
+  const { error } = await sb.from('list_items').insert({
+    list_id: listId, source: item.source, source_id: String(item.source_id), type: item.type,
+    title: item.title, year: item.year ?? null, poster_url: item.poster_url || item.thumb_url || null,
+    position: (last[0]?.position ?? 0) + 1,
+  });
+  if (error) {
+    if (error.code === '23505') return false; // déjà dans la liste
+    console.error('[Listes]', error);
+    throw new Error(error.message || 'Erreur de base de données');
+  }
+  sb.from('lists').update({ updated_at: new Date().toISOString() }).eq('id', listId).then(() => {}, () => {});
+  return true;
+}
+
+export async function removeFromList(rowId) {
+  check(await sb.from('list_items').delete().eq('id', rowId));
+}
+
+export async function setPosition(rowId, position) {
+  check(await sb.from('list_items').update({ position }).eq('id', rowId));
+}
+
+export async function addMember(listId, userId) {
+  check(await sb.from('list_members').insert({ list_id: listId, user_id: userId }));
+}
+
+export async function removeMember(listId, userId) {
+  check(await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', userId));
+}
+
+/** Page publique d'une liste partagée par lien : fonctionne SANS être connecté (clé anon). */
+export async function publicList(token) {
+  return check(await sb.rpc('public_list', { token }));
+}

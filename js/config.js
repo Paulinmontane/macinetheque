@@ -22,3 +22,9 @@ export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_Wtv8FHOGJAYbwyiOdXX9TA_c
 // Attention, cette adresse sera visible publiquement dans le code du site.
 // Laisse vide ('') si tu ne veux pas en mettre.
 export const MYMEMORY_EMAIL = '';
+
+// Facultatif : notifications push. Clé PUBLIQUE « VAPID » (sûre à publier), obtenue avec
+// `node supabase/functions/generate-vapid-keys.mjs` (voir le README). La clé PRIVÉE, elle,
+// reste secrète : elle se met dans les secrets de la fonction « send-notifications » de Supabase.
+// Laisse vide ('') tant que les notifications ne sont pas configurées.
+export const VAPID_PUBLIC_KEY = '';
