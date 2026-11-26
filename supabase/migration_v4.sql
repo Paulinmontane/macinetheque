@@ -422,13 +422,15 @@ grant usage, select on all sequences in schema public to authenticated;
 create or replace function public.can_edit_list(list uuid) returns boolean
   language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.lists l where l.id = list and l.user_id = auth.uid())
-      or exists (select 1 from public.list_members m where m.list_id = list and m.user_id = auth.uid())
+      -- un membre ne garde l'accès que tant qu'il est ami avec le propriétaire
+      or exists (select 1 from public.list_members m join public.lists l on l.id = m.list_id
+                 where m.list_id = list and m.user_id = auth.uid() and public.are_friends(l.user_id, auth.uid()))
 $$;
 revoke all on function public.can_edit_list(uuid) from public, anon;
 grant execute on function public.can_edit_list(uuid) to authenticated;
 
 drop policy if exists "listes : voir" on public.lists;
-create policy "listes : voir" on public.lists for select to authenticated using (public.can_edit_list(id));
+create policy "listes : voir" on public.lists for select to authenticated using ((select auth.uid()) = user_id or public.can_edit_list(id));
 drop policy if exists "listes : créer" on public.lists;
 create policy "listes : créer" on public.lists for insert to authenticated with check ((select auth.uid()) = user_id);
 drop policy if exists "listes : modifier" on public.lists;
