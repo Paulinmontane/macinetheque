@@ -5,6 +5,8 @@
 import { h, icon, toast } from '../utils.js';
 import { state, saveRating, removeFromWatchlist } from '../store.js';
 import { card, grid, emptyState, pageHeader, itemUrl } from '../ui/cards.js';
+import { releaseDates } from '../api/upcoming.js';
+import { todayISO } from '../utils.js';
 
 export function renderWatchlist(root) {
   const entries = [...state.watchlist.entries()]
@@ -53,6 +55,22 @@ export function renderWatchlist(root) {
     });
     return card(item, { action: h('div', { class: 'card__actions' }, seen, remove) });
   });
+
+  // Badge « Disponible » : film qui n'était pas encore sorti quand je l'ai ajouté, et qui l'est maintenant.
+  // Ajouté après coup (la page ne l'attend pas) ; sans réponse de Wikidata, rien ne change.
+  const qidOf = (item) => (item.source === 'wikidata' ? item.source_id : item.wikidata_id);
+  const maybe = entries.map((e, i) => ({ ...e, card: cards[i] }))
+    .filter((e) => e.item.type === 'film' && qidOf(e.item) && e.item.year >= Number(String(e.addedAt).slice(0, 4)));
+  if (maybe.length) {
+    releaseDates(maybe.map((e) => qidOf(e.item))).then((dates) => {
+      const today = todayISO();
+      for (const e of maybe) {
+        const date = dates.get(qidOf(e.item));
+        if (!date || date > today || date <= String(e.addedAt).slice(0, 10) || !e.card.isConnected) continue;
+        e.card.querySelector('.card__poster')?.append(h('span', { class: 'card__avail' }, 'Disponible'));
+      }
+    }).catch(() => {});
+  }
 
   root.replaceChildren(
     pageHeader('À voir', `${entries.length} œuvre${entries.length > 1 ? 's' : ''} en attente`),

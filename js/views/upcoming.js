@@ -1,0 +1,308 @@
+// ============================================================================
+//  Page « Prochainement » : sorties de films (Wikidata), prochains épisodes de
+//  mes séries et nouvelles séries très attendues (TVMaze), avec une section
+//  « Pour toi » tirée de mon profil de goûts. Chaque source est indépendante :
+//  si l'une ne répond pas, l'autre s'affiche quand même.
+// ============================================================================
+import { h, icon, toast, formatDate, todayISO, shiftDate, isAbort } from '../utils.js';
+import { state, findItem, ratingsOf, isInWatchlist, addToWatchlist, removeFromWatchlist, subscribe } from '../store.js';
+import { loadItem, thumbnail } from '../catalog.js';
+import { poster, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
+import { upcomingFilms, upcomingPremieres, nextEpisode, releaseDates } from '../api/upcoming.js';
+import { getFilmsFacts, getCredits } from '../api/wikidata.js';
+import { currentProfile } from '../reco/engine.js';
+import { scoreCandidate, MIN_RATED } from '../reco/profile.js';
+
+// ----------------------------------------------------------------- dates
+const toUTC = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+/** Nombre de jours entre aujourd'hui et une date AAAA-MM-JJ. */
+export function daysUntil(iso) { return Math.round((toUTC(iso) - toUTC(todayISO())) / 86400000); }
+/** « Aujourd'hui », « Demain », « Dans 12 jours »… */
+export function countdown(iso) {
+  const n = daysUntil(iso);
+  if (n < 0) return 'Disponible';
+  if (n === 0) return 'Aujourd’hui';
+  return n === 1 ? 'Demain' : `Dans ${n} jours`;
+}
+/** Lundi de la semaine d'une date. */
+function mondayOf(iso) {
+  const dow = (new Date(toUTC(iso)).getUTCDay() + 6) % 7; // lundi = 0
+  return shiftDate(iso, -dow);
+}
+function weekLabel(monday) {
+  const [y, m, d] = monday.split('-').map(Number);
+  return `Semaine du ${new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' }).format(new Date(y, m - 1, d))}`;
+}
+
+export function renderUpcoming(root) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const data = {
+    films: null, filmsError: null, // sorties de films (null = chargement)
+    mine: [], mineLoading: true, // prochains épisodes de mes séries
+    premieres: null, premieresError: null, // nouvelles séries attendues
+    available: [], // films de ma liste « à voir » enfin sortis
+    forYou: null, forYouState: 'loading', // sélection « Pour toi »
+  };
+  let filter = 'all';
+  const syncs = new Set(); // boutons « À voir » à mettre à jour
+  const posterObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    for (const entry of entries) if (entry.isIntersecting) { posterObserver.unobserve(entry.target); entry.target.__load?.(); }
+  }, { rootMargin: '300px' }) : null;
+
+  const content = h('div', { class: 'up__content' });
+  const tabs = h('div', { class: 'up__tabs', role: 'group', 'aria-label': 'Filtrer' },
+    [['all', 'Tout'], ['film', 'Films'], ['serie', 'Séries']].map(([key, label]) => {
+      const b = h('button', { class: 'chip-btn', type: 'button', 'aria-pressed': String(key === filter), dataset: { filter: key } }, label);
+      b.addEventListener('click', () => {
+        filter = key;
+        for (const other of tabs.children) other.setAttribute('aria-pressed', String(other.dataset.filter === key));
+        draw();
+      });
+      return b;
+    }));
+  root.replaceChildren(pageHeader('Prochainement', 'Les sorties à venir : films, nouveaux épisodes et séries attendues'), tabs, content);
+
+  // ------------------------------------------------------- bouton « À voir »
+  function watchButton(item) {
+    const button = h('button', { class: 'btn btn--small up-card__btn', type: 'button' });
+    const sync = () => {
+      const saved = findItem(item.source, item.source_id);
+      const inList = isInWatchlist(saved?.id);
+      button.replaceChildren(icon(inList ? 'check' : 'plus', 16), 'À voir');
+      button.classList.toggle('btn--active', inList);
+      button.setAttribute('aria-pressed', String(inList));
+    };
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const saved = findItem(item.source, item.source_id);
+        if (isInWatchlist(saved?.id)) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else {
+          // on enregistre la fiche complète (résumé, saisons…), pas seulement la carte
+          const full = saved || await loadItem(item.source, item.source_id, signal);
+          await addToWatchlist(full);
+          toast('Ajouté à ta liste à voir');
+        }
+      } catch (error) {
+        if (!isAbort(error)) toast(`Impossible d’enregistrer : ${error.message}`, 'error');
+      }
+      button.disabled = false;
+      sync();
+    });
+    syncs.add(sync);
+    sync();
+    return button;
+  }
+
+  // ------------------------------------------------------------- une carte
+  /** entry : { item, date, label, badge, reason } */
+  function upCard({ item, date, label, badge = null, reason = null }) {
+    let box = poster(item);
+    const holder = h('div', { class: 'up-card__poster' }, box);
+    if (!item.thumb_url && !item.poster_url && item.wiki) { // film Wikidata : l'affiche vient de Wikipédia, chargée à l'approche
+      holder.__load = async () => {
+        const url = await thumbnail(item, signal).catch(() => null);
+        if (url && holder.isConnected) { box = poster({ ...item, thumb_url: url }); holder.replaceChildren(box); }
+      };
+      if (posterObserver) posterObserver.observe(holder); else holder.__load();
+    }
+    const saved = findItem(item.source, item.source_id);
+    return h('article', { class: 'up-card' },
+      h('a', { class: 'up-card__link', href: itemUrl(item), 'aria-label': item.title },
+        h('div', { class: 'up-card__top' }, holder,
+          h('span', { class: `up-card__when${badge ? ' up-card__when--ok' : ''}` }, badge || countdown(date))),
+        h('h3', { class: 'up-card__title' }, item.title),
+        h('p', { class: 'up-card__meta' }, [label, formatDate(date, { short: true })].filter(Boolean).join(' · ')),
+        ...(reason ? [h('p', { class: 'up-card__reason' }, reason)] : [])),
+      watchButton(saved ? { ...item, source: saved.source, source_id: saved.source_id } : item));
+  }
+
+  const weeks = (entries) => {
+    const groups = new Map();
+    for (const entry of entries) {
+      const key = mondayOf(entry.date);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(entry);
+    }
+    return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([monday, list]) =>
+      h('section', { class: 'up-week' }, h('h3', { class: 'up-week__title' }, weekLabel(monday)),
+        h('div', { class: 'up-grid' }, list.map(upCard))));
+  };
+  const skeleton = (count = 6) => h('div', { class: 'up-grid', 'aria-hidden': 'true' },
+    Array.from({ length: count }, () => h('div', { class: 'up-card up-card--skeleton' },
+      h('div', { class: 'up-card__poster skeleton' }), h('div', { class: 'skeleton skeleton--line' }), h('div', { class: 'skeleton skeleton--line skeleton--short' }))));
+  const note = (text, retry) => h('div', { class: 'up-note', role: 'status' }, h('p', {}, text),
+    ...(retry ? [h('button', { class: 'btn btn--small', type: 'button', onClick: retry }, icon('refresh', 16), 'Réessayer')] : []));
+
+  // ------------------------------------------------------------ entrées
+  const filmEntries = () => {
+    const list = (data.films || []).map((film) => ({ item: film, date: film.date, label: 'Film' }));
+        return list.sort((a, b) => a.date.localeCompare(b.date));
+  };
+  const serieEntries = () => {
+    const seen = new Set();
+    const out = [];
+    for (const { show, next, mine } of [...data.mine, ...(data.premieres || [])]) {
+      if (seen.has(show.source_id)) continue;
+      seen.add(show.source_id);
+      const label = next.number === 1 ? (next.season === 1 ? 'Nouvelle série' : `Nouvelle saison ${next.season}`) : `S${next.season}É${next.number}`;
+      out.push({ item: show, date: next.date, label, mine });
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+  };
+
+  // -------------------------------------------------------------- dessin
+  function draw() {
+    syncs.clear();
+    const parts = [];
+    // Pour toi
+    if (data.forYouState !== 'none') {
+      const picks = (data.forYou || []).filter((p) => filter === 'all' || p.item.type === filter);
+      parts.push(h('section', { class: 'up-foryou' },
+        h('h2', { class: 'section-title' }, icon('sparkles', 18), ' Pour toi'),
+        data.forYouState === 'loading' ? skeleton(4)
+          : data.forYouState === 'cold' ? h('p', { class: 'muted' }, 'Note quelques films ou séries : je repérerai ici les sorties qui te correspondent.')
+            : picks.length ? h('div', { class: 'up-row' }, picks.map(upCard))
+              : h('p', { class: 'muted' }, 'Rien de particulier pour tes goûts dans les prochaines sorties.')));
+    }
+    // Films
+    if (filter !== 'serie') {
+      const entries = filmEntries();
+      const coming = entries.filter((e) => daysUntil(e.date) >= 0);
+      parts.push(h('section', { class: 'up-section' },
+        h('h2', { class: 'section-title' }, 'Films'),
+        ...(data.available.length ? [h('div', { class: 'up-week' }, h('h3', { class: 'up-week__title' }, 'Disponible maintenant'),
+          h('div', { class: 'up-grid' }, data.available.map((e) => upCard({ ...e, badge: 'Disponible' }))))] : []),
+        data.films === null && !data.filmsError ? skeleton()
+          : data.filmsError ? note('Les sorties de films n’ont pas pu être chargées (Wikidata ne répond pas).', loadFilms)
+            : coming.length ? h('div', {}, weeks(coming))
+              : emptyState({ iconName: 'calendar', title: 'Aucune sortie trouvée', text: 'Aucun film connu n’est annoncé dans les prochains mois.' })));
+    }
+    // Séries
+    if (filter !== 'film') {
+      const entries = serieEntries();
+      const loading = data.mineLoading || data.premieres === null;
+      parts.push(h('section', { class: 'up-section' },
+        h('h2', { class: 'section-title' }, 'Séries'),
+        ...(data.premieresError ? [note('Les nouvelles séries attendues n’ont pas pu être chargées (TVMaze ne répond pas).', loadPremieres)] : []),
+        entries.length ? h('div', {}, weeks(entries))
+          : loading ? skeleton()
+            : emptyState({ iconName: 'calendar', title: 'Pas de nouvel épisode annoncé', text: 'Commence une série ou ajoute-en une à ta liste « à voir » : ses prochains épisodes apparaîtront ici.' }),
+        ...(entries.length && loading ? [h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Recherche d’autres séries…')] : [])));
+    }
+    content.replaceChildren(...parts);
+  }
+
+  // ---------------------------------------------------------- chargements
+  async function loadFilms() {
+    data.filmsError = null; data.films = null; draw();
+    try {
+      data.films = await upcomingFilms(signal);
+      await loadAvailable();
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      data.filmsError = error.message; data.films = null;
+    }
+    if (signal.aborted) return;
+    draw();
+    computeForYou();
+  }
+
+  /** Films de ma liste « à voir » : sortis depuis que je les ai ajoutés, ou à venir hors liste connue. */
+  async function loadAvailable() {
+    const wl = [...state.watchlist.entries()].map(([id, at]) => ({ item: state.items.get(id), at })).filter((e) => e.item?.type === 'film');
+    const qidOfItem = (it) => (it.source === 'wikidata' ? it.source_id : it.wikidata_id);
+    const candidates = wl.filter((e) => qidOfItem(e.item) && e.item.year >= Number(String(e.at).slice(0, 4)));
+    if (!candidates.length) return;
+    const dates = await releaseDates(candidates.map((e) => qidOfItem(e.item)), signal);
+    const today = todayISO();
+    data.available = [];
+    for (const { item, at } of candidates) {
+      const date = dates.get(qidOfItem(item));
+      if (!date) continue;
+      if (date <= today && date > String(at).slice(0, 10)) data.available.push({ item, date, label: 'Film' });
+      else if (date > today && !(data.films || []).some((f) => f.source_id === qidOfItem(item))) data.films = [...(data.films || []), { ...item, date, links: 0 }];
+    }
+  }
+
+  async function loadMine() {
+    const started = new Set(state.ratings.filter((r) => r.episode != null).map((r) => r.item_id));
+    const shows = [...state.items.values()].filter((it) => it.type === 'serie' && it.source === 'tvmaze' && it.status !== 'abandoned'
+      && (started.has(it.id) || state.watchlist.has(it.id))).slice(0, 40);
+    let next = 0;
+    const worker = async () => {
+      while (next < shows.length && !signal.aborted) {
+        const saved = shows[next++];
+        try {
+          const { show, next: ep } = await nextEpisode(saved.source_id, signal);
+          if (ep) data.mine.push({ show: { ...show, id: saved.id }, next: ep, mine: true });
+        } catch (error) { if (isAbort(error)) return; /* cette série : ignorée */ }
+        if (!signal.aborted) draw();
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    data.mineLoading = false;
+    if (!signal.aborted) draw();
+  }
+
+  async function loadPremieres() {
+    data.premieresError = null; data.premieres = null; draw();
+    try {
+      data.premieres = await upcomingPremieres(signal, 14, (list) => { if (!signal.aborted) { data.premieres = list; draw(); } });
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      data.premieresError = error.message; data.premieres = [];
+    }
+    if (signal.aborted) return;
+    draw();
+    computeForYou();
+  }
+
+  /** « Pour toi » : sorties proches de mes goûts (même profil que la page Pour toi). */
+  let forYouRun = 0;
+  async function computeForYou() {
+    if (data.films === null || data.premieres === null) return; // on attend les deux sources
+    const run = ++forYouRun;
+    const profile = currentProfile();
+    if (profile.rated < MIN_RATED) { data.forYouState = 'cold'; draw(); return; }
+    try {
+      const films = (data.films || []).filter((f) => f.source === 'wikidata' && !ratingsOf(findItem('wikidata', f.source_id)?.id).length)
+        .sort((a, b) => b.links - a.links).slice(0, 60);
+      const qids = films.map((f) => f.source_id);
+      const [facts, credits] = await Promise.all([getFilmsFacts(qids, signal), getCredits(qids, signal).catch(() => new Map())]);
+      if (run !== forYouRun || signal.aborted) return;
+      const scored = [];
+      for (const film of films) {
+        const f = facts.get(film.source_id);
+        if (!f) continue;
+        const c = credits.get(film.source_id) || {};
+        const candidate = { type: 'film', genres: f.genres, countries: f.countries, year: film.year, directors: f.directors, actors: c.actors || [], popularity: 0 };
+        scored.push({ item: film, date: film.date, label: 'Film', ...score(candidate, profile) });
+      }
+      for (const { show, next } of data.premieres || []) {
+        if (findItem('tvmaze', show.source_id)) continue;
+        scored.push({ item: show, date: next.date, label: 'Nouvelle série', ...score({ type: 'serie', genres: show.genres, countries: show.countries, year: show.year, popularity: 0 }, profile) });
+      }
+      data.forYou = scored.filter((s) => s.value >= 0.3).sort((a, b) => b.value - a.value).slice(0, 8);
+      data.forYouState = 'ok';
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      data.forYouState = 'none'; // calcul impossible : on n'affiche pas la section
+    }
+    if (!signal.aborted) draw();
+  }
+  function score(candidate, profile) {
+    const result = scoreCandidate(candidate, profile);
+    const reason = result.reasonKey === 'populaire' ? null
+      : `${result.reason.liked ? `Parce que tu as aimé ${result.reason.liked} · ` : ''}${result.reason.text}`;
+    return { value: result.score - result.parts.popularity, reason };
+  }
+
+  const unsubscribe = subscribe(() => { for (const sync of syncs) sync(); });
+  draw();
+  loadFilms();
+  loadPremieres();
+  loadMine();
+  return () => { controller.abort(); unsubscribe(); posterObserver?.disconnect(); };
+}

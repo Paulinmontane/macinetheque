@@ -1,0 +1,39 @@
+/* ============================================================================
+   Page « Prochainement » + badge « Disponible » + actions de fiche.
+   Couleurs : uniquement les variables du thème.
+   ========================================================================== */
+.item__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.up__tabs { display: flex; gap: 8px; margin: 0 0 22px; flex-wrap: wrap; }
+.chip-btn { min-height: 36px; padding: 6px 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
+.chip-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.chip-btn[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
+
+.up-section, .up-foryou { margin-bottom: 36px; }
+.up-foryou { padding: 18px 16px; border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-soft); }
+.up-foryou .section-title { display: flex; align-items: center; gap: 6px; }
+.up-week { margin-bottom: 26px; }
+.up-week__title { font-size: 0.82rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+
+.up-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 22px 14px; }
+.up-row { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
+.up-row .up-card { flex: 0 0 148px; scroll-snap-align: start; }
+
+.up-card { display: flex; flex-direction: column; min-width: 0; }
+.up-card__link { color: inherit; text-decoration: none; display: block; }
+.up-card__top { position: relative; }
+.up-card__poster { border-radius: var(--radius-sm); overflow: hidden; background: var(--surface); }
+.up-card__when { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 999px; background: var(--overlay-strong); color: var(--text); border: 1px solid var(--line-strong); font-size: 0.74rem; font-weight: 700; }
+.up-card__when--ok, .card__avail { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.up-card__title { font-size: 0.95rem; font-weight: 700; margin: 10px 0 2px; overflow-wrap: anywhere; }
+.up-card__meta { color: var(--muted); font-size: 0.8rem; }
+.up-card__reason { color: var(--accent-text); font-size: 0.78rem; margin-top: 4px; }
+.up-card__btn { margin-top: 10px; align-self: flex-start; }
+.up-card--skeleton .skeleton--line { margin-top: 10px; }
+.up-card--skeleton .up-card__poster { aspect-ratio: 2 / 3; }
+
+.up-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+
+/* badge « Disponible » sur les affiches de la liste « à voir » */
+.card__avail { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
+.card__poster { position: relative; }

@@ -20,6 +20,8 @@ import { renderAdmin } from './views/admin.js';
 import { renderFriends, renderFriend } from './views/friends.js';
 import { renderLists, renderList, renderPublicList, renderPublicPage } from './views/lists.js';
 import { renderBadges, startBadges } from './views/badges.js';
+import { renderUpcoming } from './views/upcoming.js';
+import { refreshStale } from './refresh.js';
 import { createSearch } from './ui/search.js';
 import { brand } from './ui/logo.js';
 
@@ -121,6 +123,7 @@ function route() {
   else if (page === 'recaps') leaveView = renderRecaps(view, { open: new URLSearchParams(query).get('ouvrir') });
   else if (page === 'reglages') leaveView = renderSettings(view);
   else if (page === 'badges') leaveView = renderBadges(view);
+  else if (page === 'prochainement') leaveView = renderUpcoming(view);
   else if (page === 'importer') leaveView = renderImport(view);
   else if (page === 'admin') leaveView = renderAdmin(view);
   else if (page === 'amis') leaveView = renderFriends(view, { query });
@@ -202,6 +205,7 @@ async function onSession(session) {
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
   showShell();
   route();
+  refreshStale().catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
   startBadges(); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
 }
 
