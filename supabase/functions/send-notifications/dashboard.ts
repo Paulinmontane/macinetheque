@@ -57,12 +57,15 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
  * Un secret défini dans les réglages de la fonction reste prioritaire.
  */
 async function withDbSecrets(env) {
-  if (env.CRON_SECRET && env.VAPID_PRIVATE_KEY) return env;
+  if (env.CRON_SECRET && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) return env;
   try {
     const r = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets?select=name,value`, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } });
     if (!r.ok) return env;
     const rows = await r.json();
-    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...Object.fromEntries(Object.entries(env).filter(([, v]) => v)) };
+    const own = Object.fromEntries(Object.entries(env).filter(([, v]) => v));
+    // les deux clés VAPID vont ensemble : jamais une clé des réglages avec l'autre de la base
+    if (!(own.VAPID_PUBLIC_KEY && own.VAPID_PRIVATE_KEY)) { delete own.VAPID_PUBLIC_KEY; delete own.VAPID_PRIVATE_KEY; }
+    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...own };
   } catch { return env; }
 }
 
@@ -169,6 +172,21 @@ async function verifyVapidJwt(jwt, publicKey) {
   const [h, c, s] = jwt.split('.');
   const key = await crypto.subtle.importKey('jwk', publicJwk(b64uToBytes(publicKey)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
   return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, b64uToBytes(s), enc.encode(`${h}.${c}`));
+}
+
+/**
+ * Services de notification des navigateurs (Chrome, Firefox, Safari, Edge) :
+ * on n'envoie rien ailleurs, même si une adresse inconnue a été enregistrée.
+ * `extra` : hôtes en plus, séparés par des virgules (tests seulement).
+ */
+const PUSH_HOSTS = ['fcm.googleapis.com', 'android.googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
+function pushHostAllowed(endpoint, extra = '') {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:') return false;
+    const hosts = PUSH_HOSTS.concat(String(extra || '').split(',').map((h) => h.trim()).filter(Boolean));
+    return hosts.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`));
+  } catch { return false; }
 }
 
 /**
@@ -363,7 +381,8 @@ async function claim(base, uid, kind, refs, already) {
 }
 
 async function notifyUser(base, env, vapid, uid, { test, today, hour, prefs, cache, summary }) {
-  const subs = await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`);
+  const subs = (await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`))
+    .filter((sub) => pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS)); // seulement les vrais services de notification
   if (!subs.length) { summary.noDevice += 1; return; }
 
   let list = [];

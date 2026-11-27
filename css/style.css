@@ -136,6 +136,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   border-top: 1px solid var(--line);
 }
 .nav--bottom .nav__link { flex-direction: column; justify-content: center; gap: 3px; font-size: 0.62rem; letter-spacing: 0; min-width: 0; white-space: nowrap; }
+/* onglet actif : une pastille derrière l'icône, visible même quand la couleur
+   d'accent est proche du gris (thème « Bleu givré » en mode clair) */
+.nav--bottom .nav__link .icon { box-sizing: content-box; padding: 3px 16px; border-radius: 999px; transition: background-color 0.2s var(--ease); }
+.nav--bottom .nav__link.is-active .icon { background: var(--accent-soft); }
+.nav__link.is-active { font-weight: 700; }
 
 /* ---------------------------------------------------------------- page */
 .view {
@@ -942,6 +947,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .nav--top { display: flex; gap: 4px; }
   .nav--top .nav__link { padding: 8px 12px; border-radius: 999px; }
   .nav--top .nav__link:hover { background: var(--surface); }
+  .nav--top .nav__link.is-active { background: var(--accent-soft); }
   .nav--top .nav__link .icon { display: none; }
   .topbar .brand__name { display: inline; }
   .topbar__inner { gap: 28px; padding-top: 14px; padding-bottom: 14px; }

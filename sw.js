@@ -31,6 +31,9 @@ const SHELL = [
   'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
+// Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer
+// un PDF ; il est gardé en cache à sa première utilisation (voir « fetch » plus bas).
+
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

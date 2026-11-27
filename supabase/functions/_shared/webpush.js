@@ -102,6 +102,21 @@ export async function verifyVapidJwt(jwt, publicKey) {
 }
 
 /**
+ * Services de notification des navigateurs (Chrome, Firefox, Safari, Edge) :
+ * on n'envoie rien ailleurs, même si une adresse inconnue a été enregistrée.
+ * `extra` : hôtes en plus, séparés par des virgules (tests seulement).
+ */
+const PUSH_HOSTS = ['fcm.googleapis.com', 'android.googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
+export function pushHostAllowed(endpoint, extra = '') {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:') return false;
+    const hosts = PUSH_HOSTS.concat(String(extra || '').split(',').map((h) => h.trim()).filter(Boolean));
+    return hosts.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`));
+  } catch { return false; }
+}
+
+/**
  * Envoie un message à un abonnement. Renvoie { ok, status, gone } :
  * `gone` vaut true quand l'abonnement a expiré (404 / 410) : il faut le supprimer.
  */

@@ -57,12 +57,15 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
  * Un secret défini dans les réglages de la fonction reste prioritaire.
  */
 async function withDbSecrets(env) {
-  if (env.CRON_SECRET && env.VAPID_PRIVATE_KEY) return env;
+  if (env.CRON_SECRET && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) return env;
   try {
     const r = await fetch(`${env.SUPABASE_URL}/rest/v1/app_secrets?select=name,value`, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } });
     if (!r.ok) return env;
     const rows = await r.json();
-    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...Object.fromEntries(Object.entries(env).filter(([, v]) => v)) };
+    const own = Object.fromEntries(Object.entries(env).filter(([, v]) => v));
+    // les deux clés VAPID vont ensemble : jamais une clé des réglages avec l'autre de la base
+    if (!(own.VAPID_PUBLIC_KEY && own.VAPID_PRIVATE_KEY)) { delete own.VAPID_PUBLIC_KEY; delete own.VAPID_PRIVATE_KEY; }
+    return { ...Object.fromEntries(rows.map((row) => [row.name, row.value])), ...own };
   } catch { return env; }
 }
 

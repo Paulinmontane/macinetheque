@@ -109,9 +109,10 @@ begin
   if auth.uid() is null then return; end if;
   insert into public.daily_stats (day) values (today) on conflict (day) do nothing;
   if kind = 'visit' then
+    -- au plus 500 visites comptées par compte et par jour (le total du site aussi)
     insert into public.daily_visits (user_id, day, visits) values (auth.uid(), today, 1)
-      on conflict (user_id, day) do update set visits = least(public.daily_visits.visits + 1, 500);
-    update public.daily_stats set visits = visits + 1 where day = today;
+      on conflict (user_id, day) do update set visits = public.daily_visits.visits + 1 where public.daily_visits.visits < 500;
+    if found then update public.daily_stats set visits = visits + 1 where day = today; end if;
   elsif kind = 'login' then
     update public.daily_stats set logins = logins + 1 where day = today;
   elsif kind = 'import' then
@@ -672,7 +673,8 @@ revoke all on function public.admin_users() from public, anon;
 grant execute on function public.admin_users() to authenticated;
 
 /** Une action sur un compte : donner_admin / retirer_admin (admin permanent seulement),
-    bannir / debannir / deconnecter / supprimer (tout admin, jamais sur un admin permanent ni sur soi). */
+    bannir / debannir / deconnecter / supprimer (tout admin, jamais sur soi ni sur un admin permanent ;
+    sur un autre admin : le propriétaire seulement). */
 create or replace function public.admin_action(action text, target uuid) returns text
   language plpgsql security definer set search_path = '' as $$
 declare me uuid := auth.uid(); who text; whom text; perm boolean;
@@ -683,6 +685,9 @@ begin
   if target = me then return 'soi_meme'; end if;
   select coalesce(permanent, false) into perm from public.admins where user_id = target;
   if coalesce(perm, false) then return 'permanent'; end if;
+  -- un admin ajouté par le propriétaire ne peut ni bannir, ni déconnecter, ni supprimer un autre admin
+  if not public.is_permanent_admin() and (exists (select 1 from public.admins where user_id = target)
+      or (select raw_app_meta_data ->> 'role' from auth.users where id = target) = 'admin') then return 'reserve_proprietaire'; end if;
   select coalesce(email, 'base') into who from auth.users where id = me;
   if action = 'donner_admin' then
     if not public.is_permanent_admin() then return 'reserve_proprietaire'; end if;

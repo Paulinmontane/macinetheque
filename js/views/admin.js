@@ -28,7 +28,7 @@ const ACTIONS = {
 const REFUS = {
   pas_admin: 'Ce compte n’est pas administrateur.', soi_meme: 'Pas sur ton propre compte.', compte: 'Compte introuvable.',
   permanent: 'Cet administrateur est permanent : personne ne peut le modifier.',
-  reserve_proprietaire: 'Seul le propriétaire du site peut donner ou retirer l’accès admin.', action: 'Action inconnue.',
+  reserve_proprietaire: 'Réservé au propriétaire du site : donner ou retirer l’accès admin, et agir sur un autre admin.', action: 'Action inconnue.',
 };
 const TABS = [['bord', 'Tableau de bord'], ['users', 'Utilisateurs'], ['sante', 'Santé'], ['erreurs', 'Erreurs'], ['journal', 'Journal']];
 const today = () => new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris' }).format(new Date());

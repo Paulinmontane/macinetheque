@@ -16,7 +16,7 @@
 // ============================================================================
 import { db, json, CORS } from '../_shared/rest.js';
 import { withDbSecrets } from '../_shared/rest.js';
-import { sendPush, generateVapidKeys } from '../_shared/webpush.js';
+import { sendPush, generateVapidKeys, pushHostAllowed } from '../_shared/webpush.js';
 
 const DEFAULT_HOUR = 18;
 const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé (cron manqué)
@@ -174,7 +174,8 @@ async function claim(base, uid, kind, refs, already) {
 }
 
 async function notifyUser(base, env, vapid, uid, { test, today, hour, prefs, cache, summary }) {
-  const subs = await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`);
+  const subs = (await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`))
+    .filter((sub) => pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS)); // seulement les vrais services de notification
   if (!subs.length) { summary.noDevice += 1; return; }
 
   let list = [];
