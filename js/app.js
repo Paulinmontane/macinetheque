@@ -36,13 +36,18 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
-  { href: '#/a-voir', label: 'À voir', icon: 'bookmark', match: ['a-voir'] },
-  { href: '#/prochainement', label: 'Prochainement', short: 'Bientôt', icon: 'calendar', match: ['prochainement'] },
-  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi'] },
-  { href: '#/recaps', label: 'Récaps', icon: 'replay', match: ['recaps'] },
-  { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats'] },
+  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'a-voir', 'prochainement'] },
+  { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami'] },
+  { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
 ];
-// « Compte » (mon espace : listes, amis, badges, import, admin…) est dans l'en-tête, à côté des réglages
+// « Compte » (mon espace : listes, badges, import, admin…) est dans l'en-tête, à côté des réglages
+
+// Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
+const GROUPS = [
+  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
+  { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
+];
+const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page)) || null;
 
 // ---------------------------------------------------------------------------
 //  Écrans « hors connexion au compte »
@@ -93,7 +98,7 @@ function showShell() {
         createSearch(),
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
         h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)),
-        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste amis ami badges admin' } }, icon('user', 20)))),
+        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste badges admin' } }, icon('user', 20)))),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
 }
@@ -102,7 +107,8 @@ function showShell() {
 //  Navigation : l'adresse après le « # » indique la page à afficher
 //    #/                     → collection        #/a-voir → liste à voir
 //    #/pour-toi             → suggestions       #/compte → compte
-//    #/stats                → statistiques       #/importer → import Netflix / Prime Video
+//    #/stats, #/recaps      → onglet Stats       #/importer → import Netflix / Prime Video
+//    #/pour-toi, #/a-voir, #/prochainement → onglet Pour toi   #/amis → amis
 //    #/recherche/<texte>    → résultats
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
@@ -119,12 +125,23 @@ function route() {
   const page = parts[0] || '';
   currentHash = location.hash;
 
-  if (page === 'a-voir') renderWatchlist(view);
-  else if (page === 'pour-toi') leaveView = renderForYou(view);
-  else if (page === 'recaps') leaveView = renderRecaps(view, { open: new URLSearchParams(query).get('ouvrir') });
+  // page d'un groupe (Pour toi, Statistiques) : sous-onglets + zone de la page
+  let root = view;
+  const group = groupOf(page);
+  if (group) {
+    root = h('div', { class: 'subview' });
+    view.replaceChildren(
+      h('nav', { class: 'segmented subnav', 'aria-label': group.label },
+        group.tabs.map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === page ? 'page' : null }, label))),
+      root);
+  }
+
+  if (page === 'a-voir') renderWatchlist(root);
+  else if (page === 'pour-toi') leaveView = renderForYou(root);
+  else if (page === 'recaps') leaveView = renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') });
   else if (page === 'reglages') leaveView = renderSettings(view);
   else if (page === 'badges') leaveView = renderBadges(view);
-  else if (page === 'prochainement') leaveView = renderUpcoming(view);
+  else if (page === 'prochainement') leaveView = renderUpcoming(root);
   else if (page === 'importer') leaveView = renderImport(view);
   else if (page === 'admin') leaveView = renderAdmin(view);
   else if (page === 'amis') leaveView = renderFriends(view, { query });
@@ -133,7 +150,7 @@ function route() {
   else if (page === 'liste' && parts[1]) leaveView = renderList(view, parts[1]);
   else if (page === 'l' && parts[1]) leaveView = renderPublicList(view, parts[1], { links: true });
   else if (page === 'personne' && parts[1]) leaveView = renderPerson(view, parts[1]);
-  else if (page === 'stats') renderStats(view);
+  else if (page === 'stats') renderStats(root);
   else if (page === 'compte') renderAccount(view);
   else if (page === 'recherche' && parts[1]) leaveView = renderResults(view, parts.slice(1).join('/'));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {

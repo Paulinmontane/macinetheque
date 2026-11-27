@@ -128,7 +128,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .nav--top { display: none; }
 .nav--bottom {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(6, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   height: calc(var(--tabbar) + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
   background: var(--overlay-strong);
   -webkit-backdrop-filter: saturate(140%) blur(14px);
@@ -1083,3 +1083,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .admin__facts dd { margin: 0; color: var(--text); font-weight: 600; }
 .admin__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tile__sub { color: var(--muted); font-size: 0.78rem; }
+
+/* sous-onglets d'un groupe de pages (Pour toi : Suggestions / À voir / Prochainement ; Stats : Statistiques / Récaps) */
+.subnav { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; margin-bottom: 18px; }
+.subnav::-webkit-scrollbar { display: none; }
+.subnav__link { white-space: nowrap; text-decoration: none; }
+.subnav__link[aria-current='page'] { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (max-width: 480px) { .subnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; } .subnav__link { text-align: center; padding: 7px 8px; font-size: 0.82rem; } }
