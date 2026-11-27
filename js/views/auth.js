@@ -232,7 +232,7 @@ function renderCodeStep(root, address) {
   let wrongCodes = 0;
   let lockedUntil = 0;
   const message = h('p', { class: 'form__message form__message--success', role: 'alert' },
-    `Code envoyé à ${address}. Regarde aussi dans les indésirables.`);
+    `Email envoyé à ${address} (regarde aussi dans les indésirables). Il contient un code à 6 chiffres à taper ci-dessous, ou un lien : clique simplement dessus pour choisir ton nouveau mot de passe.`);
   const show = (text, kind = 'error') => { message.hidden = false; message.textContent = text; message.className = `form__message form__message--${kind}`; };
   const code = h('input', { class: 'input auth__code', id: 'auth-code', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', placeholder: '123456', required: true, 'aria-label': 'Code à 6 chiffres reçu par email' });
   code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); });
