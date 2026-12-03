@@ -27,6 +27,8 @@ import { createSearch } from './ui/search.js';
 import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
+import { renderProfile, renderFriendWork } from './views/profile.js';
+import { renderPrivacy, checkPendingPrivacy } from './views/privacy.js';
 
 const app = document.getElementById('app');
 let view = null; // zone centrale où s'affichent les pages
@@ -39,7 +41,7 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
   { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'a-voir', 'prochainement'] },
-  { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami'] },
+  { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil', 'confidentialite'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
 ];
 // « Compte » (mon espace : listes, badges, import, admin…) est dans l'en-tête, à côté des réglages
@@ -150,7 +152,13 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'importer') leaveView = renderImport(view);
   else if (page === 'admin') leaveView = renderAdmin(view);
   else if (page === 'amis') leaveView = renderFriends(view, { query });
-  else if (page === 'ami' && parts[1]) leaveView = renderFriend(view, parts[1]);
+  else if (page === 'ami' && parts[1]) {
+    // V5 : l'ancienne page d'un ami devient son profil
+    if (state.social) { location.replace(`#/profil/${encodeURIComponent(parts[1])}`); return; }
+    leaveView = renderFriend(view, parts[1]);
+  } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) leaveView = renderFriendWork(view, parts[1], parts[3], parts[4]);
+  else if (page === 'profil') leaveView = renderProfile(view, parts[1] || '', query);
+  else if (page === 'confidentialite') leaveView = renderPrivacy(view);
   else if (page === 'listes') leaveView = renderLists(view);
   else if (page === 'liste' && parts[1]) leaveView = renderList(view, parts[1]);
   else if (page === 'l' && parts[1]) leaveView = renderPublicList(view, parts[1], { links: true });
@@ -168,14 +176,14 @@ function route({ keepScroll = false } = {}) {
     if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
   }
   // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.
-  const isList = page !== 'oeuvre' && page !== 'personne';
+  const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
   window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(location.hash) || 0 : 0);
 }
 
 /** Redessine la page affichée sans bouger (actualisation automatique). */
 function redrawInPlace() {
   // une fiche ou une page « personne » ne dépend pas de mes données relues : on la laisse
-  if (/^#\/(oeuvre|personne)\//.test(location.hash)) return;
+  if (/^#\/(oeuvre|personne)\//.test(location.hash) || /^#\/profil\/[^/]+\/oeuvre\//.test(location.hash)) return;
   route({ keepScroll: true });
 }
 
@@ -241,7 +249,11 @@ async function onSession(session) {
   startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
   refreshStale().catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
   startBadges(); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
+  // nouveaux amis pour qui je n'ai pas encore choisi ce qu'ils voient : écran plein écran
+  setTimeout(() => checkPendingPrivacy(), 1200);
 }
+// une demande acceptée arrive en temps réel : on propose tout de suite le choix de partage
+window.addEventListener('mc:friends', () => setTimeout(() => checkPendingPrivacy(), 400));
 
 // erreurs techniques : gardées anonymement pour le tableau de bord admin
 window.addEventListener('error', (event) => logError(event.message));

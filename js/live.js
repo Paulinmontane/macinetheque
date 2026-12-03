@@ -170,7 +170,7 @@ function afterUpdate() {
 }
 
 // ---------------------------------------------------------------------------
-//  Temps réel : demandes d'amis
+//  Temps réel : demandes d'amis et fil d'activité des amis
 // ---------------------------------------------------------------------------
 function startRealtime() {
   if (channel || !state.v5 || !state.user || !sb?.channel) return;
@@ -182,8 +182,16 @@ function startRealtime() {
       if (payload.eventType === 'UPDATE' && row.requester === me && row.status === 'accepted') toast('Ta demande d’ami a été acceptée');
       window.dispatchEvent(new CustomEvent('mc:friends'));
       if (/^#\/amis?(\/|$|\?)/.test(location.hash) && !busy()) rerender();
-    })
-    .subscribe();
+    });
+  // V5 « social » : une activité d'un ami (que la base m'autorise à voir) arrive dans le fil
+  if (state.social) {
+    channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'activity' }, (payload) => {
+      if (payload.new?.user_id === me) return; // mes propres actions : rien
+      window.dispatchEvent(new CustomEvent('mc:friends'));
+      if (/^#\/amis(\/|$|\?)/.test(location.hash) && !busy()) rerender();
+    });
+  }
+  channel.subscribe();
 }
 
 /** Déconnexion : on coupe le temps réel. */

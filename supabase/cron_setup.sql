@@ -19,8 +19,9 @@ begin
       body := '{"source":"cron"}'::jsonb)
   $job$);
 
-  -- notifications push : chaque heure (chacun les reçoit à l'heure choisie dans Réglages)
-  perform cron.schedule('macinetheque-notifications', '2 * * * *', $job$
+  -- notifications : toutes les 15 minutes (recherche des nouveautés une fois par jour vers 7 h,
+  -- puis envois selon les réglages de chacun : heures calmes, résumé, 3 par jour au plus)
+  perform cron.schedule('macinetheque-notifications', '2,17,32,47 * * * *', $job$
     select net.http_post(
       url := 'https://TON-PROJET.supabase.co/functions/v1/send-notifications',
       headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select value from public.app_secrets where name = 'CRON_SECRET')),

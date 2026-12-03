@@ -345,7 +345,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       if (!n) { field.focus(); return; }
       button.disabled = true;
       try {
-        const { added } = await importViewings(item, all.slice(0, n).map(({ season, ep }) => ({ season, episode: ep.number, watched_on: date.getValue(), runtime: ep.runtime ?? null })));
+        const { added } = await importViewings(item, all.slice(0, n).map(({ season, ep }) => ({ season, episode: ep.number, watched_on: date.getValue(), runtime: ep.runtime ?? null })), { celebrate: true }); // (marquage à la main : célébration si c'est la fin)
         showSaved({ label: added ? `Épisodes 1 à ${n} marqués comme vus` : 'Déjà tout vu', title: item.title, detail: added ? `${added} épisode${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} · aucune note imposée` : 'Ces épisodes étaient déjà marqués comme vus' });
         notify();
       } catch (error) {
