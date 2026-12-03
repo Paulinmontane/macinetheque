@@ -298,6 +298,8 @@ const NEXT = '2026-12-04';
   ok(s1.scanned === 0 && (await rows(u)).length === 0, 'avant 7 h : pas de recherche ; J-4 : pas encore de rappel', s1);
   const s2 = await cron(at('2026-12-28', 7, 2), [u]);
   const g = await rows(u, '&kind=eq.goals');
+  // la base date la notification à l'heure réelle : on la recale sur la date simulée
+  await rest('service', `notifications?user_id=eq.${u.id}`, { method: 'PATCH', body: { created_at: at('2026-12-28', 7, 2).toISOString() } });
   ok(s2.scanned === 1 && g.length === 1 && /Plus que 3 jours : encore 2 films/.test(g[0].body), 'objectif presque atteint à J-3 (8/10)', g);
   const s3 = await cron(at('2026-12-28', 7, 17), [u]);
   ok(s3.scanned === 0, 'recherche une seule fois par jour et par utilisateur', s3);

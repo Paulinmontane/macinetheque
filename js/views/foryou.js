@@ -4,8 +4,11 @@
 //  page : « Déjà vu → noter », « À voir » ou « Pas intéressé ».
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
-import { state, addToWatchlist, dismissSuggestion } from '../store.js';
-import { loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache } from '../reco/engine.js';
+import { state, addToWatchlist, dismissSuggestion, savePrefs } from '../store.js';
+import {
+  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, isExcluded,
+  loadFriendsLoved, friendsLovedNow, friendsReason, friendsWeight, FRIENDS_WEIGHT_LABELS,
+} from '../reco/engine.js';
 import { MIN_RATED } from '../reco/profile.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
@@ -69,12 +72,62 @@ export function renderForYou(root) {
   genreSelect.addEventListener('change', () => { filters.genre = genreSelect.value; redraw(); });
   refresh.addEventListener('click', () => load(true));
 
+  // « Tes amis ont adoré » (V5 « social ») : rangée à part + poids dans le classement
+  const loved = h('section', { class: 'friends-loved', hidden: true, 'aria-label': 'Tes amis ont adoré' });
+
   root.replaceChildren(
     pageHeader('Pour toi', 'Des idées de films et de séries d’après tes notes.'),
+    loved,
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
       genreSelect, refresh),
     cold, fresh, note, list, more);
+
+  // ------------------------------------------------------------------ « Tes amis ont adoré »
+  /** Dessine la rangée (cachée s'il n'y a rien : pas d'amis, ou amis qui ne partagent pas leurs notes). */
+  function drawLoved() {
+    const rows = friendsLovedNow().filter((row) => !isExcluded(row));
+    loved.hidden = !rows.length;
+    if (!rows.length) { loved.replaceChildren(); return; }
+    const weight = friendsWeight();
+    const weightButtons = FRIENDS_WEIGHT_LABELS.map((label, value) => h('button', {
+      class: 'segmented__btn', type: 'button', 'aria-pressed': String(value === weight),
+      onClick: async () => {
+        if (value === friendsWeight()) return;
+        try {
+          await savePrefs({ friendsWeight: value });
+        } catch (error) { toast('Réglage non enregistré. Vérifie ta connexion.', 'error'); return; }
+        drawLoved();
+        if (candidates.length) redraw();
+      },
+    }, label));
+    loved.replaceChildren(
+      h('div', { class: 'friends-loved__head' },
+        h('h2', { class: 'friends-loved__title' }, 'Tes amis ont adoré'),
+        h('div', { class: 'friends-loved__weight' },
+          h('span', {}, 'Avis des amis'),
+          h('div', { class: 'segmented', role: 'group', 'aria-label': 'Poids de l’avis de mes amis dans les suggestions' }, weightButtons))),
+      ...(weight === 0
+        ? [h('p', { class: 'friends-loved__note' }, 'Les avis de tes amis ne comptent plus dans tes suggestions. Choisis « Normal » pour les retrouver.')]
+        : [h('div', { class: 'friends-loved__row' }, rows.map((row) => {
+          const why = friendsReason(row.fans);
+          return h('a', { class: 'friends-loved__card', href: itemUrl(row), 'aria-label': `${row.title} : ${why}` },
+            poster({ ...row, thumb_url: row.poster_url }),
+            h('span', { class: 'friends-loved__name' }, row.title),
+            h('span', { class: 'friends-loved__why' }, why));
+        }))]));
+  }
+
+  /** Lit la liste chez Supabase (au plus toutes les 10 minutes, sauf `force`). Une panne ne gêne pas le reste. */
+  async function loadLoved(force = false) {
+    if (!state.social) return;
+    try { await loadFriendsLoved({ force }); } catch (error) { console.warn('[Pour toi] avis des amis indisponibles :', error.message); return; }
+    if (signal.aborted) return;
+    drawLoved();
+    if (candidates.length || !loading) redraw(); // le classement tient compte de l'avis des amis (même si les sources sont en panne)
+  }
+  drawLoved();
+  loadLoved();
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
@@ -307,7 +360,7 @@ export function renderForYou(root) {
   }
   load(false);
   // tirer pour actualiser : nouveau calcul ; actualisation automatique : simple reclassement
-  onPageRefresh(({ force }) => (force ? load(true) : (candidates.length && redraw(), Promise.resolve())));
+  onPageRefresh(({ force }) => (force ? Promise.all([load(true), loadLoved(true)]) : (candidates.length && redraw(), drawLoved(), Promise.resolve())));
 
   // Nettoyage quand on quitte la page.
   return () => {

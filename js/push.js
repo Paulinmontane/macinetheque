@@ -1,6 +1,13 @@
 // ============================================================================
-//  Notifications push Web (côté site) : demande de permission, abonnement de
-//  l'appareil, enregistrement dans la table push_subscriptions, notification test.
+//  Notifications (côté site) : réglages, permission, abonnement de l'appareil
+//  (table push_subscriptions), notification test.
+//
+//  V5 (migration_v5_social.sql collée, state.social) : réglages dans la table
+//  notification_prefs — « Tout couper », heures calmes, heure du résumé et, pour
+//  chaque type (séries, sorties, amis, récaps, objectifs, système) : activé,
+//  fréquence (immédiat / regroupé du jour / hebdomadaire), canal (téléphone ou
+//  seulement dans l'appli).
+//  Sans la migration : repli sur l'ancien réglage state.prefs.notify (V4).
 //
 //  La permission n'est demandée QUE lorsque l'utilisateur active une
 //  notification dans les Réglages (jamais au premier lancement).
@@ -8,7 +15,7 @@
 // ============================================================================
 import * as config from './config.js';
 import { sb } from './supabase.js';
-import { state } from './store.js';
+import { state, savePrefs } from './store.js';
 
 // (import « en bloc » : un js/config.js plus ancien, sans cette clé, ne casse pas le site)
 // Clé publique : celle de js/config.js, sinon celle que la fonction « send-notifications »
@@ -23,7 +30,24 @@ export async function loadVapidKey() {
   return vapidKey();
 }
 
-/** Types de notifications et leurs réglages par défaut. */
+// ---------------------------------------------------------------------------
+//  Types, fréquences, canaux (V5)
+// ---------------------------------------------------------------------------
+/** Les 6 types de notifications. `v4` : nom de l'ancien réglage équivalent. */
+export const KINDS = [
+  { id: 'series', v4: 'episodes', label: 'Séries', text: 'Nouvel épisode ou nouvelle saison d’une série que tu suis (avec sa date de sortie).' },
+  { id: 'releases', v4: 'cinema', label: 'Sorties', text: 'Un film de ta liste « à voir » sort au cinéma.' },
+  { id: 'friends', label: 'Amis', text: 'Demande d’ami reçue ou acceptée, un ami a terminé une série ou noté un film que tu as aussi, commentaires, défis.' },
+  { id: 'recaps', v4: 'recap', label: 'Récaps', text: 'Ton récap du mois ou de l’année est prêt.' },
+  { id: 'goals', label: 'Objectifs', text: 'Objectif atteint, ou presque (3 jours avant la fin du mois ou de l’année).' },
+  { id: 'system', label: 'Système', text: 'Site mis à jour, problème de connexion important. Rare.' },
+];
+export const FREQS = [['immediate', 'Immédiat'], ['daily', 'Résumé du jour'], ['weekly', 'Hebdo']];
+export const CHANNELS = [['push', 'Téléphone'], ['app', 'Seulement dans l’appli']];
+export const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
+export const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_hour: 18, types: {} };
+
+/** Ancien réglage (V4) : gardé pour le repli sans migration. */
 export const NOTIFY_TYPES = [
   { id: 'episodes', label: 'Nouvel épisode d’une série suivie', text: 'Quand un épisode sort pour une série que tu regardes (hors séries abandonnées).' },
   { id: 'cinema', label: 'Sortie au cinéma d’un film « à voir »', text: 'Le jour de la sortie d’un film de ta liste « à voir ».' },
@@ -31,9 +55,59 @@ export const NOTIFY_TYPES = [
 ];
 export const DEFAULT_NOTIFY = { episodes: false, cinema: false, recap: false, hour: 18 };
 
-/** Réglages de notifications actuels (valeurs par défaut comprises). */
+/** Réglages de notifications V4 actuels (valeurs par défaut comprises). */
 export const notifyPrefs = () => ({ ...DEFAULT_NOTIFY, ...(state.prefs?.notify || {}) });
 
+/** Types disponibles : les 6 avec la migration, sinon les 3 anciens. */
+export const availableKinds = () => (state.social ? KINDS : KINDS.filter((k) => k.v4));
+
+/**
+ * Réglages complets (valeurs par défaut comprises), dans le format V5,
+ * même sans la migration (traduits depuis l'ancien state.prefs.notify).
+ */
+export function getNotifyPrefs() {
+  if (state.social) {
+    const row = state.notifyPrefs || {};
+    const types = {};
+    for (const k of KINDS) types[k.id] = { ...DEFAULT_TYPE, ...(row.types?.[k.id] && typeof row.types[k.id] === 'object' ? row.types[k.id] : {}) };
+    return { ...DEFAULT_PREFS, ...row, types };
+  }
+  const old = notifyPrefs();
+  const types = {};
+  for (const k of KINDS.filter((kind) => kind.v4)) types[k.id] = { ...DEFAULT_TYPE, on: !!old[k.v4] };
+  return { ...DEFAULT_PREFS, digest_hour: Number(old.hour ?? 18), types };
+}
+
+/** Un type est-il « poussé » sur le téléphone (activé, canal téléphone, pas « Tout couper ») ? */
+export const pushesTo = (prefs, kind) => !prefs.all_off && prefs.types[kind]?.on !== false && prefs.types[kind]?.channel !== 'app';
+/** Au moins un type poussé sur le téléphone ? */
+export const anyPush = (prefs) => Object.keys(prefs.types).some((kind) => pushesTo(prefs, kind));
+
+/**
+ * Enregistre les réglages (format V5). Sans la migration : seulement les
+ * types « séries / sorties / récaps » et l'heure, dans l'ancien state.prefs.notify.
+ */
+export async function saveNotifyPrefs(prefs) {
+  if (state.social) {
+    const row = {
+      user_id: state.user.id, all_off: !!prefs.all_off,
+      quiet_start: Number(prefs.quiet_start), quiet_end: Number(prefs.quiet_end), digest_hour: Number(prefs.digest_hour),
+      types: prefs.types,
+    };
+    const { data, error } = await sb.from('notification_prefs').upsert(row, { onConflict: 'user_id' }).select().single();
+    if (error) throw new Error(`Réglages non enregistrés : ${error.message}`);
+    state.notifyPrefs = data;
+    return data;
+  }
+  const notify = { hour: Number(prefs.digest_hour) };
+  for (const k of KINDS.filter((kind) => kind.v4)) notify[k.v4] = !prefs.all_off && prefs.types[k.id]?.on !== false;
+  await savePrefs({ notify });
+  return notify;
+}
+
+// ---------------------------------------------------------------------------
+//  Appareil : permission et abonnement
+// ---------------------------------------------------------------------------
 /** Base64url → octets (clé publique VAPID attendue par pushManager.subscribe). */
 export function urlBase64ToBytes(text) {
   const base64 = text.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(text.length / 4) * 4, '=');
@@ -45,42 +119,58 @@ const toBase64Url = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffe
  * Ce que cet appareil permet.
  *   needsInstall : iPhone / iPad où le site n'est pas encore ajouté à l'écran d'accueil
  *                  (les notifications y exigent iOS 16.4+ et le site installé)
+ *   oldIos       : iOS plus ancien que 16.4 (pas de notifications web du tout)
  */
 export function pushSupport() {
   const standalone = !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const version = navigator.userAgent.match(/OS (\d+)_(\d+)/);
+  const oldIos = ios && !!version && (Number(version[1]) < 16 || (Number(version[1]) === 16 && Number(version[2]) < 4));
   const api = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   return {
-    ios, standalone, api,
-    needsInstall: ios && !standalone,
+    ios, standalone, api, oldIos,
+    needsInstall: ios && !standalone && !oldIos,
     supported: api && !(ios && !standalone),
     configured: !!vapidKey(),
     permission: 'Notification' in window ? Notification.permission : 'denied',
   };
 }
 
+/** Le service worker prêt, ou une erreur après `ms` (s'il n'a pas pu s'installer, « ready » n'arrive jamais). */
+function swReady(ms = 4000) {
+  return Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('Le service worker du site ne répond pas : recharge la page et réessaie.')), ms))]);
+}
+
 /** L'abonnement push actuel de cet appareil, ou null. */
 export async function currentSubscription() {
   if (!pushSupport().api) return null;
   try {
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await swReady();
     return await registration.pushManager.getSubscription();
   } catch { return null; }
 }
 
 /**
  * Active les notifications sur cet appareil : permission, abonnement, enregistrement.
- * Lève une erreur au message lisible en cas de refus ou de problème.
+ * Lève une erreur au message lisible en cas de refus ou de problème
+ * (error.denied = vrai si l'autorisation a été refusée).
  */
 export async function enablePush() {
   await loadVapidKey();
   const support = pushSupport();
   if (!support.configured) throw new Error('Les notifications ne sont pas encore configurées sur ce site (clé VAPID manquante).');
+  if (support.oldIos) throw new Error('Il faut iOS 16.4 ou plus : mets ton iPhone à jour (Réglages → Général → Mise à jour logicielle).');
   if (support.needsInstall) throw new Error('Sur iPhone, ajoute d’abord le site à l’écran d’accueil (iOS 16.4 ou plus).');
   if (!support.api) throw new Error('Ce navigateur ne gère pas les notifications.');
   const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error('Notifications refusées : autorise-les dans les réglages du navigateur pour ce site.');
-  const registration = await navigator.serviceWorker.ready;
+  if (permission !== 'granted') {
+    const error = new Error(support.ios
+      ? 'Notifications refusées. Pour les réactiver : Réglages de l’iPhone → Notifications → MaCinéthèque → Autoriser les notifications.'
+      : 'Notifications refusées. Pour les réactiver : clique sur le cadenas à gauche de l’adresse du site → Notifications → Autoriser.');
+    error.denied = true;
+    throw error;
+  }
+  const registration = await swReady(10000);
   // un nouvel abonnement à chaque activation : jamais en conflit avec celui d'un autre compte sur cet appareil
   const old = await registration.pushManager.getSubscription();
   if (old) {
@@ -104,9 +194,12 @@ export async function disablePush() {
   await sub.unsubscribe().catch(() => {});
 }
 
-/** Envoie une notification test à cet utilisateur (Edge Function, avec sa connexion). */
-export async function sendTest() {
-  const { data, error } = await sb.functions.invoke('send-notifications', { body: { test: true } });
+/**
+ * Envoie une notification test d'un type précis à cet utilisateur (Edge Function,
+ * avec sa connexion) : tout de suite, sans compter dans la limite de 3 par jour.
+ */
+export async function sendTest(kind = 'system') {
+  const { data, error } = await sb.functions.invoke('send-notifications', { body: { test: true, kind } });
   if (error) {
     let detail = error.message;
     try { const body = await error.context?.json?.(); if (body?.error) detail = body.error; } catch { /* réponse sans détail */ }

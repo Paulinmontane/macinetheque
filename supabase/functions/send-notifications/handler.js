@@ -125,7 +125,8 @@ export function compose(list) {
   return {
     title: single ? `${list.length} ${GROUP_LABEL[single]}` : `${list.length} nouveautés`,
     body: list.length > 3 ? `${shown} · et ${plural(list.length - 3, 'autre', 'autres')}` : shown,
-    url: urls.length === 1 ? urls[0] : (single ? KIND_URL[single] : '#/notifications'),
+    // types mélangés : le centre de notifications ; un seul type : son écran (ou l'adresse commune)
+    url: !single ? '#/notifications' : (urls.length === 1 ? urls[0] : KIND_URL[single]),
     tag: `g${list[0].id}`,
   };
 }

@@ -29,6 +29,8 @@ import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
 import { renderProfile, renderFriendWork } from './views/profile.js';
 import { renderPrivacy, checkPendingPrivacy } from './views/privacy.js';
+import { renderGoals } from './views/goals.js';
+import { notificationBell, renderNotifications } from './views/notifications.js';
 
 const app = document.getElementById('app');
 let view = null; // zone centrale où s'affichent les pages
@@ -102,8 +104,9 @@ function showShell() {
         createSearch(),
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
         h('button', { class: 'icon-btn topbar__refresh', type: 'button', 'aria-label': 'Actualiser', title: 'Actualiser (Ctrl+R)', onClick: () => refreshNow({ source: 'button' }) }, icon('refresh', 20)),
+        notificationBell(),
         h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)),
-        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste badges admin' } }, icon('user', 20)))),
+        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste badges admin objectifs' } }, icon('user', 20)))),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
 }
@@ -159,6 +162,8 @@ function route({ keepScroll = false } = {}) {
   } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) leaveView = renderFriendWork(view, parts[1], parts[3], parts[4]);
   else if (page === 'profil') leaveView = renderProfile(view, parts[1] || '', query);
   else if (page === 'confidentialite') leaveView = renderPrivacy(view);
+  else if (page === 'objectifs') leaveView = renderGoals(view);
+  else if (page === 'notifications') leaveView = renderNotifications(view);
   else if (page === 'listes') leaveView = renderLists(view);
   else if (page === 'liste' && parts[1]) leaveView = renderList(view, parts[1]);
   else if (page === 'l' && parts[1]) leaveView = renderPublicList(view, parts[1], { links: true });

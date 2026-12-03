@@ -44,7 +44,8 @@ export function renderAccount(root) {
     pageHeader('Compte'),
     h('div', { class: 'account__links' },
       // « mon espace » : toutes les pages qui ne sont pas dans la barre de navigation
-      ...[['#/listes', 'grid', 'Mes listes'], ['#/badges', 'sparkles', 'Badges et objectif'],
+      ...[...(state.social ? [['#/profil', 'user', 'Mon profil'], ['#/confidentialite', 'friends', 'Ce que mes amis voient'], ['#/objectifs', 'check', 'Objectifs et défis']] : []),
+        ['#/listes', 'grid', 'Mes listes'], ['#/badges', 'sparkles', state.social ? 'Badges' : 'Badges et objectif'],
         ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'], ['#/reglages', 'gear', 'Réglages'],
         ...(state.isAdmin ? [['admin.html', 'chart', 'Administration']] : [])]
         .map(([href, name, label]) => h('a', { class: 'btn account__settings', href }, icon(name, 18), label))),

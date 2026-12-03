@@ -140,7 +140,7 @@ export function renderCollection(root, { query = '' } = {}) {
   }
 
   const banner = recapBanner();
-  const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
+  const goal = goalCard(); // mes objectifs en cours (V5), sinon l'objectif de l'année (null s'il n'y a rien)
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
   root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
   update();
