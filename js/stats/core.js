@@ -15,8 +15,13 @@
 //     épisodes, à la date de la saison, sans doublon avec les épisodes notés
 //     un par un (un épisode noté garde sa propre date) ;
 //   - une série est « regardée » sur une période s'il y a au moins un épisode
-//     (ou une saison) vu dans la période.
+//     (ou une saison) vu dans la période ;
+//   - les épisodes spéciaux (saison 0) comptent dans le temps de visionnage,
+//     mais jamais pour « saison terminée » ;
+//   - les épisodes d'anime sont comptés aussi à part (« dont X d'anime »).
 // ============================================================================
+
+import { isAnime } from '../anime.js';
 
 export const DEFAULT_FILM_MINUTES = 110;
 export const DEFAULT_EPISODE_MINUTES = 45;
@@ -96,17 +101,36 @@ function seasonEpisodes(item, season) {
   return Array.isArray(list) ? list : null;
 }
 
+// Index des durées par œuvre (« saison:épisode » → minutes), calculé une fois
+// par version de l'œuvre : les très longues séries (One Piece, 1 100 épisodes)
+// ne ralentissent plus le calcul.
+const runtimeIndex = new WeakMap();
+function runtimesOf(item) {
+  let index = runtimeIndex.get(item);
+  if (!index) {
+    index = { map: new Map(), average: null };
+    const all = [];
+    for (const [season, list] of Object.entries(item.seasons_meta && typeof item.seasons_meta === 'object' ? item.seasons_meta : {})) {
+      for (const [number, minutes] of Array.isArray(list) ? list : []) {
+        index.map.set(`${season}:${number}`, minutes ?? null);
+        if (minutes > 0) all.push(minutes);
+      }
+    }
+    index.average = all.length ? Math.round(mean(all)) : null;
+    runtimeIndex.set(item, index);
+  }
+  return index;
+}
+
 /** Durée connue d'un épisode dans seasons_meta (ou null). */
 function metaRuntime(item, season, episode) {
-  const found = (seasonEpisodes(item, season) || []).find(([number]) => number === episode);
-  return found?.[1] ?? null;
+  return runtimesOf(item).map.get(`${season}:${episode}`) ?? null;
 }
 
 /** Durée moyenne des épisodes connus d'une série (ou null). */
 function averageEpisode(item) {
   if (item.runtime) return item.runtime;
-  const all = Object.values(item.seasons_meta || {}).flat().map(([, minutes]) => minutes).filter((x) => x > 0);
-  return all.length ? Math.round(mean(all)) : null;
+  return runtimesOf(item).average;
 }
 
 /**
@@ -176,6 +200,7 @@ export function buildViewings(items, ratings) {
     // ---- saisons terminées : chaque épisode de la saison est vu
     const seasonsKnown = new Set([...Object.keys(item.seasons_meta || {}).map(Number), ...seasonRows.keys()]);
     for (const season of seasonsKnown) {
+      if (season === 0) continue; // épisodes spéciaux : jamais une « saison terminée »
       const episodes = seasonEpisodes(item, season);
       const seasonRow = seasonRows.get(season);
       if (!episodes || !episodes.length) {
@@ -288,6 +313,8 @@ export function periodStats(data, ratings, items, period, today) {
     series: seriesIds.size,
     seasons: seasons.length,
     episodes: episodes.length,
+    animeEpisodes: episodes.filter((v) => isAnime(v.item)).length,
+    animeMinutes: sum(views.filter((v) => isAnime(v.item))),
     average: mean(rated.map((row) => row.rating)),
     rated: rated.length,
     distributionWorks: distribution(workRows.map((row) => row.rating)),

@@ -12,7 +12,8 @@
 // ============================================================================
 import { h, icon, toast, todayISO, shiftDate, formatDuration, isAbort } from '../utils.js';
 import { state, saveRating, updateItem } from '../store.js';
-import { getShow } from '../api/tvmaze.js';
+import { loadSeries } from '../catalog.js';
+import { episodeCode, seasonsOfMeta } from '../anime.js';
 import { poster, itemUrl } from '../ui/cards.js';
 import { starInput } from '../ui/stars.js';
 import { datePicker } from '../ui/datepicker.js';
@@ -22,8 +23,8 @@ const PAUSE_DAYS = 92; // « plus de 3 mois sans y toucher »
 const shows = new Map(); // id de l'œuvre → série TVMaze complète (cache de la visite)
 const failed = new Set(); // séries dont TVMaze n'a pas répondu (on n'insiste pas)
 
-const pad = (n) => String(n).padStart(2, '0');
-const code = (ep) => `S${pad(ep.season)}E${pad(ep.episode)}`;
+/** « S02E06 », ou « Ép. 1000 » pour les longues séries rangées par année (One Piece). */
+const codeOf = (item, ep) => episodeCode(seasonsOfMeta(item.seasons_meta), ep.season, ep.episode);
 const compare = (a, b) => a.season - b.season || a.episode - b.episode;
 
 /** Tous les épisodes d'une série (ordre saison/épisode), ou null si on ne les connaît pas encore. */
@@ -50,7 +51,7 @@ function episodesOf(item) {
 function startedSeries() {
   const byItem = new Map();
   for (const row of state.ratings) {
-    if (row.episode == null || row.season == null) continue; // seuls les épisodes comptent
+    if (row.episode == null || row.season == null || row.season === 0) continue; // seuls les épisodes comptent (pas les spéciaux)
     if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
     byItem.get(row.item_id).push(row);
   }
@@ -131,13 +132,13 @@ export function resumeRow() {
     const waiting = next === 'chargement';
     return h('button', {
       class: `resume-card${waiting ? ' is-loading' : ''}`, type: 'button',
-      'aria-label': waiting ? `${item.title} : prochain épisode en chargement` : `${item.title}, ${code(next)}${next.title ? ` ${next.title}` : ''}`,
+      'aria-label': waiting ? `${item.title} : prochain épisode en chargement` : `${item.title}, ${codeOf(item, next)}${next.title ? ` ${next.title}` : ''}`,
       onClick: () => { if (!waiting) openSheet(entry); },
     },
     h('div', { class: 'resume-card__poster' }, poster(item)),
     h('div', { class: 'resume-card__body' },
       h('span', { class: 'resume-card__show' }, item.title),
-      h('span', { class: 'resume-card__code' }, waiting ? 'Chargement…' : code(next)),
+      h('span', { class: 'resume-card__code' }, waiting ? 'Chargement…' : codeOf(item, next)),
       ...(waiting ? [] : [
         h('span', { class: 'resume-card__ep' }, next.title || ' '),
         h('span', { class: 'resume-card__time' }, next.runtime ? formatDuration(next.runtime) : ' '),
@@ -152,15 +153,15 @@ export function resumeRow() {
   // ---- fenêtre « Vu / Ouvrir la fiche / Abandonner »
   function openSheet({ item, next }) {
     let rating = null;
-    const stars = starInput({ value: null, label: `Note de ${code(next)}`, size: 'lg', onChange: (n) => { rating = n; } });
+    const stars = starInput({ value: null, label: `Note de ${codeOf(item, next)}`, size: 'lg', onChange: (n) => { rating = n; } });
     const date = datePicker();
     const close = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fermer' }, icon('close', 18));
     const seen = h('button', { class: 'btn btn--primary', type: 'button' }, icon('check', 18), 'Vu');
-    const panel = h('div', { class: 'modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${item.title} ${code(next)}` },
+    const panel = h('div', { class: 'modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${item.title} ${codeOf(item, next)}` },
       h('div', { class: 'modal__head' },
         h('div', {},
           h('h2', { class: 'modal__title' }, item.title),
-          h('p', { class: 'modal__sub' }, [code(next), next.title, next.runtime ? formatDuration(next.runtime) : null].filter(Boolean).join(' · '))),
+          h('p', { class: 'modal__sub' }, [codeOf(item, next), next.title, next.runtime ? formatDuration(next.runtime) : null].filter(Boolean).join(' · '))),
         close),
       h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Ma note (facultative)'), h('div', { class: 'modal__stars' }, stars)),
       h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Vu le'), date),
@@ -222,7 +223,7 @@ export function resumeRow() {
     for (let item = todo()[0]; item; item = todo()[0]) {
       if (!root.isConnected) return; // on a quitté l'accueil
       try {
-        const show = await getShow(item.source_id);
+        const show = await loadSeries(item.source_id);
         shows.set(item.id, show);
       } catch (error) {
         if (isAbort(error)) return;

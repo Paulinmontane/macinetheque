@@ -62,7 +62,7 @@ async function decide(work, ranked, signal) {
     let best = null;
     for (const c of twins) {
       if (c.item.source !== 'tvmaze') continue;
-      const show = await tvmaze.getShow(c.item.source_id, signal).catch(() => null);
+      const show = await tvmaze.getShow(c.item.source_id, signal).catch(() => null); // (titres : la numérotation n'importe pas ici)
       const hits = (show?.seasons || []).flatMap((s) => s.episodes).filter((e) => titles.has(titleKey(e.title))).length;
       if (hits && (!best || hits > best.hits)) best = { item: c.item, hits };
     }

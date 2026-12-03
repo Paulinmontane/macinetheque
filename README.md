@@ -18,7 +18,7 @@ Un site personnel pour **noter les films et les séries que tu regardes** : rech
 6. [Créer ton compte sur le site](#étape-6--créer-ton-compte-sur-le-site)
 7. [Installer le site sur l'iPhone](#étape-7--installer-le-site-sur-lécran-daccueil-de-liphone)
 
-Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4).
+Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4) et [à la version 5](#passer-à-la-version-5).
 
 Puis : [utilisation](#utilisation), [modifier le site](#modifier-le-site-plus-tard), [dépannage](#dépannage), [comment c'est fait](#comment-cest-fait), [limites à connaître](#limites-à-connaître), [tests réalisés](#tests-réalisés).
 
@@ -285,6 +285,20 @@ Ces deux fonctions tournent sur les serveurs de Supabase (gratuit).
 5. SQL Editor : colle [`supabase/cron_setup.sql`](supabase/cron_setup.sql) après y avoir remplacé `TON-PROJET` (dans l'adresse de ton projet) et `TON-SECRET` → **Run**.
 6. Vérifie : page **Administration → Santé → Lancer une vérification maintenant**. Sur l'iPhone : site ajouté à l'écran d'accueil (iOS 16.4 ou plus), **Réglages → Notifications** → active un type → autorise → **Envoyer une notification test**.
 
+## Passer à la version 5
+
+La version 5 (première partie) ajoute :
+- **les saisons qui manquaient** : pour les séries découpées autrement sur Netflix (ex. *La Casa de Papel* en 5 « parties »), la fiche propose les deux numérotations ; tes notes suivent celle que tu choisis. Les saisons annoncées s'affichent « à venir », les épisodes spéciaux à part. S'il manque encore un épisode, tu peux l'ajouter à la main sur la fiche (il disparaît tout seul le jour où la source l'ajoute). **Compte → Mes données → Vérifier mes séries** cherche les trous dans toutes tes séries ;
+- **les animes** : recherche aussi sur MyAnimeList (titres japonais, anglais et français), étiquette « Anime », filtre « Animes » dans la collection, numérotation continue (épisode 1000 de *One Piece*), repères « Récap » et « Hors-série », films et suites liés, bouton « J'ai vu les épisodes 1 à N » ;
+- **plus de vitesse** : Stats, Pour toi et Prochainement s'affichent tout de suite avec la dernière version connue, puis se mettent à jour ; les vignettes d'affiches sont ~30 fois plus légères ;
+- **l'actualisation automatique** : en revenant sur le site, il se met à jour tout seul (sans recharger ni perdre ta place). Sur l'iPhone, **tire l'écran vers le bas** (la caméra du logo apparaît) ; sur ordinateur, bouton ⟳ ou Ctrl+R. Réglable dans **Réglages → Actualisation**.
+
+### 5.1 Le SQL (2 minutes)
+1. Supabase → **SQL Editor** → **+** → **Create a new snippet**.
+2. Colle tout le fichier [`supabase/migration_v5.sql`](supabase/migration_v5.sql) → **Run** → « Success. No rows returned ». Le script n'efface aucune note et peut être relancé sans danger.
+
+Tant que ce n'est pas fait, le site marche comme avant : seuls le choix de numérotation et l'ajout d'épisodes à la main sont indisponibles (la fiche le dit), et l'actualisation relit tout au lieu d'une toute petite requête.
+
 ## Utilisation
 
 | Action | Comment |
@@ -445,11 +459,12 @@ Toutes les API utilisées autorisent les appels depuis un site web : **aucun ser
 
 | Source | Sert à | Clé | Appelable du navigateur |
 |---|---|---|---|
-| TVMaze `api.tvmaze.com` | Séries, saisons, épisodes ; acteurs et leurs autres séries (suggestions) | Aucune | ✅ vérifié |
+| TVMaze `api.tvmaze.com` | Séries, saisons, épisodes, numérotations des plateformes (Netflix…) ; acteurs et leurs autres séries (suggestions) | Aucune | ✅ vérifié |
 | iTunes Search `itunes.apple.com` | Films : titre, affiche (600×600), résumé français | Aucune | ✅ vérifié |
 | Wikidata `query.wikidata.org` | Films : recherche, année, pays de production, genres, durée. Séries : recherche par début de titre | Aucune | ✅ vérifié |
 | Wikipédia `fr.` / `en.wikipedia.org` | Films : affiche et résumé d'introduction | Aucune | ✅ vérifié |
 | MyMemory `api.mymemory.translated.net` | Traduction anglais → français | Aucune | ✅ vérifié |
+| Jikan `api.jikan.moe` (MyAnimeList) | Animes : recherche (titres japonais, anglais, français), épisodes récap / hors-série, films et suites liés | Aucune | ✅ d'après sa documentation (pas joignable depuis l'environnement de test) |
 
 ## Limites à connaître
 
@@ -457,13 +472,15 @@ Toutes les API utilisées autorisent les appels depuis un site web : **aucun ser
 - **Recherche de films** : elle passe par Wikidata, qui met d'une à quelques secondes à répondre. Les séries (TVMaze) s'affichent tout de suite, les films arrivent un instant après.
 - **Recherche de séries** : TVMaze ne cherche que des mots entiers. Les séries sont donc aussi cherchées sur Wikidata, qui trouve les débuts de titre (« break » → Breaking Bad) ; elles apparaissent alors une ou deux secondes après les premières suggestions.
 - **Traduction** : MyMemory offre 5 000 caractères par jour sans inscription. Les résumés d'épisodes ne sont donc traduits que lorsqu'ils apparaissent à l'écran, et chaque traduction est conservée pour toujours dans Supabase. Pour passer à 50 000 caractères par jour, indique une adresse email dans `MYMEMORY_EMAIL` (`js/config.js`) — elle sera visible publiquement dans le code.
-- **Suggestions** : le premier calcul prend 15 à 25 secondes (les films s'affichent d'abord, les séries ensuite) ; les ouvertures suivantes sont instantanées pendant 24 h. Les « acteurs principaux » d'un film sont ses acteurs les plus connus, faute d'ordre d'affiche dans Wikidata. Les acteurs de films et de séries ne sont pas reliés entre eux : aimer un acteur dans une série ne fait pas encore remonter ses films.
+- **Suggestions** : le premier calcul prend 7 à 30 secondes selon la vitesse de Wikidata (les premières idées s'affichent dès qu'une moitié est prête) ; il continue même si tu changes de page, et les ouvertures suivantes sont instantanées pendant 24 h. Les « acteurs principaux » d'un film sont ses acteurs les plus connus, faute d'ordre d'affiche dans Wikidata. Les acteurs de films et de séries ne sont pas reliés entre eux : aimer un acteur dans une série ne fait pas encore remonter ses films.
 - **Affiches des suggestions de films** : elles viennent de Wikipédia, une par une. Si Wikipédia limite les demandes, certaines apparaissent avec quelques secondes de retard, ou à la visite suivante.
 - **Supabase gratuit** : un projet sans aucune visite pendant une semaine est **mis en pause**. Tes données ne sont pas perdues : rouvre le tableau de bord Supabase et relance le projet avec le bouton proposé.
 - **Acteurs des films** : Wikidata ne donne pas l'ordre de l'affiche ; les « acteurs principaux » d'un film sont donc ses 10 acteurs les plus connus. Pour les séries, ce sont les 10 premiers de la distribution TVMaze. Quelques photos manquent : un rond avec les initiales les remplace.
 - **Durées** : quand ni Wikidata ni TVMaze ne connaissent la durée, le site compte 110 min par film et 45 min par épisode, et l'indique (« durée estimée »).
 - **Netflix et Prime Video** : aucun des deux ne permet à un autre site de se connecter à ton compte (pas d'accès officiel), et il ne faut jamais donner ce mot de passe à un autre site. L'import part donc du fichier que Netflix te laisse télécharger et du texte de la page d'historique de Prime Video. Netflix donne les titres d'épisodes en français et TVMaze en anglais : quand le titre ne correspond pas, l'épisode est placé au plus petit numéro libre de la saison, dans l'ordre où tu les as vus. Netflix compte aussi ce qui a seulement été commencé. Les procédures des tutoriels ont été vérifiées le 19/11/2026 sur les pages d'aide officielles ; si une plateforme change ses menus, la date en bas de chaque tutoriel le signale.
 - **Hors-ligne** : l'application s'ouvre sans réseau, mais noter ou chercher demande une connexion.
+- **Animes (MyAnimeList, via Jikan)** : service gratuit limité à environ 1 demande par seconde ; le site attend son tour et garde les réponses 7 jours. S'il est en panne, les animes restent trouvables par TVMaze et Wikidata, sans les repères « Récap / Hors-série ».
+- **Trous des séries** : « Vérifier mes séries » compare avec les chiffres de Wikidata, qui comptent parfois un téléfilm ou une saison annoncée : un message peut donc apparaître alors que rien ne manque vraiment.
 
 ## Tests réalisés
 
@@ -504,6 +521,7 @@ Le site a été testé dans un vrai navigateur (Chromium piloté automatiquement
 | **V4 — notifications** — 27 + 14 + 5 contrôles | Chiffrement et signature vérifiés (normes RFC 8291 / 8292) ; bonne personne, bonne heure, jamais deux fois ; abonnement expiré supprimé ; **aucun envoi vers une adresse qui n'est pas un vrai service de notification** ; les deux clés vont toujours ensemble ; clés créées toutes seules par le serveur. |
 | **V4 — Prochainement, À reprendre, personnes, badges, sauvegardes** | Recherche de films à venir, **Actualiser**, nouveaux épisodes repérés ; rangée À reprendre ; pages acteur / réalisateur ; badges et objectif ; export, réimport sans doublon, restauration, suppression du compte (tests `t_upcoming`, `t_resume_person`, `t_extras`). |
 | **V4 — navigation** — 16 + 14 contrôles | 4 onglets (Collection, Pour toi, Amis, Stats) et sous-onglets, sur ordinateur, iPhone SE et iPhone 13 ; en mode clair : onglets et sous-onglets lisibles (contraste ≥ 4,5:1), onglet actif marqué par une pastille, aucun débordement. |
+| **V5 — saisons, animes, vitesse, actualisation** | 19 contrôles sans navigateur (`node tests/unit/numbering.test.mjs`) : découpage Netflix, conversion des notes dans les deux sens, trous, numérotation continue des animes. Dans le navigateur : *La Casa de Papel* : 12 épisodes notés en numérotation d'origine → Netflix (S1 13 + S2 5) → retour (12 épisodes, mêmes notes) ; compte neuf : Netflix par défaut (5 saisons) ; 7 séries de test sans trou ; *One Piece* / *Naruto* en numérotation continue ; « Vérifier mes séries » ; recherche « naruto » (Anime / Film d'anime) ; actualisation au retour sur le site (ajout fait dans un autre onglet visible sans recharger), bouton ⟳, **tirer vers le bas sur iPhone** ; réglage coché par défaut ; site complet **sans la migration V5** sans erreur ; un compte B ne peut pas changer la numérotation d'une série de A ; ordinateur, iPhone 13, mode clair, aucune erreur JavaScript. Mesures iPhone 4G : Stats prêtes en 0,3 s (avant 35 s), Pour toi 7 à 30 s la première fois (avant 50 s) puis 0,1 s, Prochainement 0,1 s au retour (avant 3,4 s). |
 | **V2 — migration** | Script appliqué deux fois sur une base remplie : toutes les données identiques avant / après ; le site fonctionne aussi tant que le script n'est pas collé. |
 
 Non testé ici, faute de pouvoir créer des comptes à ta place : le projet Supabase **en ligne**, la publication **GitHub Pages** et l'installation sur un **vrai iPhone**.

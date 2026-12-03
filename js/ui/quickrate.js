@@ -5,7 +5,8 @@
 // ============================================================================
 import { h, icon, isAbort } from '../utils.js';
 import { saveRating } from '../store.js';
-import { getShow } from '../api/tvmaze.js';
+import { loadSeries } from '../catalog.js';
+import { seasonTitle } from '../anime.js';
 import { starInput } from './stars.js';
 import { datePicker } from './datepicker.js';
 import { showSaved, showFailed, levelLabel } from './confirm.js';
@@ -52,9 +53,9 @@ export function openQuickRate(item, { onSaved = () => {} } = {}) {
   seasonSelect.addEventListener('change', fillEpisodes);
 
   if (item.type === 'serie') {
-    getShow(item.source_id, controller.signal).then((show) => {
+    loadSeries(item.source_id, controller.signal).then((show) => {
       seasons = show.seasons || [];
-      seasonSelect.replaceChildren(...seasons.map((s) => h('option', { value: s.number }, `Saison ${s.number}`)));
+      seasonSelect.replaceChildren(...seasons.map((s) => h('option', { value: s.number }, seasonTitle(seasons, s))));
       fillEpisodes();
       setLevel(level);
     }).catch((error) => { if (!isAbort(error)) { seasons = []; setLevel(level); } });

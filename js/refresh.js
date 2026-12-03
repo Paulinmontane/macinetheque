@@ -69,6 +69,8 @@ export function refreshPatch(saved, fresh) {
     if (saved.seasons_meta) added = Math.max(0, countEpisodes(meta) - countEpisodes(saved.seasons_meta));
     if (!same(meta, saved.seasons_meta)) patch.seasons_meta = meta;
     patch.meta_at = new Date().toISOString();
+    // V5 : on garde la trace de la numérotation utilisée pour ces épisodes
+    if (state.v5 && fresh.numbering && fresh.numbering !== saved.numbering) patch.numbering = fresh.numbering;
   }
   return { patch, newEpisodes: added };
 }

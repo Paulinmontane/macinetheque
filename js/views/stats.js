@@ -13,6 +13,15 @@ import {
 } from '../stats/core.js';
 import { ensureStatsData } from '../stats/complete.js';
 import { goalCard } from './badges.js';
+import { episodeCode, seasonsOfMeta } from '../anime.js';
+
+// Visionnages calculés une seule fois par version des données : changer de
+// période ou de filtre ne refait pas tout le calcul.
+let memo = { rev: -1, ratings: null, data: null };
+function viewings() {
+  if (memo.rev !== state.rev || memo.ratings !== state.ratings) memo = { rev: state.rev, ratings: state.ratings, data: buildViewings(state.items, state.ratings) };
+  return memo.data;
+}
 
 // Réglages gardés tant que l'onglet reste ouvert
 const view = { period: { kind: 'all', key: '' }, actors: 'all', notes: 'works' };
@@ -57,7 +66,7 @@ export function renderStats(root) {
   function draw() {
     if (!body.isConnected) return;
     const today = todayISO();
-    const data = buildViewings(state.items, state.ratings);
+    const data = viewings();
     const s = periodStats(data, state.ratings, state.items, view.period, today);
     const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
     body.replaceChildren(
@@ -138,27 +147,81 @@ export function renderStats(root) {
 
     let chart;
     if (p.kind === 'day') {
-      chart = s.viewings.length
-        ? h('ul', { class: 'daylist' }, s.viewings.map((v) => h('li', {},
-          h('a', { class: 'daylist__item', href: itemUrl(v.item) },
-            h('span', { class: 'daylist__poster' }, poster(v.item)),
-            h('span', { class: 'daylist__text' },
-              h('span', { class: 'daylist__title' }, v.item.title),
-              h('span', { class: 'daylist__meta' }, [v.kind === 'episode' ? `S${String(v.season).padStart(2, '0')}E${String(v.episode).padStart(2, '0')}${v.viaSeason ? ' (saison vue)' : ''}` : 'Film', `${formatDuration(v.minutes)}${v.estimated ? ' (estimée)' : ''}`].join(' · '))),
-            v.rating ? starDisplay(v.rating) : null))))
-        : h('p', { class: 'muted panel__empty' }, 'Rien de vu ce jour-là.');
+      chart = s.viewings.length ? dayList(s.viewings) : h('p', { class: 'muted panel__empty' }, 'Rien de vu ce jour-là.');
     } else if (s.buckets.length) {
+      // mois sur un petit écran : une barre par semaine (31 barres seraient illisibles)
+      if (p.kind === 'month' && window.innerWidth < 560) {
+        const weeks = [];
+        for (const b of s.buckets) {
+          const day = Number(b.key.slice(8, 10));
+          const index = Math.floor((day - 1) / 7);
+          if (!weeks[index]) weeks[index] = { from: day, to: day, minutes: 0 };
+          weeks[index].to = day;
+          weeks[index].minutes += b.minutes;
+        }
+        chart = barChart({
+          data: weeks.map((w) => ({ label: `${w.from}-${w.to}`, name: `du ${w.from} au ${w.to} ${periodLabel(p)}`, value: w.minutes / 60 })),
+          caption: 'Temps de visionnage par semaine (en heures)',
+          unit: (hours) => formatTime(hours * 60),
+          height: 160,
+        });
+        return h('section', { class: 'panel time' }, head, split, chart);
+      }
       const label = (key) => (p.kind === 'week' ? `${WEEKDAYS[(new Date(`${key}T12:00:00Z`).getUTCDay() + 6) % 7]} ${Number(key.slice(8, 10))}` : p.kind === 'month' ? String(Number(key.slice(8, 10))) : p.kind === 'year' ? MONTHS_SHORT[Number(key.slice(5, 7)) - 1] : key);
       const name = (key) => (p.kind === 'month' || p.kind === 'week' ? periodLabel({ kind: 'day', key }) : p.kind === 'year' ? periodLabel({ kind: 'month', key }) : key);
       chart = barChart({
         data: s.buckets.map((b) => ({ label: label(b.key), name: name(b.key), value: b.minutes / 60 })),
         caption: `Temps de visionnage par ${p.kind === 'month' || p.kind === 'week' ? 'jour' : p.kind === 'year' ? 'mois' : 'année'} (en heures)`,
         unit: (hours) => formatTime(hours * 60),
+        height: window.innerWidth < 560 ? 160 : 190,
       });
     } else {
       chart = h('p', { class: 'muted panel__empty' }, 'Aucune date de visionnage connue.');
     }
     return h('section', { class: 'panel time' }, head, split, chart);
+  }
+
+  /**
+   * Liste d'un jour : une ligne par film, une ligne par série (« 6 épisodes ·
+   * 4 h 30 », à déplier) — même après un import de 200 épisodes le même jour,
+   * la liste reste courte.
+   */
+  function dayList(views) {
+    const groups = [];
+    const bySeries = new Map();
+    for (const v of views) {
+      if (v.kind !== 'episode') { groups.push({ item: v.item, views: [v] }); continue; }
+      if (!bySeries.has(v.itemId)) { const g = { item: v.item, views: [] }; bySeries.set(v.itemId, g); groups.push(g); }
+      bySeries.get(v.itemId).views.push(v);
+    }
+    const code = (v) => `${episodeCode(seasonsOfMeta(v.item.seasons_meta), v.season, v.episode)}${v.viaSeason ? ' (saison vue)' : ''}`;
+    return h('ul', { class: 'daylist' }, groups.map(({ item, views: list }) => {
+      const minutes = list.reduce((sum, v) => sum + v.minutes, 0);
+      const estimated = list.some((v) => v.estimated);
+      const film = list[0].kind === 'film';
+      const rating = film ? list[0].rating : null;
+      const meta = film ? `Film · ${formatDuration(minutes)}${estimated ? ' (estimée)' : ''}`
+        : `${list.length === 1 ? code(list[0]) : `${plural(list.length, 'épisode')}`} · ${formatTime(minutes)}${estimated ? ' (estimé)' : ''}`;
+      const row = h('li', {},
+        h('a', { class: 'daylist__item', href: itemUrl(item) },
+          h('span', { class: 'daylist__poster' }, poster(item)),
+          h('span', { class: 'daylist__text' },
+            h('span', { class: 'daylist__title' }, item.title),
+            h('span', { class: 'daylist__meta' }, meta)),
+          ...(rating ? [starDisplay(rating)] : [])));
+      if (list.length > 1) {
+        const sorted = [...list].sort((a, b) => a.season - b.season || a.episode - b.episode);
+        const details = h('p', { class: 'daylist__episodes', hidden: true }, sorted.map(code).join(' · '));
+        const toggle = h('button', { class: 'link link--small daylist__toggle', type: 'button', 'aria-expanded': 'false' }, 'Voir les épisodes');
+        toggle.addEventListener('click', () => {
+          details.hidden = !details.hidden;
+          toggle.setAttribute('aria-expanded', String(!details.hidden));
+          toggle.textContent = details.hidden ? 'Voir les épisodes' : 'Masquer les épisodes';
+        });
+        row.append(toggle, details);
+      }
+      return row;
+    }));
   }
 
   // ------------------------------------------------------------------ compteurs
@@ -169,7 +232,7 @@ export function renderStats(root) {
       tile(formatNumber(s.films), s.films > 1 ? 'Films vus' : 'Film vu'),
       tile(formatNumber(s.series), s.series > 1 ? 'Séries regardées' : 'Série regardée'),
       tile(formatNumber(s.seasons), s.seasons > 1 ? 'Saisons terminées' : 'Saison terminée'),
-      tile(formatNumber(s.episodes), s.episodes > 1 ? 'Épisodes vus' : 'Épisode vu'),
+      tile(formatNumber(s.episodes), s.episodes > 1 ? 'Épisodes vus' : 'Épisode vu', s.animeEpisodes ? `dont ${formatNumber(s.animeEpisodes)} d’anime` : ''),
       tile(s.average != null ? formatNumber(s.average, 1) : '—', 'Note moyenne', s.average != null ? `sur 5 · ${plural(s.rated, 'note')}` : 'aucune note sur la période'));
   }
 

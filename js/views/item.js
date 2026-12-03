@@ -10,12 +10,15 @@
 //             en dessous est affichée en petit, à titre indicatif seulement.
 // ============================================================================
 import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort } from '../utils.js';
-import { loadItem, recall, enrichFromWikidata } from '../catalog.js';
+import { loadItem, loadSeries, recall, remember, enrichFromWikidata } from '../catalog.js';
 import {
-  findItem, getRating, saveRating, deleteRating, markSeasonSeen,
-  addToWatchlist, removeFromWatchlist, isInWatchlist, updateItem,
-  seasonAverage, seriesAverage, seasonsMetaOf, state,
+  findItem, getRating, saveRating, deleteRating, markSeasonSeen, importViewings,
+  addToWatchlist, removeFromWatchlist, isInWatchlist, updateItem, ratingsOf,
+  seasonAverage, seriesAverage, seasonsMetaOf, changeNumbering, saveCustomEpisodes, state,
 } from '../store.js';
+import { ORIGINAL, convertRows, findGaps } from '../numbering.js';
+import { isAnime, isYearly, absoluteOffsets, seasonTitle } from '../anime.js';
+import * as jikan from '../api/jikan.js';
 import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
 import { translateToFrench, cachedTranslations, looksEnglish } from '../api/translate.js';
@@ -62,6 +65,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
   // 1) Affichage immédiat de ce qu'on connaît déjà (suggestion cliquée, ou
   //    copie de la collection), sinon un squelette de chargement.
   const known = recall(source, id) || findItem(source, id);
+  if (known?.redirect) { location.replace(`#/oeuvre/${known.redirect.source}/${encodeURIComponent(known.redirect.id)}`); return () => controller.abort(); }
   // Fiche complète déjà chargée pendant cette visite (retour arrière, par
   // exemple) : on l'affiche telle quelle, sans la recharger — sinon la page
   // se redessinerait une seconde plus tard et refermerait la saison ouverte.
@@ -80,6 +84,8 @@ export function renderItem(root, { source, id, focusRating = false }) {
   // 2) Chargement de la fiche complète auprès de la source.
   loadItem(source, id, signal).then(async (item) => {
     if (signal.aborted) return;
+    // anime trouvé par Jikan mais connu aussi de TVMaze / Wikidata : on ouvre sa vraie fiche
+    if (item.redirect) { location.replace(`#/oeuvre/${item.redirect.source}/${encodeURIComponent(item.redirect.id)}`); return; }
     draw(item, { loading: false });
     // fiche enregistrée pas vérifiée depuis plus de 30 jours : mise à jour complète,
     // sinon on se contente de combler ce qui manquait
@@ -253,7 +259,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
   // ------------------------------------------------------------------ saisons
   function seasonsSection(item, loading) {
     const section = h('section', { class: 'seasons' },
-      h('h2', { class: 'section-title' }, 'Saisons et épisodes'),
+      h('h2', { class: 'section-title' }, isYearly(item.seasons) ? 'Épisodes' : 'Saisons et épisodes'),
       h('p', { class: 'muted seasons__help' }, 'Note ce que tu veux : une saison entière, quelques épisodes, ou rien du tout. Chaque note est indépendante.'));
     if (!item.seasons) {
       section.append(loading
@@ -261,19 +267,245 @@ export function renderItem(root, { source, id, focusRating = false }) {
         : h('p', { class: 'muted' }, 'Les saisons ne peuvent pas être chargées pour le moment (la source TVMaze ne répond pas). Tes notes sont bien conservées ; réessaie un peu plus tard.'));
       return section;
     }
-    if (!item.seasons.length) { section.append(h('p', { class: 'muted' }, 'Aucun épisode connu pour cette série.')); return section; }
-    section.append(...item.seasons.map((season) => seasonBlock(item, season)));
+    const numbering = numberingPicker(item);
+    if (numbering) section.append(numbering);
+    if (!item.seasons.length && !item.specials?.length) section.append(h('p', { class: 'muted' }, 'Aucun épisode connu pour cette série.'));
+    const total = item.seasons.reduce((sum, s) => sum + s.episodes.length, 0);
+    if (total > 80) section.append(markFirstTool(item)); // très longues séries (animes…)
+    const recaps = isAnime(item) ? animeFlags(item) : null; // épisodes récapitulatifs (Jikan)
+    section.append(...item.seasons.map((season) => seasonBlock(item, season, { recaps })));
+    for (const next of item.upcomingSeasons || []) {
+      section.append(h('div', { class: 'season season--upcoming' },
+        h('div', { class: 'season__head season__head--static' },
+          h('span', { class: 'season__name' }, `Saison ${next.number}`),
+          h('span', { class: 'season__meta' }, ['à venir', next.announced ? `${next.announced} épisodes annoncés` : null, next.date ? formatDate(next.date) : null].filter(Boolean).join(' · ')))));
+    }
+    if (item.specials?.length) section.append(seasonBlock(item, { number: 0, name: null, year: null, episodes: item.specials }, { special: true }));
+    if (item.source === 'tvmaze') section.append(missingTool(item));
+    if (isAnime(item) && item.type === 'serie') section.append(relatedAnimes(item));
     return section;
   }
 
-  function seasonBlock(item, season) {
+  // ------------------------------------------------------------------ numérotation
+  /**
+   * Sélecteur « Numérotation : Netflix · Diffusion d'origine » (séries qui en ont
+   * plusieurs). Changer de numérotation convertit les notes déjà enregistrées.
+   */
+  function numberingPicker(item) {
+    if (!state.v5 || !(item.numberings?.length > 1)) return null;
+    const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+    const buttons = item.numberings.map((option) => h('button', {
+      class: 'segmented__btn', type: 'button', 'aria-pressed': String(option.key === item.numbering),
+      onClick: () => { if (option.key !== item.numbering) switchTo(option); },
+    }, `${option.key === ORIGINAL ? 'Diffusion d’origine' : option.label} · ${plural(option.seasonCount, 'saison')}`));
+    const status = h('p', { class: 'muted numbering__help' }, 'Les saisons ne sont pas découpées pareil partout (ex. « Parties » Netflix). Choisis celle que tu suis : tes notes suivent.');
+
+    async function switchTo(option) {
+      const saved = findItem(item.source, item.source_id);
+      const rows = saved ? ratingsOf(saved.id).filter((row) => row.season != null) : [];
+      const from = item.alternates?.[item.numbering];
+      const to = item.alternates?.[option.key];
+      if (!from || !to) return;
+      if (rows.length && !window.confirm(`Passer à la numérotation « ${option.key === ORIGINAL ? 'Diffusion d’origine' : option.label} » ? Tes épisodes vus, tes notes, tes dates et tes commentaires seront convertis.`)) return;
+      buttons.forEach((b) => { b.disabled = true; });
+      status.replaceChildren(h('span', { class: 'spinner' }), ' Changement de numérotation…');
+      try {
+        const fresh = await loadSeries(item.source_id, signal, { numbering: option.key });
+        if (saved) {
+          if (rows.length) await changeNumbering(fresh, option.key, fresh.seasons, convertRows(rows, from, to));
+          else await updateItem(saved.id, { numbering: option.key, seasons_meta: seasonsMetaOf(fresh.seasons), meta_at: new Date().toISOString() });
+        }
+        if (signal.aborted) return;
+        remember(fresh);
+        draw(fresh, { loading: false });
+        notify();
+        toast(rows.length ? 'Numérotation changée · tes notes ont été converties' : 'Numérotation changée');
+      } catch (error) {
+        if (isAbort(error) || signal.aborted) return;
+        console.error(error);
+        buttons.forEach((b) => { b.disabled = false; });
+        status.textContent = `Impossible de changer de numérotation : ${error.message}`;
+      }
+    }
+    return h('div', { class: 'numbering' },
+      h('span', { class: 'field__label' }, 'Numérotation'),
+      h('div', { class: 'segmented segmented--small numbering__options', role: 'group', 'aria-label': 'Numérotation des saisons' }, buttons),
+      status);
+  }
+
+  // ------------------------------------------------------------------ épisodes 1 à N
+  /** « Marquer les épisodes 1 à N comme vus » (très longues séries, ex. One Piece). */
+  function markFirstTool(item) {
+    const all = item.seasons.flatMap((season) => season.episodes.map((ep) => ({ season: season.number, ep })));
+    const field = h('input', { class: 'input input--number', type: 'number', min: 1, max: all.length, inputmode: 'numeric', value: '', placeholder: String(Math.min(100, all.length)), 'aria-label': 'Dernier épisode vu' });
+    const date = datePicker({ label: 'Date pour les épisodes marqués comme vus' });
+    const button = h('button', { class: 'btn btn--small', type: 'button' }, icon('check', 16), 'Marquer comme vus');
+    const run = async () => {
+      const n = Math.min(all.length, Math.max(0, Math.floor(Number(field.value) || 0)));
+      if (!n) { field.focus(); return; }
+      button.disabled = true;
+      try {
+        const { added } = await importViewings(item, all.slice(0, n).map(({ season, ep }) => ({ season, episode: ep.number, watched_on: date.getValue(), runtime: ep.runtime ?? null })));
+        showSaved({ label: added ? `Épisodes 1 à ${n} marqués comme vus` : 'Déjà tout vu', title: item.title, detail: added ? `${added} épisode${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} · aucune note imposée` : 'Ces épisodes étaient déjà marqués comme vus' });
+        notify();
+      } catch (error) {
+        showFailed({ onRetry: run });
+      }
+      button.disabled = false;
+    };
+    button.addEventListener('click', run);
+    return h('div', { class: 'markfirst' },
+      h('label', { class: 'markfirst__label' }, 'J’ai vu les épisodes 1 à ', field),
+      h('div', { class: 'markfirst__date' }, h('span', { class: 'field__label' }, 'Vus le'), date),
+      button);
+  }
+
+  // ------------------------------------------------------------------ épisodes manquants
+  /**
+   * « Il manque une saison ou un épisode ? » : relance d'abord une actualisation
+   * de la fiche, puis permet d'ajouter à la main ce que la source ne connaît pas.
+   */
+  function missingTool(item) {
+    const gaps = findGaps(item.seasons);
+    const box = h('div', { class: 'missing' });
+    const open = h('button', { class: 'link', type: 'button', 'aria-expanded': 'false' }, icon('plus', 15), 'Il manque une saison ou un épisode ?');
+    const body = h('div', { class: 'missing__body', hidden: true });
+    const customs = () => (findItem(item.source, item.source_id)?.custom_episodes || []);
+
+    function form() {
+      const num = (label, attrs) => h('label', { class: 'field' }, h('span', { class: 'field__label' }, label), h('input', { class: 'input input--number', type: 'number', min: 1, inputmode: 'numeric', ...attrs }));
+      const seasonF = num('Saison', { value: String(item.seasons.at(-1)?.number || 1), max: 3000 });
+      const episodeF = num('Épisode', { max: 5000 });
+      const runtimeF = num('Durée (min)', { max: 600, placeholder: String(item.runtime || 45) });
+      const titleF = h('label', { class: 'field missing__title' }, h('span', { class: 'field__label' }, 'Titre (facultatif)'), h('input', { class: 'input', type: 'text', maxlength: 200 }));
+      const add = h('button', { class: 'btn btn--small btn--primary', type: 'button' }, icon('plus', 16), 'Ajouter');
+      const value = (field) => Math.floor(Number(field.querySelector('input').value) || 0);
+      add.addEventListener('click', async () => {
+        const season = value(seasonF); const number = value(episodeF);
+        if (!season || !number) { (season ? episodeF : seasonF).querySelector('input').focus(); return; }
+        if (item.seasons.some((s) => s.number === season && s.episodes.some((ep) => ep.number === number))) { toast('Cet épisode existe déjà.'); return; }
+        add.disabled = true;
+        try {
+          const entry = { season, number, title: titleF.querySelector('input').value.trim() || null, runtime: value(runtimeF) || null };
+          await saveCustomEpisodes(item, [...customs(), entry]);
+          const fresh = await loadSeries(item.source_id, signal, { numbering: item.numbering });
+          if (signal.aborted) return;
+          remember(fresh);
+          draw(fresh, { loading: false });
+          toast(`Épisode ${number} de la saison ${season} ajouté`);
+        } catch (error) {
+          if (isAbort(error)) return;
+          toast(error.message, 'error');
+          add.disabled = false;
+        }
+      });
+      const mine = customs();
+      return h('div', { class: 'missing__form' },
+        h('p', { class: 'muted' }, 'Toujours pas là ? Ajoute-le toi-même. Il sera remplacé tout seul le jour où la source l’ajoutera.'),
+        h('div', { class: 'missing__fields' }, seasonF, episodeF, runtimeF, titleF),
+        add,
+        ...(mine.length ? [h('ul', { class: 'missing__list' }, mine.map((c, i) => h('li', {},
+          `S${String(c.season).padStart(2, '0')}E${String(c.number).padStart(2, '0')}${c.title ? ` · ${c.title}` : ''}`,
+          h('button', { class: 'link link--small link--danger', type: 'button', onClick: async () => {
+            try {
+              await saveCustomEpisodes(item, customs().filter((_, j) => j !== i));
+              const fresh = await loadSeries(item.source_id, signal, { numbering: item.numbering });
+              if (!signal.aborted) { remember(fresh); draw(fresh, { loading: false }); }
+            } catch (error) { if (!isAbort(error)) toast(error.message, 'error'); }
+          } }, 'Retirer'))))] : []));
+    }
+
+    open.addEventListener('click', async () => {
+      const opening = body.hidden;
+      body.hidden = !opening;
+      open.setAttribute('aria-expanded', String(opening));
+      if (!opening) return;
+      // 1) on relance l'actualisation de la fiche (si elle est enregistrée)
+      const saved = findItem(item.source, item.source_id);
+      if (!state.v5) {
+        body.replaceChildren(h('p', { class: 'muted' }, 'Pour ajouter un épisode à la main, colle d’abord le fichier supabase/migration_v5.sql dans Supabase.'));
+        return;
+      }
+      if (saved && !body.dataset.refreshed) {
+        body.dataset.refreshed = '1';
+        body.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spinner' }), ' Je vérifie la fiche auprès de la source…'));
+        try {
+          const { fresh, newEpisodes: added } = await refreshItem(saved, signal);
+          if (signal.aborted) return;
+          if (added > 0) { draw(fresh, { loading: false }); toast(`${added} nouve${added > 1 ? 'aux épisodes trouvés' : 'l épisode trouvé'}`); return; }
+        } catch (error) { if (isAbort(error)) return; }
+      }
+      body.replaceChildren(form());
+    });
+    return h('div', { class: 'missing__wrap' },
+      ...(gaps.length ? [h('p', { class: 'missing__gaps', role: 'note' }, `Trous repérés : ${gaps.join(' · ')}`)] : []),
+      box, open, body);
+  }
+
+  // ------------------------------------------------------------------ animes (Jikan)
+  /**
+   * Épisodes récapitulatifs et hors-série d'un anime, d'après MyAnimeList.
+   * Seulement pour les longues séries rangées par année (One Piece…), où les
+   * numéros absolus correspondent à ceux de MyAnimeList. Chargés à l'ouverture
+   * d'un bloc d'épisodes, par pages de 100. Renvoie { forRange(from, to) → Promise<Map> }.
+   */
+  function animeFlags(item) {
+    if (!isYearly(item.seasons) && item.source !== 'jikan') return null;
+    let malId = item.mal_id || findItem(item.source, item.source_id)?.mal_id || null;
+    const pages = new Map();
+    const findId = async () => {
+      if (malId || item.source === 'jikan') return malId || item.source_id;
+      malId = await jikan.findMalId(item.title, item.year, signal);
+      const saved = findItem(item.source, item.source_id);
+      if (malId && saved && state.v5) updateItem(saved.id, { mal_id: malId }).catch(() => {});
+      return malId;
+    };
+    return {
+      async forRange(from, to) {
+        const flags = new Map();
+        const id = await findId();
+        if (!id) return flags;
+        for (let page = Math.ceil(from / 100); page <= Math.ceil(to / 100); page += 1) {
+          if (!pages.has(page)) pages.set(page, jikan.animeEpisodes(id, page, signal).catch(() => ({ episodes: [] })));
+          for (const ep of (await pages.get(page)).episodes) if (ep.recap || ep.filler) flags.set(ep.number, ep);
+        }
+        return flags;
+      },
+    };
+  }
+
+  /** « Films et OAV liés » : films, OAV et épisodes spéciaux connus de MyAnimeList. */
+  function relatedAnimes(item) {
+    const box = h('div', { class: 'related', hidden: true });
+    (async () => {
+      try {
+        const id = item.mal_id || findItem(item.source, item.source_id)?.mal_id || (item.source === 'jikan' ? item.source_id : await jikan.findMalId(item.title, item.year, signal));
+        if (!id || signal.aborted) return;
+        const anime = await jikan.getAnime(id, signal);
+        const KIND = { 'Side Story': 'histoire parallèle', Summary: 'résumé', 'Alternative version': 'autre version', 'Spin-Off': 'spin-off', Sequel: 'suite', Prequel: 'préquelle', 'Parent Story': 'série principale', Other: 'autre' };
+        const links = anime.relations.filter((r) => r.relation !== 'Character' && r.relation !== 'Adaptation').slice(0, 24);
+        if (!links.length || !box.isConnected) return;
+        box.replaceChildren(
+          h('h3', { class: 'season__label' }, 'Films, OAV et suites liés'),
+          h('ul', { class: 'related__list' }, links.map((r) => h('li', {},
+            h('a', { href: `#/oeuvre/jikan/${r.mal_id}` }, r.title),
+            h('span', { class: 'muted' }, ` · ${KIND[r.relation] || r.relation.toLowerCase()}`)))));
+        box.hidden = false;
+      } catch (error) { /* Jikan indisponible : on n'affiche rien */ }
+    })();
+    return box;
+  }
+
+  function seasonBlock(item, season, { special = false, recaps = null } = {}) {
     const body = h('div', { class: 'season__body', hidden: true });
     const progress = h('span', { class: 'season__progress' });
     const mine = h('span', { class: 'season__mine' });
+    const title = seasonTitle(item.seasons, season);
+    const offsets = absoluteOffsets(item.seasons);
     const head = h('button', { class: 'season__head', type: 'button', 'aria-expanded': 'false' },
       icon('chevron', 18),
-      h('span', { class: 'season__name' }, `Saison ${season.number}`),
-      h('span', { class: 'season__meta' }, [`${season.episodes.length} épisode${season.episodes.length > 1 ? 's' : ''}`, season.year].filter(Boolean).join(' · ')),
+      h('span', { class: 'season__name' }, title),
+      h('span', { class: 'season__meta' }, [`${season.episodes.length} épisode${season.episodes.length > 1 ? 's' : ''}`, offsets.has(season.number) ? null : season.year].filter(Boolean).join(' · ')),
       mine, progress);
 
     // En-tête : ma note de la saison ; à défaut, la moyenne indicative de ses
@@ -283,7 +515,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       const seen = saved ? season.episodes.filter((ep) => getRating(saved.id, season.number, ep.number)).length : 0;
       progress.textContent = seen ? `${seen}/${season.episodes.length} vu${seen > 1 ? 's' : ''}` : '';
       progress.classList.toggle('is-complete', seen === season.episodes.length);
-      const rating = saved ? getRating(saved.id, season.number)?.rating : null;
+      const rating = saved && !special ? getRating(saved.id, season.number)?.rating : null;
       const average = saved && !rating ? seasonAverage(saved.id, season.number) : null;
       if (rating) mine.replaceChildren(starDisplay(rating));
       else if (average) mine.replaceChildren(h('span', { class: 'indicative', title: 'Moyenne indicative de tes épisodes notés (ce n’est pas une note de la saison)' }, `moy. épisodes ${formatNumber(average.value, 1)}`));
@@ -291,17 +523,18 @@ export function renderItem(root, { source, id, focusRating = false }) {
     };
     onRated(syncHead);
 
+    const STEP = 50; // épisodes affichés à la fois (très longues saisons)
     const fill = () => {
       // « Marquer toute la saison comme vue » : enregistre seulement une date
       // pour chaque épisode pas encore vu — aucune note n'est imposée.
       const markDate = datePicker({ label: 'Date pour les épisodes marqués comme vus' });
-      const markAll = h('button', { class: 'btn btn--small', type: 'button' }, icon('check', 16), 'Marquer toute la saison comme vue');
+      const markAll = h('button', { class: 'btn btn--small', type: 'button' }, icon('check', 16), special ? 'Marquer tous les spéciaux comme vus' : 'Marquer toute la saison comme vue');
       const run = async () => {
         markAll.disabled = true;
         try {
           const { added } = await markSeasonSeen(item, season.number, season.episodes, markDate.getValue());
           showSaved({
-            label: added ? `Saison ${season.number} marquée comme vue` : 'Déjà tout vu',
+            label: added ? `${special ? 'Spéciaux' : title} marqué${special ? 's' : 'e'} comme vu${special ? 's' : 'e'}` : 'Déjà tout vu',
             title: item.title,
             detail: added ? `${added} épisode${added > 1 ? 's' : ''} · aucune note imposée` : 'Tous les épisodes étaient déjà marqués comme vus',
           });
@@ -315,17 +548,38 @@ export function renderItem(root, { source, id, focusRating = false }) {
       markAll.addEventListener('click', run);
 
       const toTranslate = []; // [bloc de résumé, texte anglais]
+      const list = h('ol', { class: 'episodes' });
+      let shown = 0;
+      const more = h('button', { class: 'btn btn--small episodes__more', type: 'button' });
+      const showMore = () => {
+        const next = season.episodes.slice(shown, shown + STEP);
+        const rows = next.map((ep, i) => episodeRow(item, season, ep, toTranslate, offsets.has(season.number) ? offsets.get(season.number) + shown + i + 1 : null));
+        list.append(...rows);
+        if (recaps && next.length) {
+          const first = offsets.has(season.number) ? offsets.get(season.number) + shown + 1 : next[0].number;
+          const last = first + next.length - 1;
+          recaps.forRange(first, last).then((flags) => {
+            rows.forEach((row, i) => { const f = flags.get(first + i); if (f) row.querySelector('.episode__head')?.append(h('span', { class: 'badge badge--soft' }, f.recap ? 'Récap' : 'Hors-série')); });
+          }).catch(() => {});
+        }
+        shown += next.length;
+        const left = season.episodes.length - shown;
+        more.hidden = left <= 0;
+        more.textContent = `Afficher ${Math.min(STEP, left)} épisode${Math.min(STEP, left) > 1 ? 's' : ''} de plus (${left} restant${left > 1 ? 's' : ''})`;
+        translator.watchAll(toTranslate.splice(0));
+      };
+      more.addEventListener('click', showMore);
       body.replaceChildren(
-        h('div', { class: 'season__rate' },
-          h('h3', { class: 'season__label' }, `Ma note sur la saison ${season.number}`),
-          ratingEditor({ item, season: season.number, label: `Note de la saison ${season.number}` })),
+        ...(special ? [] : [h('div', { class: 'season__rate' },
+          h('h3', { class: 'season__label' }, offsets.has(season.number) ? `Ma note sur ${title.split(' · ')[0].toLowerCase()}` : `Ma note sur la saison ${season.number}`),
+          ratingEditor({ item, season: season.number, label: `Note de ${title}` }))]),
         h('div', { class: 'season__tools' },
           markAll,
           h('div', { class: 'season__markdate' }, h('span', { class: 'field__label' }, 'Vus le'), markDate)),
-        h('ol', { class: 'episodes' }, season.episodes.map((ep) => episodeRow(item, season, ep, toTranslate))));
+        list, more);
       // On lit d'abord, en une seule requête, les traductions déjà en cache ;
       // le reste sera traduit au fur et à mesure du défilement.
-      translator.watchAll(toTranslate);
+      showMore();
     };
 
     head.addEventListener('click', () => {
@@ -335,14 +589,15 @@ export function renderItem(root, { source, id, focusRating = false }) {
       head.setAttribute('aria-expanded', String(opening));
     });
     syncHead();
-    return h('section', { class: 'season' }, head, body);
+    return h('section', { class: `season${special ? ' season--special' : ''}` }, head, body);
   }
 
-  function episodeRow(item, season, ep, toTranslate) {
+  function episodeRow(item, season, ep, toTranslate, absolute = null) {
     const details = h('div', { class: 'episode__details', hidden: true });
+    const shownNumber = absolute ?? ep.number;
     const editor = ratingEditor({
       item, season: season.number, episode: ep.number, runtime: ep.runtime, compact: true,
-      label: `Note de l’épisode ${ep.number}`,
+      label: season.number === 0 ? `Note de ${ep.title}` : `Note de l’épisode ${shownNumber}`,
     });
     const toggle = h('button', { class: 'icon-btn', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Commentaire et date de visionnage', title: 'Commentaire et date' }, icon('comment', 18));
     toggle.addEventListener('click', () => {
@@ -362,8 +617,10 @@ export function renderItem(root, { source, id, focusRating = false }) {
       editor.seenToggle,
       h('div', { class: 'episode__main' },
         h('div', { class: 'episode__head' },
-          h('span', { class: 'episode__num' }, `É${ep.number}`),
-          h('span', { class: 'episode__title' }, ep.title)),
+          h('span', { class: 'episode__num' }, season.number === 0 ? 'Sp.' : `É${shownNumber}`),
+          h('span', { class: 'episode__title' }, ep.title),
+          ...(ep.custom ? [h('span', { class: 'badge badge--soft' }, 'ajouté par toi')] : []),
+          ...(ep.recap ? [h('span', { class: 'badge badge--soft' }, 'Récap')] : ep.filler ? [h('span', { class: 'badge badge--soft' }, 'Hors-série')] : [])),
         meta && h('p', { class: 'episode__meta' }, meta),
         summary,
         details),

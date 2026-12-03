@@ -1,6 +1,7 @@
 // ============================================================================
 //  Affiches, grilles, squelettes de chargement et états vides.
 // ============================================================================
+import { isAnime } from '../anime.js';
 import { h, icon } from '../utils.js';
 
 /** Adresse de la fiche d'une œuvre. */
@@ -8,14 +9,22 @@ export function itemUrl(item) {
   return `#/oeuvre/${item.source}/${encodeURIComponent(item.source_id)}`;
 }
 
-export function typeLabel(item) { return item.type === 'serie' ? 'Série' : 'Film'; }
+/** Type affiché sur les cartes et les fiches : Film, Série, Anime ou Film d'anime. */
+export function typeLabel(item) {
+  if (isAnime(item)) return item.type === 'serie' ? 'Anime' : 'Film d’anime';
+  return item.type === 'serie' ? 'Série' : 'Film';
+}
 
 /**
  * Image d'affiche. Si l'image manque ou ne charge pas, on affiche un
  * rectangle sobre avec le titre, pour ne jamais avoir d'image cassée.
  */
+// Affiches TVMaze : la version « originale » pèse souvent plus de 1 Mo. En
+// vignette, on prend la version moyenne (210 × 295 px, environ 30 Ko).
+const smallPoster = (url) => (url ? url.replace('static.tvmaze.com/uploads/images/original_untouched/', 'static.tvmaze.com/uploads/images/medium_portrait/') : url);
+
 export function poster(item, { size = 'thumb', lazy = true } = {}) {
-  const url = size === 'full' ? (item.poster_url || item.thumb_url) : (item.thumb_url || item.poster_url);
+  const url = size === 'full' ? (item.poster_url || item.thumb_url) : smallPoster(item.thumb_url || item.poster_url);
   const box = h('div', { class: 'poster' });
   const placeholder = () => {
     box.classList.add('poster--empty');

@@ -5,6 +5,7 @@
 //  Tout est enregistré dans Supabase : les API ne sont plus rappelées ensuite.
 // ============================================================================
 import * as tvmaze from '../api/tvmaze.js';
+import { loadSeries } from '../catalog.js';
 import * as wikidata from '../api/wikidata.js';
 import { isAbort } from '../utils.js';
 import { state, updateItem, seasonsMetaOf, loadCast, saveCast } from '../store.js';
@@ -46,7 +47,7 @@ async function ensureDurations(signal, onProgress) {
   for (const item of series) {
     if (signal?.aborted) return;
     try {
-      const show = await tvmaze.getShow(item.source_id, signal);
+      const show = await loadSeries(item.source_id, signal);
       await updateItem(item.id, { seasons_meta: seasonsMetaOf(show.seasons), runtime: item.runtime || show.runtime || null, meta_at: stamp() });
     } catch (error) {
       if (isAbort(error)) return;

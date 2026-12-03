@@ -5,19 +5,24 @@
 //    - séries : TVMaze (fiche, saisons, épisodes) ; Wikidata permet en plus de
 //               les trouver dès les premières lettres du titre
 //    - films  : iTunes (boutique française), complété par Wikidata/Wikipédia
+//    - animes : Jikan (MyAnimeList) en complément : titres japonais romanisés,
+//               anglais, autres noms ; films et OAV d'anime
 //  Chaque source est indépendante : si l'une ne répond pas, les autres
 //  s'affichent quand même et un message discret le signale.
 // ============================================================================
 import * as tvmaze from './api/tvmaze.js';
 import * as itunes from './api/itunes.js';
 import * as wikidata from './api/wikidata.js';
+import * as jikan from './api/jikan.js';
 import { normalize, isAbort } from './utils.js';
-import { findItem } from './store.js';
+import { findItem, ratingsOf, state } from './store.js';
+import { ORIGINAL, altKey, withOwnIds, buildAlternate, describe, chooseNumbering, mergeCustom } from './numbering.js';
 
 const SOURCES = [
   { name: 'tvmaze', label: 'séries (TVMaze)', search: tvmaze.searchShows },
   { name: 'itunes', label: 'films (iTunes)', search: itunes.searchMovies },
   { name: 'wikidata', label: 'films et séries (Wikidata)', search: wikidata.searchTitles },
+  { name: 'jikan', label: 'animes (Jikan)', search: jikan.searchAnime },
 ];
 
 // Résultats déjà obtenus pendant cette visite : « source|recherche » → résultats.
@@ -97,6 +102,7 @@ function mergeResults(lists, query) {
     merged.push(item);
     byKey.set(key, item);
   }
+  absorbAnimes(merged);
   for (const item of merged) {
     // la notoriété compte beaucoup : « break » doit proposer Breaking Bad avant
     // des films confidentiels qui s'appellent exactement « Break »
@@ -110,6 +116,27 @@ function mergeResults(lists, query) {
   return merged
     .filter((item) => item.source !== 'tvmaze' || itemMatch(item, query) > 15 || (item.relevance || 0) >= 0.45 || nearlySame(item.title, query))
     .sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Animes trouvés par Jikan : s'ils correspondent à une série TVMaze ou à un film
+ * Wikidata / iTunes déjà proposé (même titre sous un de ses noms, même année à
+ * un an près), on garde cette œuvre-là — enrichie des titres japonais et
+ * anglais, et marquée « anime » — et on retire le doublon Jikan.
+ */
+function absorbAnimes(merged) {
+  for (const anime of merged.filter((item) => item.source === 'jikan')) {
+    const names = new Set((anime.altTitles || [anime.title]).map(compact).filter(Boolean));
+    const twin = merged.find((other) => other.source !== 'jikan' && other.type === anime.type
+      && [other.title, ...(other.altTitles || [])].some((t) => names.has(compact(t)))
+      && (!other.year || !anime.year || Math.abs(other.year - anime.year) <= 1));
+    if (!twin) continue;
+    twin.altTitles = [...new Set([...(twin.altTitles || []), ...anime.altTitles])].filter((t) => t !== twin.title);
+    twin.anime = true;
+    if (!(twin.genres || []).includes('Anime')) twin.genres = ['Anime', ...(twin.genres || [])];
+    twin.popularity = Math.max(twin.popularity || 0, anime.popularity || 0);
+    merged.splice(merged.indexOf(anime), 1);
+  }
 }
 
 /** Vrai si le titre ne diffère de ce qui est tapé que par une petite faute (1 lettre pour 6). */
@@ -187,8 +214,9 @@ export async function loadItem(source, id, signal) {
   const saved = findItem(source, id);
   try {
     let item;
-    if (source === 'tvmaze') item = await tvmaze.getShow(id, signal);
-    else if (source === 'tvmaze-imdb') item = await tvmaze.getShow(await tvmaze.idFromImdb(id, signal), signal);
+    if (source === 'tvmaze') item = await loadSeries(id, signal);
+    else if (source === 'tvmaze-imdb') item = await loadSeries(await tvmaze.idFromImdb(id, signal), signal);
+    else if (source === 'jikan') item = await loadAnime(id, signal);
     else if (source === 'wikidata') item = await wikidata.getFilm(id, signal);
     else if (source === 'itunes') {
       const cached = recall(source, id);
@@ -225,4 +253,100 @@ export async function enrichFromWikidata(item, signal) {
     if (!isAbort(error)) console.warn('[Wikidata] complément indisponible :', error.message);
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+//  Séries : numérotation (origine / Netflix…) et épisodes ajoutés à la main
+// ---------------------------------------------------------------------------
+const altListsCache = new Map(); // id TVMaze → listes alternatives (pendant la visite)
+const altEpisodesCache = new Map(); // id de liste → épisodes alternatifs
+
+async function cached(map, key, load) {
+  if (!map.has(key)) map.set(key, load().catch((error) => { map.delete(key); throw error; }));
+  return map.get(key);
+}
+
+/**
+ * Fiche complète d'une série TVMaze, dans la bonne numérotation :
+ *   - `numbering` imposé (sélecteur de la fiche), sinon le choix enregistré,
+ *     sinon la règle de numbering.js (Netflix par défaut si rien n'est noté) ;
+ *   - les épisodes ajoutés à la main (items.custom_episodes) qui manquent à la source.
+ * La fiche renvoyée indique :
+ *   numbering  : clé choisie ('original' ou 'alt:17')
+ *   numberings : [{ key, label, seasonCount, episodeCount }] (au moins l'origine)
+ *   originalSeasons : saisons d'origine (pour convertir les notes)
+ * Si les listes alternatives ne répondent pas, on reste sur l'origine.
+ */
+export async function loadSeries(id, signal, { numbering = null } = {}) {
+  const base = await tvmaze.getShow(id, signal);
+  const original = withOwnIds(base.seasons);
+  const options = [{ key: ORIGINAL, label: 'Diffusion d’origine', streaming: false, list: original }];
+  try {
+    const lists = await cached(altListsCache, String(id), () => tvmaze.alternateLists(id, signal));
+    for (const list of lists) {
+      try {
+        const alt = buildAlternate(original, await cached(altEpisodesCache, list.id, () => tvmaze.alternateEpisodes(list.id, signal)));
+        if (alt) options.push({ key: altKey(list.id), label: list.label, streaming: list.streaming, list: alt });
+      } catch (error) { if (isAbort(error)) throw error; }
+    }
+  } catch (error) { if (isAbort(error)) throw error; /* numérotations alternatives indisponibles */ }
+
+  const saved = findItem('tvmaze', id);
+  const hasRows = !!saved && ratingsOf(saved.id).some((row) => row.season != null && row.season !== 0);
+  const wanted = numbering || chooseNumbering({ saved, options, hasRows, canStore: state.v5 });
+  const chosen = options.find((o) => o.key === wanted) || options[0];
+  const { seasons } = mergeCustom(chosen.list, saved?.custom_episodes);
+  return {
+    ...base,
+    seasons,
+    upcomingSeasons: chosen.key === ORIGINAL ? base.upcomingSeasons : [],
+    numbering: chosen.key,
+    numberings: options.map((o) => ({ key: o.key, label: o.label, seasonCount: describe(o.list).seasons, episodeCount: describe(o.list).episodes })),
+    originalSeasons: original,
+    alternates: Object.fromEntries(options.map((o) => [o.key, o.list])),
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Animes trouvés par Jikan
+// ---------------------------------------------------------------------------
+/**
+ * Fiche d'un anime Jikan. Quand l'œuvre existe aussi sur TVMaze (série) ou
+ * Wikidata (film), on renvoie { redirect: { source, id } } : la fiche s'ouvre
+ * alors à sa vraie adresse (épisodes TVMaze, dates de sortie, acteurs…).
+ * Sinon, fiche construite avec Jikan seul (épisodes en une saison).
+ */
+async function loadAnime(id, signal) {
+  const anime = await jikan.getAnime(id, signal);
+  const names = new Set(anime.altTitles.map(compact).filter(Boolean));
+  const sameYear = (year) => !anime.year || !year || Math.abs(anime.year - year) <= 1;
+  if (anime.type === 'serie') {
+    for (const title of anime.altTitles.slice(0, 3)) {
+      const show = await tvmaze.singleSearch(title, signal).catch((error) => { if (isAbort(error)) throw error; return null; });
+      if (show && sameYear(show.year) && (show.genres.includes('Anime') || names.has(compact(show.title)))) {
+        return { ...anime, redirect: { source: 'tvmaze', id: show.source_id } };
+      }
+    }
+    const episodes = [];
+    for (let page = 1; page <= 12; page += 1) {
+      const part = await jikan.animeEpisodes(id, page, signal).catch((error) => { if (isAbort(error)) throw error; return null; });
+      if (!part) break;
+      episodes.push(...part.episodes);
+      if (!part.hasNext) break;
+    }
+    const list = episodes.length ? episodes : Array.from({ length: anime.episodesCount || 0 }, (_, i) => ({ number: i + 1, title: `Épisode ${i + 1}` }));
+    anime.seasons = list.length ? [{ number: 1, name: null, year: anime.year ? String(anime.year) : null, episodes: list.map((ep) => ({
+      id: null, ids: [], number: ep.number, title: ep.title, airdate: ep.airdate || null, runtime: anime.runtime, summary: null, recap: ep.recap, filler: ep.filler,
+    })) }] : [];
+    anime.specials = [];
+    anime.upcomingSeasons = [];
+    return anime;
+  }
+  // film d'anime : on préfère la fiche Wikidata (pays, durée, résumé Wikipédia)
+  for (const title of anime.altTitles.slice(0, 2)) {
+    const found = await wikidata.searchTitles(title, signal).catch((error) => { if (isAbort(error)) throw error; return []; });
+    const film = found.find((f) => f.type === 'film' && sameYear(f.year) && [f.title, ...(f.altTitles || [])].some((t) => names.has(compact(t))));
+    if (film) return { ...anime, redirect: { source: film.source, id: film.source_id } };
+  }
+  return anime;
 }

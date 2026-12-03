@@ -89,8 +89,17 @@ export function barChart({ data, caption, unit = (n) => String(n), showValues = 
         group.classList.add('is-active');
       };
       const hide = () => { tooltip.hidden = true; root.classList.remove('is-hovering'); group.classList.remove('is-active'); };
-      hit.addEventListener('pointerenter', show);
-      hit.addEventListener('pointerleave', hide);
+      // souris : la bulle suit le survol ; doigt : un toucher l'affiche et elle
+      // reste jusqu'au toucher suivant (ailleurs sur le graphique ou la page)
+      hit.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') show(); });
+      hit.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') hide(); });
+      hit.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'mouse') return;
+        root.querySelectorAll('.chart__col.is-active').forEach((other) => other.classList.remove('is-active'));
+        show();
+        const away = (e) => { if (!group.contains(e.target)) { hide(); document.removeEventListener('pointerdown', away, true); } };
+        setTimeout(() => document.addEventListener('pointerdown', away, true), 0);
+      });
       hit.addEventListener('focus', show);
       hit.addEventListener('blur', hide);
       group.append(hit);
@@ -102,9 +111,14 @@ export function barChart({ data, caption, unit = (n) => String(n), showValues = 
 
   // redessine quand la largeur disponible change (rotation du téléphone…)
   let lastWidth = 0;
-  new ResizeObserver(() => {
+  let wasShown = false;
+  const observer = new ResizeObserver(() => {
+    // graphique retiré de la page (période changée…) : on arrête de l'observer
+    if (!wrap.isConnected) { if (wasShown) observer.disconnect(); return; }
+    wasShown = true;
     if (wrap.clientWidth && wrap.clientWidth !== lastWidth) { lastWidth = wrap.clientWidth; draw(); }
-  }).observe(wrap);
+  });
+  observer.observe(wrap);
   return wrap;
 }
 

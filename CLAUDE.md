@@ -17,6 +17,7 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 - Couleurs uniquement via les variables CSS du thème (`js/theme.js`) : aucune couleur écrite en dur.
 - Règles de calcul du temps de visionnage, stats, récaps et acteurs : un seul endroit, `js/stats/core.js`.
 - Le site doit rester utilisable quand une migration n'est pas encore collée (`state.v3`, etc.) et quand une source (Wikidata, TVMaze…) est en panne.
+- Séries : la numérotation choisie (`items.numbering`, `js/numbering.js`) décide des numéros de saison/épisode des notes ; tout changement passe par `convertRows` + `set_series_numbering`. Animes : `js/anime.js` (affichage) et `js/api/jikan.js` (source `jikan`, 1 requête/s max).
 - Ne jamais insérer `null`/`undefined`/`false` dans le DOM (utiliser des tableaux et `...spread`).
 - Changer la liste des fichiers ou les icônes → augmenter `CACHE` dans `sw.js` et lister les nouveaux fichiers.
 - Code commenté en français.

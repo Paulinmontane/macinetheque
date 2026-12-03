@@ -90,18 +90,27 @@ async function completeCredits(signal, onProgress) {
     }
   }
 
-  // ---- séries : acteurs principaux (TVMaze), une série après l'autre pour ménager le service
-  for (const serie of todo.filter((item) => item.type === 'serie')) {
-    if (signal?.aborted) return;
-    try {
-      const actors = await tvmaze.getCast(serie.source_id, signal);
-      await updateItem(serie.id, { actors, credits_at: stamp() }).catch(() => {});
-    } catch (error) {
-      if (isAbort(error)) return;
-      if (error.status === 404) await updateItem(serie.id, { credits_at: stamp() }).catch(() => {});
+  // ---- séries : acteurs principaux (TVMaze), 3 à la fois avec une petite pause (TVMaze limite le rythme)
+  const series = todo.filter((item) => item.type === 'serie' && item.source === 'tvmaze');
+  let next = 0;
+  const worker = async () => {
+    while (next < series.length && !signal?.aborted) {
+      const serie = series[next++];
+      try {
+        const actors = await tvmaze.getCast(serie.source_id, signal);
+        await updateItem(serie.id, { actors, credits_at: stamp() }).catch(() => {});
+      } catch (error) {
+        if (isAbort(error)) return;
+        if (error.status === 404) await updateItem(serie.id, { credits_at: stamp() }).catch(() => {});
+      }
+      step();
+      await wait(250);
     }
-    step();
-    await wait(150);
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  // séries venues d'ailleurs (animes Jikan) : pas d'acteurs connus, on n'insiste pas
+  for (const other of todo.filter((item) => item.type === 'serie' && item.source !== 'tvmaze')) {
+    await updateItem(other.id, { credits_at: stamp() }).catch(() => {});
   }
 }
 
@@ -257,56 +266,111 @@ async function fetchSeries(profile, seeds, signal) {
   return { series: [...series.values()], failures };
 }
 
+// Copie des dernières suggestions dans le navigateur : la page « Pour toi »
+// s'affiche tout de suite, avant même la réponse de Supabase.
+const localKey = () => `macinetheque:suggestions:${state.user?.id || ''}`;
+function readLocal() {
+  try {
+    const data = JSON.parse(localStorage.getItem(localKey()) || 'null');
+    return data?.payload?.candidates?.length ? data : null;
+  } catch { return null; }
+}
+function writeLocal(row) {
+  try { localStorage.setItem(localKey(), JSON.stringify(row)); } catch { /* stockage plein ou indisponible */ }
+}
+
 /**
- * Charge les suggestions : depuis le cache s'il a moins de 24 h et que mes
- * goûts principaux n'ont pas changé, sinon en interrogeant les sources.
- *   force    : true = bouton « Rafraîchir »
+ * Dernières suggestions gardées (navigateur, sinon Supabase), même anciennes :
+ * { candidates, generatedAt, seedsKey } ou null. Jamais d'erreur.
+ */
+export async function cachedSuggestions() {
+  let row = readLocal();
+  if (!row) {
+    try {
+      row = await readSuggestionsCache();
+      if (row?.payload?.candidates?.length) writeLocal(row); else row = null;
+    } catch (error) { console.warn('[Suggestions] cache illisible :', error.message); row = null; }
+  }
+  return row ? { candidates: row.payload.candidates, generatedAt: row.generated_at, seedsKey: row.seeds_key } : null;
+}
+
+/**
+ * Vrai si des suggestions gardées sont encore bonnes : moins de 24 h, et mes
+ * goûts principaux n'ont pas changé depuis. (Complète d'abord les réalisateurs
+ * et acteurs des œuvres enregistrées, en arrière-plan.)
+ */
+export async function isCacheFresh(cached, signal) {
+  if (!cached) return false;
+  await ensureCredits(signal);
+  const seeds = seedsOf(currentProfile(), wikidata.GENRE_IDS);
+  const age = (Date.now() - new Date(cached.generatedAt).getTime()) / 3600000;
+  return age < CACHE_HOURS && cached.seedsKey === seeds.key;
+}
+
+/**
+ * Calcule de nouvelles suggestions en interrogeant les sources (films et
+ * séries en parallèle), puis les garde (navigateur + Supabase).
  *   onStep   : (texte) => … pour afficher où on en est
  *   onUpdate : ({ candidates }) => … appelé dès qu'une partie est prête
  */
-export async function loadSuggestions({ force = false, signal, onStep = () => {}, onUpdate = () => {} } = {}) {
-  await ensureCredits(signal, (done, total) => onStep(`Analyse de ta collection… ${done}/${total}`));
-  if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
+let running = null; // calcul en cours : il continue même si on quitte la page
+const watchers = new Set(); // pages qui suivent le calcul en cours
+let last = { step: null, partial: null }; // où en est le calcul (pour une page qui le rejoint)
+
+export function loadSuggestions({ signal, onStep = () => {}, onUpdate = () => {} } = {}) {
+  const watcher = { onStep, onUpdate };
+  watchers.add(watcher);
+  signal?.addEventListener('abort', () => watchers.delete(watcher), { once: true });
+  // Un seul calcul à la fois. Quitter la page ne l'arrête pas : il se termine
+  // en arrière-plan et garde son résultat, prêt pour la prochaine visite.
+  if (running) { // on rejoint un calcul déjà lancé : on montre tout de suite où il en est
+    if (last.step) onStep(last.step);
+    if (last.partial?.candidates.length) onUpdate(last.partial);
+  } else {
+    last = { step: null, partial: null };
+    running = compute().finally(() => { running = null; watchers.clear(); });
+  }
+  if (!signal) return running;
+  return new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new DOMException('Annulé', 'AbortError')), { once: true });
+    running.then(resolve, reject);
+  });
+}
+
+async function compute() {
+  const step = (text) => { last.step = text; watchers.forEach((w) => w.onStep(text)); };
+  const onUpdate = (partial) => { last.partial = partial; watchers.forEach((w) => w.onUpdate(partial)); };
+  const uid = state.user?.id;
+  const signal = undefined; // pas d'annulation : le calcul va jusqu'au bout
+  await ensureCredits(signal, (done, total) => step(`Analyse de ta collection… ${done}/${total}`));
+  const onStep = step;
   const profile = currentProfile();
   const seeds = seedsOf(profile, wikidata.GENRE_IDS);
 
-  if (!force) {
-    try {
-      const cached = await readSuggestionsCache();
-      const age = cached ? (Date.now() - new Date(cached.generated_at).getTime()) / 3600000 : Infinity;
-      if (cached && age < CACHE_HOURS && cached.seeds_key === seeds.key && cached.payload?.candidates?.length) {
-        return { candidates: cached.payload.candidates, generatedAt: cached.generated_at, seedsKey: seeds.key, fromCache: true, failures: 0 };
-      }
-    } catch (error) { console.warn('[Suggestions] cache illisible :', error.message); }
-  }
-
-  onStep('Recherche de films qui pourraient te plaire…');
-  let candidates = [];
+  onStep('Recherche de films et de séries qui pourraient te plaire…');
+  let films = [];
+  let series = [];
   let failures = 0;
-  const films = await fetchFilms(profile, seeds, signal).catch((error) => {
+  const filmsJob = fetchFilms(profile, seeds, signal).catch((error) => {
     if (isAbort(error)) throw error;
     console.warn('[Suggestions] films indisponibles :', error.message);
     return { films: [], failures: 1 };
-  });
-  candidates = films.films;
-  failures += films.failures;
-  onUpdate({ candidates });
-
-  onStep('Recherche de séries qui pourraient te plaire…');
-  const series = await fetchSeries(profile, seeds, signal);
-  candidates = candidates.concat(series.series);
-  failures += series.failures;
-  onUpdate({ candidates });
+  }).then((result) => { films = result.films; failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
+  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = result.series; failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
+  await Promise.all([filmsJob, seriesJob]);
+  const candidates = films.concat(series);
 
   const generatedAt = new Date().toISOString();
-  if (candidates.length) await saveCache(seeds.key, candidates);
+  if (candidates.length && state.user?.id === uid) await saveCache(seeds.key, candidates, generatedAt); // (pas si on s'est déconnecté entre-temps)
   return { candidates, generatedAt, seedsKey: seeds.key, fromCache: false, failures };
 }
 
 /** Enregistre les candidats (avec les affiches et résumés déjà récupérés). */
-export async function saveCache(seedsKey, candidates) {
+export async function saveCache(seedsKey, candidates, generatedAt = new Date().toISOString()) {
+  const payload = { version: 1, candidates };
+  writeLocal({ seeds_key: seedsKey, payload, generated_at: generatedAt });
   try {
-    await writeSuggestionsCache(seedsKey, { version: 1, candidates });
+    await writeSuggestionsCache(seedsKey, payload, generatedAt);
   } catch (error) { console.warn('[Suggestions] cache non enregistré :', error.message); }
 }
 
