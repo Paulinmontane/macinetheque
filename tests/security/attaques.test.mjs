@@ -178,6 +178,22 @@ const nfr = await burst(8, async () => { await rpc(C, 'friend_request', { target
 const notifA = Number(psql(`select count(*) from public.notifications where user_id = '${A.id}' and kind = 'friends'`));
 check('demande d’ami refusée puis renvoyée en boucle → A n’est pas inondée de notifications', notifA <= 3, `${notifA} notifications pour ${nfr} refus`);
 
+// ------------------------------------------------------------------ 5 bis. Edge Functions (servies par la pile locale)
+console.log('\n— 5 bis. Fonctions serveur (notifications, santé) —');
+const fnCall = (name, headers = {}, body = {}) => fetch(`${API}/functions/v1/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.text() }));
+const fnUp = (await fnCall('send-notifications').catch(() => null)) !== null;
+if (fnUp) {
+  check('send-notifications sans jeton → refusé', (await fnCall('send-notifications')).status === 403);
+  check('send-notifications avec la clé publique seule → refusé', (await fnCall('send-notifications', { authorization: `Bearer ${env.ANON}`, apikey: env.ANON })).status === 403);
+  check('send-notifications avec un faux secret de tâche planifiée → refusé', (await fnCall('send-notifications', { 'x-cron-secret': 'devine' })).status === 403);
+  check('un compte ne peut demander que la notification test (pas l’envoi à tous)', (await fnCall('send-notifications', { authorization: `Bearer ${C.token}`, apikey: env.ANON }, {})).status === 400);
+  check('health-check sans être admin → refusé', (await fnCall('health-check', { authorization: `Bearer ${C.token}`, apikey: env.ANON })).status === 403);
+  await rest(C, 'notification_prefs', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { user_id: C.id, types: { system: { on: true, channel: 'app' } } } });
+  for (let i = 0; i < 15; i++) await fnCall('send-notifications', { authorization: `Bearer ${C.token}`, apikey: env.ANON }, { test: true, kind: 'system' });
+  const tests = Number(psql(`select count(*) from public.notifications where user_id = '${C.id}' and ref like 'test:%'`));
+  check('15 notifications test en boucle → 10 au plus dans la base', tests <= 10, `${tests} lignes`);
+} else console.log('   (fonctions serveur non servies par cette pile : partie sautée)');
+
 // ------------------------------------------------------------------ 6. mots de passe et connexion (réglages de la pile locale = ceux du site)
 console.log('\n— 6. Connexion —');
 const tok = (email, password) => fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) }).then(async (r) => ({ status: r.status, body: await r.json() }));

@@ -73,8 +73,8 @@ for (const conf of [{ name: 'ordinateur' }, { name: 'iPhone clair', phone: true,
   const adm = await open(b, conf);
   await adm.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   await adm.goto(`${SITE}admin.html`);
-  await adm.waitForSelector('#auth-email', { timeout: 15000 }).catch(() => {});
-  check(`${tag} admin.html s’affiche (script déplacé dans un fichier)`, await adm.locator('#auth-email').count() === 1);
+  await adm.waitForSelector('#admin-email', { timeout: 15000 }).catch(() => {});
+  check(`${tag} admin.html s’affiche (script déplacé dans un fichier)`, await adm.locator('#admin-email').count() === 1);
   check(`${tag} admin.html : aucune violation CSP ni erreur`, (await adm.evaluate(() => window.__csp)).length === 0 && adm.errors.length === 0, `${await adm.evaluate(() => window.__csp.join(' | '))} ${adm.errors.join(' | ')}`);
   await adm.context().close();
   await page.context().close();
