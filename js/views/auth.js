@@ -5,7 +5,8 @@
 import { h, icon } from '../utils.js';
 import { sb, SITE_URL } from '../supabase.js';
 import { brand } from '../ui/logo.js';
-import { passwordField, linkConfirmation } from '../ui/password.js';
+import { passwordField, linkConfirmation, NEW_PASSWORD_MIN } from '../ui/password.js';
+import { captchaBox } from '../ui/captcha.js';
 
 /** Traduit les messages d'erreur de Supabase (en anglais) en français clair. */
 export function authMessage(error) {
@@ -15,7 +16,9 @@ export function authMessage(error) {
   if (code === 'invalid_credentials' || /invalid login credentials/i.test(text)) return 'Email ou mot de passe incorrect.';
   if (code === 'email_not_confirmed' || /email not confirmed/i.test(text)) return 'Ton adresse email n’est pas encore confirmée. Clique sur le lien reçu par email.';
   if (code === 'user_already_exists' || /already registered|already been registered/i.test(text)) return 'Un compte existe déjà avec cette adresse email.';
-  if (code === 'weak_password' || /password should be|weak password/i.test(text)) return 'Mot de passe trop faible : au moins 6 caractères.';
+  if (code === 'weak_password' || /password should be|weak password/i.test(text)) return `Mot de passe trop court : au moins ${NEW_PASSWORD_MIN} caractères.`;
+  if (code === 'current_password_invalid' || code === 'current_password_required' || /current password/i.test(text)) return 'Mot de passe actuel incorrect.';
+  if (code === 'captcha_failed' || /captcha/i.test(text)) return 'La vérification anti-robot a échoué. Réessaie dans un instant.';
   if (code === 'same_password' || /different from the old/i.test(text)) return 'Le nouveau mot de passe doit être différent de l’ancien.';
   if (/rate limit|only request this after|too many requests/i.test(text) || error?.status === 429) return 'Trop de tentatives. Patiente une minute avant de réessayer (les emails gratuits sont limités).';
   if (/not authorized|email address .* invalid|invalid.*email/i.test(text)) return 'Cette adresse email n’est pas acceptée. Vérifie-la (voir le README, partie « emails »).';
@@ -122,12 +125,14 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
   const pass = passwordField({
     id: 'auth-password', label: mode === 'reset' ? 'Nouveau mot de passe' : 'Mot de passe',
     autocomplete: mode === 'login' ? 'current-password' : 'new-password',
-    placeholder: mode === 'login' ? 'Ton mot de passe' : '6 caractères minimum',
+    placeholder: mode === 'login' ? 'Ton mot de passe' : `${NEW_PASSWORD_MIN} caractères minimum`,
   });
   const password = pass.input;
   const confirm = needsConfirm
     ? passwordField({ id: 'auth-password-confirm', label: 'Confirmer le mot de passe', autocomplete: 'new-password', placeholder: 'Le même mot de passe' })
     : null;
+  // captcha anti-robots : connexion, inscription et « mot de passe oublié »
+  const captcha = mode === 'reset' ? null : captchaBox();
   const submitLabels = { login: 'Se connecter', signup: 'Créer mon compte', forgot: 'Recevoir le code', reset: 'Enregistrer le mot de passe' };
   const submit = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, submitLabels[mode]);
   // Le bouton reste désactivé tant que les deux mots de passe ne sont pas identiques.
@@ -143,7 +148,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
   /** Envoie le code et passe à l'écran « code + nouveau mot de passe ». */
   async function sendCode(address) {
     if (!address) { show('Indique ton adresse email.'); return; }
-    const { error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL });
+    const { error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL, captchaToken: await captcha.token() });
     if (error) throw error;
     renderCodeStep(root, address);
   }
@@ -154,6 +159,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
     mode !== 'forgot' && pass.field,
     mode === 'login' && wrong,
     confirm && confirm.field,
+    captcha && captcha.el,
     submit);
 
   form.addEventListener('submit', async (event) => {
@@ -164,7 +170,9 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
     message.hidden = true;
     try {
       if (mode === 'login') {
-        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value });
+        // un ancien mot de passe plus court que le nouveau minimum reste accepté :
+        // Supabase le signale (weakPassword) mais on n'oblige personne à le changer
+        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value, options: { captchaToken: await captcha.token() } });
         if (error) {
           // mauvais mot de passe : le raccourci vers la réinitialisation, juste sous le champ
           if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) {
@@ -178,7 +186,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
         // la suite (chargement des données) est déclenchée par onAuthStateChange dans app.js
       } else if (mode === 'signup') {
         const { data, error } = await sb.auth.signUp({
-          email: email.value.trim(), password: password.value, options: { emailRedirectTo: SITE_URL },
+          email: email.value.trim(), password: password.value, options: { emailRedirectTo: SITE_URL, captchaToken: await captcha.token() },
         });
         if (error) throw error;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
@@ -197,6 +205,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
     } catch (error) {
       show(authMessage(error));
     } finally {
+      captcha?.reset(); // un jeton ne sert qu'une fois
       submit.disabled = false;
       submit.classList.remove('is-loading');
       passwordsMatch(); // remet le bouton dans l'état qui correspond aux champs
@@ -237,9 +246,10 @@ function renderCodeStep(root, address) {
   const show = (text, kind = 'error') => { message.hidden = false; message.textContent = text; message.className = `form__message form__message--${kind}`; };
   const code = h('input', { class: 'input auth__code', id: 'auth-code', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', placeholder: '123456', required: true, 'aria-label': 'Code à 6 chiffres reçu par email' });
   code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); });
-  const pass = passwordField({ id: 'auth-password', label: 'Nouveau mot de passe', autocomplete: 'new-password', placeholder: '6 caractères minimum' });
+  const pass = passwordField({ id: 'auth-password', label: 'Nouveau mot de passe', autocomplete: 'new-password', placeholder: `${NEW_PASSWORD_MIN} caractères minimum` });
   const confirm = passwordField({ id: 'auth-password-confirm', label: 'Confirmer le mot de passe', autocomplete: 'new-password', placeholder: 'Le même mot de passe' });
   const submit = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, 'Changer et me connecter');
+  const captcha = captchaBox(); // seulement pour « Renvoyer un code »
   const passwordsMatch = linkConfirmation({ password: pass.input, confirm: confirm.input, hint: confirm.hint, submit });
 
   // renvoyer un code : au plus une fois par minute
@@ -254,7 +264,11 @@ function renderCodeStep(root, address) {
   resend.disabled = true;
   resend.addEventListener('click', async () => {
     resend.disabled = true;
-    const { error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL });
+    let error = null;
+    try {
+      ({ error } = await sb.auth.resetPasswordForEmail(address, { redirectTo: SITE_URL, captchaToken: await captcha.token() }));
+    } catch (failure) { error = failure; }
+    captcha.reset();
     if (error) { show(authMessage(error)); resend.disabled = false; return; }
     wrongCodes = 0;
     show('Nouveau code envoyé.', 'success');
@@ -265,7 +279,7 @@ function renderCodeStep(root, address) {
   const form = h('form', { class: 'form' },
     message,
     h('label', { class: 'field', for: 'auth-code' }, h('span', { class: 'field__label' }, 'Code reçu par email'), code),
-    pass.field, confirm.field, submit);
+    pass.field, confirm.field, submit, captcha.el);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!passwordsMatch()) return;

@@ -1028,6 +1028,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .auth__wrong { margin-top: -6px; color: var(--danger); font-size: 0.9rem; font-weight: 600; }
 .auth__wrong .link { color: var(--accent-text); font-weight: 700; text-decoration: underline; }
 .auth__code { font-size: 1.6rem; letter-spacing: 0.4em; text-align: center; font-variant-numeric: tabular-nums; }
+/* captcha anti-robots (js/ui/captcha.js) : rien tant que Cloudflare ne demande pas de case */
+.captcha:empty { display: none; }
+.captcha iframe { max-width: 100%; }
 
 /* ---- Admin ---- */
 .admin { display: grid; gap: 16px; }

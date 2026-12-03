@@ -9,13 +9,13 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v10'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v11'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
   'js/api/tvmaze.js', 'js/api/itunes.js', 'js/api/wikidata.js', 'js/api/translate.js',
   'js/ui/search.js', 'js/ui/stars.js', 'js/ui/cards.js', 'js/ui/charts.js', 'js/ui/logo.js',
-  'js/ui/datepicker.js', 'js/ui/confirm.js', 'js/ui/password.js', 'js/ui/quickrate.js',
+  'js/ui/datepicker.js', 'js/ui/confirm.js', 'js/ui/password.js', 'js/ui/captcha.js', 'js/ui/quickrate.js',
   'js/reco/profile.js', 'js/reco/engine.js', 'js/views/foryou.js',
   'js/theme.js', 'js/stats/core.js', 'js/stats/complete.js', 'js/recap/service.js', 'js/recap/story.js', 'js/recap/share.js',
   'js/views/recaps.js', 'js/views/settings.js',

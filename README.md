@@ -331,6 +331,21 @@ Le SQL : colle [`supabase/migration_v5_securite.sql`](supabase/migration_v5_secu
 
 Le rapport détaillé (ce qui a été testé, ce qui reste à décider) n'est pas dans ce dépôt, qui est public : il a été remis à part.
 
+### 5.5 Captcha anti-robots et mots de passe (décembre 2026)
+
+- **Captcha** (Cloudflare Turnstile, gratuit) sur la connexion, l'inscription, « mot de passe oublié » et la page d'administration. Il est presque invisible : une case « Je ne suis pas un robot » n'apparaît que si Cloudflare a un doute. Il empêche un robot de créer des comptes en masse, d'essayer des mots de passe en boucle ou de déclencher des emails (Supabase n'en envoie que 2 par heure en tout).
+- **Nouveaux mots de passe : 8 caractères minimum.** Les comptes créés avant avec 6 ou 7 caractères se connectent toujours normalement : personne n'est obligé de changer.
+- **Changer son mot de passe** (page Compte) demande maintenant **le mot de passe actuel**. « Mot de passe oublié » marche comme avant (le code reçu par email suffit).
+- **Caches partagés** : dans l'administration, la fiche d'un compte montre ses « ajouts aux caches partagés » et un bouton **Effacer ses ajouts aux caches** (par exemple de fausses traductions), sans le bannir.
+
+Réglages (déjà faits pour ce site ; à refaire seulement si tu recrées le projet) :
+1. Sur [dash.cloudflare.com](https://dash.cloudflare.com) → **Turnstile** → **Add widget** : domaine `paulinmontane.github.io`, mode **Managed**. Copie la **clé du site** dans `js/config.js` (`TURNSTILE_SITE_KEY`, elle est publique).
+2. Dans Supabase → **Authentication** → **Attack Protection** : active **Enable Captcha protection**, choisis **Turnstile** et colle la **clé secrète** (jamais dans le code).
+3. Dans Supabase → **Authentication** → **Providers** → **Email** (ou **Sign In / Providers**) : **Minimum password length** = 8 et active **Require current password when updating**.
+4. Colle [`supabase/migration_v5_securite2.sql`](supabase/migration_v5_securite2.sql) **après** celui de la 5.4.
+
+Attention : si Cloudflare est en panne, on ne peut plus se connecter ni s'inscrire (les personnes déjà connectées ne voient aucune différence). Pour couper le captcha en urgence : décoche **Enable Captcha protection** dans Supabase.
+
 ## Utilisation
 
 | Action | Comment |
@@ -567,5 +582,4 @@ Le site a été testé dans un vrai navigateur (Chromium piloté automatiquement
 | **V2 — migration** | Script appliqué deux fois sur une base remplie : toutes les données identiques avant / après ; le site fonctionne aussi tant que le script n'est pas collé. |
 
 | **Audit de sécurité (décembre 2026)** — 133 + 19 contrôles | Attaques contrôlées contre l'API comme un utilisateur malveillant (`node tests/security/attaques.test.mjs`) : sans connexion, aucune table lisible ni modifiable et seules 4 fonctions publiques appelables ; un inconnu ne lit, ne modifie, ne supprime rien d'un autre compte (16 tables) et ne tire rien des fonctions en passant l'identifiant d'un autre ; impossible de deviner qui est ami avec qui ou qui a bloqué qui ; impossible de devenir admin (table, métadonnées, fonctions) ; compte banni bloqué ; textes de 100 000 caractères à 3 Mo refusés ; 201 listes, 3 001 traductions ou 20 001 acteurs d'un coup refusés ; rafale de 40 commentaires freinée à 20 ; date d'ajout impossible à antidater ; journal d'erreurs protégé ; import de 1 000 œuvres d'un coup toujours possible ; fonctions serveur (notifications, santé) refusées sans jeton, avec la clé publique ou un faux secret, et 15 notifications test en boucle ramenées à 10. Dans le navigateur (`node tests/security/ui.test.mjs`, ordinateur et iPhone en mode clair) : du code HTML/JavaScript écrit par un « ami » malveillant dans 9 champs s'affiche comme du texte sur 18 écrans sans jamais s'exécuter ; aucune violation de la règle de sécurité ; site refusé dans la page d'un autre site. Toutes les anciennes suites rejouées. |
-
-Non testé ici, faute de pouvoir créer des comptes à ta place : le projet Supabase **en ligne**, la publication **GitHub Pages** et l'installation sur un **vrai iPhone** (dont la réception d'une notification push de la V5).
+| **Captcha et mots de passe (décembre 2026)** — 39 contrôles | Pile locale réglée comme le site (`PASSWORD_MIN=8 CAPTCHA=1 REQUIRE_CURRENT=1 bash up.sh`, clé de test Cloudflare), `node tests/security/captcha.ui.test.mjs` : sans jeton de captcha, inscription, connexion et « mot de passe oublié » refusés par Supabase ; nouveau mot de passe de 7 caractères refusé (bouton grisé avec « Au moins 8 caractères »), 8 et plus acceptés ; un ancien compte à 6 caractères se connecte toujours sans devoir changer ; changer son mot de passe sans l'ancien ou avec un faux est refusé (« Mot de passe actuel incorrect »), avec le bon accepté ; « mot de passe oublié » marche avec le seul code ; page d'administration avec captcha ; ordinateur sombre et iPhone clair, aucune erreur, aucune violation de la règle CSP. Toutes les autres suites rejouées avec le captcha activé. Admin (`tests/admin/db.test.mjs`) : nombre d'ajouts aux caches visible, effacés sans bannir, ceux des autres gardés. |

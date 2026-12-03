@@ -7,7 +7,7 @@
 //  Lancer (pile locale démarrée, jamais la vraie base) :
 //    KEYS_FILE=<pile>/keys.env node tests/security/attaques.test.mjs
 // ============================================================================
-import { user, rest, rpc, check, done, env } from '../social/lib.mjs';
+import { user, rest, rpc, check, done, env, CAPTCHA } from '../social/lib.mjs';
 import { execSync } from 'node:child_process';
 
 const API = 'http://localhost:54321';
@@ -120,7 +120,7 @@ console.log('\n— 4. Compte banni —');
 psql(`update auth.users set banned_until = '2999-12-31' where id = '${X.id}'; insert into public.account_bans (user_id, reason, banned_by) values ('${X.id}', 'test', 'audit')`);
 check('banni : son ancien jeton ne lit plus rien', !ok(await rest(X, 'items')));
 check('banni : ne peut pas se débannir', !ok(await rest(X, `account_bans?user_id=eq.${X.id}`, { method: 'DELETE' })) && psql(`select count(*) from public.account_bans where user_id = '${X.id}'`) === '1');
-const relog = await fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: X.email, password: 'motdepasse123' }) });
+const relog = await fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: X.email, password: 'motdepasse123', ...CAPTCHA }) });
 check('banni : reconnexion refusée', relog.status >= 400);
 check('banni : invisible dans la recherche', ((await rpc(C, 'search_pseudos', { q: X.pseudo })).data || []).length === 0);
 
@@ -196,10 +196,10 @@ if (fnUp) {
 
 // ------------------------------------------------------------------ 6. mots de passe et connexion (réglages de la pile locale = ceux du site)
 console.log('\n— 6. Connexion —');
-const tok = (email, password) => fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+const tok = (email, password) => fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password, ...CAPTCHA }) }).then(async (r) => ({ status: r.status, body: await r.json() }));
 const wrongPass = await tok(A.email, 'mauvais-mdp'), unknown = await tok(`personne-${run}@test.local`, 'mauvais-mdp');
 check('même message pour « email inconnu » et « mauvais mot de passe »', wrongPass.body.msg === unknown.body.msg || wrongPass.body.error_description === unknown.body.error_description, `${JSON.stringify(wrongPass.body)} / ${JSON.stringify(unknown.body)}`);
-const weak = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: `faible-${run}@test.local`, password: '123456' }) });
+const weak = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { apikey: env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: `faible-${run}@test.local`, password: '123456', ...CAPTCHA }) });
 console.log(`   (info) inscription avec le mot de passe « 123456 » : ${weak.status < 300 ? 'acceptée' : 'refusée'} sur la pile locale (longueur minimale réglée par PASSWORD_MIN)`);
 
 done();

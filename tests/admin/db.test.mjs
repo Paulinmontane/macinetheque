@@ -33,7 +33,7 @@ r = await rest(C, 'items', { method: 'POST', body: { source: 'wikidata', source_
 check('C ne peut plus rien écrire', r.status === 403, JSON.stringify(r));
 r = await rpc(C, 'my_admin_status');
 check('C ne peut plus appeler de fonction', r.status === 403);
-const login = await fetch('http://localhost:54321/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: (await import('../social/lib.mjs')).env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: C.email, password: 'motdepasse123' }) }).then((x) => x.json());
+const login = await fetch('http://localhost:54321/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: (await import('../social/lib.mjs')).env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: C.email, password: 'motdepasse123', ...(await import('../social/lib.mjs')).CAPTCHA }) }).then((x) => x.json());
 check('C ne peut plus se reconnecter (Supabase refuse)', !login.access_token && /banned/i.test(JSON.stringify(login)), JSON.stringify(login));
 check('A ne voit plus C dans ses amis', (await rest(A, 'friendships')).data.length === 0);
 check('A ne lit plus le profil de C', (await rest(A, `profiles?user_id=eq.${C.id}`)).data.length === 0);
@@ -52,4 +52,16 @@ check('C se reconnecte', !!C2.token);
 check('ses données sont intactes', (await rest(C2, 'items')).data?.length === 1);
 check('A revoit C dans ses amis', (await rest(A, 'friendships')).data.length === 1);
 check('motif effacé de la liste admin', ((await rpc(ADM, 'admin_users')).data || []).find((u) => u.id === C.id)?.motif_ban == null);
+// ---- caches partagés (migration_v5_securite2.sql) : voir et effacer les ajouts d'un compte sans le bannir
+const n = Date.now() % 1e9;
+await rest(B, 'translations_cache', { method: 'POST', body: [{ hash: `b${n}`.padEnd(64, 'b'), translated: 'fausse traduction' }, { hash: `c${n}`.padEnd(64, 'c'), translated: 'autre' }] });
+await rest(B, 'people', { method: 'POST', body: { id: `Q9${n}`, name: 'Faux acteur' } });
+await rest(A, 'translations_cache', { method: 'POST', body: { hash: `a${n}`.padEnd(64, 'a'), translated: 'traduction honnête' } });
+check('admin : le nombre d’ajouts aux caches de B est visible (3)', ((await rpc(ADM, 'admin_users')).data || []).find((u) => u.id === B.id)?.ajouts_caches === 3);
+check('un compte normal ne peut pas effacer les ajouts d’un autre', (await rpc(A, 'admin_action', { action: 'purger_caches', target: B.id })).data === 'pas_admin');
+check('admin : « purger_caches » accepté', (await rpc(ADM, 'admin_action', { action: 'purger_caches', target: B.id })).data === 'ok');
+const left = execSync(`PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -tAc "select (select count(*) from public.translations_cache where hash in ('${`b${n}`.padEnd(64, 'b')}', '${`c${n}`.padEnd(64, 'c')}')) + (select count(*) from public.people where id = 'Q9${n}'), (select count(*) from public.translations_cache where hash = '${`a${n}`.padEnd(64, 'a')}')"`).toString().trim();
+check('ajouts de B effacés, ceux de A gardés', left === '0|1', left);
+check('B n’est pas banni pour autant', ((await rpc(ADM, 'admin_users')).data || []).find((u) => u.id === B.id)?.banni === false);
+check('action notée dans le journal', ((await rest(ADM, 'admin_log?action=eq.purger_caches')).data || []).length >= 1);
 done();
