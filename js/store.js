@@ -36,7 +36,6 @@ export const state = {
   isAdmin: false,
   profile: null, // pseudo + choix de partage avec les amis (V4)
   prefs: {}, // objectif de l'année, notifications… (V4)
-  ads: false, // ce compte voit-il des pubs ? (décidé par la base, js/ads.js)
   badges: new Map(), // badge → date d'obtention (V4)
   recaps: new Map(), // « kind:période » → { kind, period, signature, seen_at, generated_at }
   settings: null, // réglages enregistrés (thème) ou null
@@ -207,7 +206,6 @@ export function reset() {
   state.social = false;
   state.goals = [];
   state.notifyPrefs = null;
-  state.ads = false;
   state.dataVersion = null;
   state.recaps = new Map();
   state.settings = null;

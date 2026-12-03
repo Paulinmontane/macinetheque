@@ -27,7 +27,6 @@ import { createSearch } from './ui/search.js';
 import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
-import { loadAdStatus } from './ads.js';
 import { renderProfile, renderFriendWork } from './views/profile.js';
 import { renderPrivacy, checkPendingPrivacy } from './views/privacy.js';
 import { renderGoals } from './views/goals.js';
@@ -256,7 +255,6 @@ async function onSession(session) {
   } finally {
     loadingUser = null;
   }
-  await loadAdStatus(); // pubs ou pas : décidé par la base (V5)
   applyRemoteTheme(); // le thème enregistré en ligne suit d'un appareil à l'autre
   loadVapidKey().catch(() => {}); // clé publique des notifications (si elle est rangée dans la base)
   // une visite comptée au plus une fois par session (simple compteur du jour)

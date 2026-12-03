@@ -1185,7 +1185,7 @@ revoke all on function public.my_admin_status() from public, anon;
 grant execute on function public.my_admin_status() to authenticated;
 
 /** Tous les comptes, pour la page Admin (rien si on n'est pas admin). Peu précis : pas d'œuvres.
-    (redéfinie plus bas, version 5 : statut pub et motif de bannissement) */
+    (redéfinie plus bas, version 5 : motif de bannissement) */
 drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table (
   id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
@@ -2499,120 +2499,24 @@ notify pgrst, 'reload schema';
 
 
 -- ============================================================================
---  MaCinéthèque — V5, mission 3 : publicités gérées depuis l'admin,
---  bannissement renforcé.
+--  MaCinéthèque — V5, mission 3 : bannissement renforcé.
 -- ============================================================================
 --  À coller APRÈS supabase/migration_v5_social.sql (mission 2).
 --  SQL Editor → Create a new snippet → coller tout ce fichier → Run.
 --  Rejouable sans risque : rien n'est supprimé, tes notes ne sont pas touchées.
 --
 --  Contenu :
---   1. Publicités : réglages du site (interrupteur global, groupe « Amis
---      proches ») et statut « sans pub » de chaque compte. Seul un admin peut
---      les changer ; chacun ne lit que son propre statut.
---   2. Bannissement : motif facultatif, et un compte suspendu ne peut plus
+--   1. Bannissement : motif facultatif, et un compte suspendu ne peut plus
 --      RIEN lire ni écrire, même avec une connexion encore ouverte
 --      (vérification avant chaque requête + règle sur toutes les tables).
---   3. Un compte suspendu disparaît pour les autres (amis, listes partagées,
+--   2. Un compte suspendu disparaît pour les autres (amis, listes partagées,
 --      liens publics).
---   4. Admin : liste des comptes avec le statut pub et le motif de bannissement.
+--   3. Admin : liste des comptes, avec le motif de bannissement.
 -- ============================================================================
 
 
 -- ----------------------------------------------------------------------------
--- 1. Publicités
--- ----------------------------------------------------------------------------
--- Réglages du site : une seule ligne (id = 1).
---   ads_enabled         : pubs activées sur tout le site (coupe tout d'un coup)
---   close_friends_free  : le groupe « Amis proches » n'a pas de pub
-create table if not exists public.site_settings (
-  id                 smallint primary key default 1 check (id = 1),
-  ads_enabled        boolean not null default true,
-  close_friends_free boolean not null default true,
-  updated_at         timestamptz not null default now()
-);
-insert into public.site_settings (id) values (1) on conflict (id) do nothing;
-alter table public.site_settings enable row level security;
-revoke all on public.site_settings from anon, authenticated;
-grant select on public.site_settings to authenticated;
-drop policy if exists "réglages du site : lire" on public.site_settings;
-create policy "réglages du site : lire" on public.site_settings for select to authenticated using (true);
--- (aucune règle d'écriture : seules les fonctions admin ci-dessous peuvent modifier)
-
--- Statut de chaque compte (pas de ligne = pubs, comme tout le monde).
-create table if not exists public.ad_status (
-  user_id      uuid primary key references auth.users (id) on delete cascade,
-  ad_free      boolean not null default false,   -- « Sans pub »
-  close_friend boolean not null default false,   -- dans le groupe « Amis proches »
-  updated_at   timestamptz not null default now()
-);
-alter table public.ad_status enable row level security;
-revoke all on public.ad_status from anon, authenticated;
-grant select on public.ad_status to authenticated;
-drop policy if exists "pubs : lire mon statut" on public.ad_status;
-create policy "pubs : lire mon statut" on public.ad_status for select to authenticated
-  using ((select auth.uid()) = user_id or public.is_admin());
--- (aucune règle d'écriture : personne ne peut se mettre « sans pub » lui-même)
-
-/** Est-ce que je dois voir des pubs ? Calculé par la base à chaque chargement. */
-create or replace function public.my_ads() returns jsonb
-  language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('show',
-    auth.uid() is not null
-    and coalesce((select ads_enabled from public.site_settings where id = 1), true)
-    and not public.is_admin()
-    and not coalesce((select s.ad_free or (s.close_friend and coalesce((select close_friends_free from public.site_settings where id = 1), true))
-                      from public.ad_status s where s.user_id = auth.uid()), false))
-$$;
-revoke all on function public.my_ads() from public, anon;
-grant execute on function public.my_ads() to authenticated;
-
-/** Admin : « Sans pub » et « Amis proches » d'un compte. Renvoie 'ok' ou un motif de refus. */
-create or replace function public.admin_set_ads(target uuid, ad_free boolean default null, close_friend boolean default null)
-  returns text language plpgsql security definer set search_path = '' as $$
-declare whom text; who text;
-begin
-  if not public.is_admin() then return 'pas_admin'; end if;
-  select email into whom from auth.users where id = target;
-  if whom is null then return 'compte'; end if;
-  insert into public.ad_status as s (user_id, ad_free, close_friend)
-    values (target, coalesce(admin_set_ads.ad_free, false), coalesce(admin_set_ads.close_friend, false))
-    on conflict (user_id) do update
-      set ad_free = coalesce(admin_set_ads.ad_free, s.ad_free),
-          close_friend = coalesce(admin_set_ads.close_friend, s.close_friend),
-          updated_at = now();
-  select coalesce(email, 'base') into who from auth.users where id = auth.uid();
-  insert into public.admin_log (admin, action, target) values (coalesce(who, 'base'),
-    case when admin_set_ads.ad_free is not null then (case when admin_set_ads.ad_free then 'sans_pub' else 'avec_pub' end)
-         else (case when admin_set_ads.close_friend then 'ami_proche' else 'pas_ami_proche' end) end, whom);
-  return 'ok';
-end $$;
-revoke all on function public.admin_set_ads(uuid, boolean, boolean) from public, anon;
-grant execute on function public.admin_set_ads(uuid, boolean, boolean) to authenticated;
-
-/** Admin : réglages des pubs pour tout le site. */
-create or replace function public.admin_set_site_ads(ads_enabled boolean default null, close_friends_free boolean default null)
-  returns text language plpgsql security definer set search_path = '' as $$
-declare who text;
-begin
-  if not public.is_admin() then return 'pas_admin'; end if;
-  update public.site_settings s set
-    ads_enabled = coalesce(admin_set_site_ads.ads_enabled, s.ads_enabled),
-    close_friends_free = coalesce(admin_set_site_ads.close_friends_free, s.close_friends_free),
-    updated_at = now()
-  where s.id = 1;
-  select coalesce(email, 'base') into who from auth.users where id = auth.uid();
-  insert into public.admin_log (admin, action, target) values (coalesce(who, 'base'),
-    case when admin_set_site_ads.ads_enabled is not null then (case when admin_set_site_ads.ads_enabled then 'pubs_on' else 'pubs_off' end)
-         else (case when admin_set_site_ads.close_friends_free then 'amis_proches_sans_pub' else 'amis_proches_avec_pub' end) end, 'tout le site');
-  return 'ok';
-end $$;
-revoke all on function public.admin_set_site_ads(boolean, boolean) from public, anon;
-grant execute on function public.admin_set_site_ads(boolean, boolean) to authenticated;
-
-
--- ----------------------------------------------------------------------------
--- 2. Bannissement : motif, et blocage total d'un compte suspendu
+-- 1. Bannissement : motif, et blocage total d'un compte suspendu
 -- ----------------------------------------------------------------------------
 -- Motif facultatif (visible des admins seulement).
 create table if not exists public.account_bans (
@@ -2719,7 +2623,7 @@ grant execute on function public.admin_action(text, uuid, text) to authenticated
 
 
 -- ----------------------------------------------------------------------------
--- 3. Un compte suspendu disparaît pour les autres
+-- 2. Un compte suspendu disparaît pour les autres
 -- ----------------------------------------------------------------------------
 -- Plus « ami » de personne tant qu'il est suspendu (profil, notes, listes
 -- partagées, fil… tout ce qui dépend de l'amitié se ferme d'un coup). Rien
@@ -2762,17 +2666,15 @@ create or replace function public.public_list(token uuid) returns jsonb
   where l.share_token = token and l.visibility = 'link' and not public.is_banned(l.user_id)
 $$;
 
--- Ancien fil des amis (V4) : vérifie aussi la suspension (via are_friends).
-
 
 -- ----------------------------------------------------------------------------
--- 4. Admin : liste des comptes, avec le statut pub et le motif de bannissement
+-- 3. Admin : liste des comptes, avec le motif de bannissement
 -- ----------------------------------------------------------------------------
 drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table (
   id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
   notes bigint, oeuvres bigint, admin boolean, permanent boolean, banni boolean, confirme boolean,
-  sans_pub boolean, ami_proche boolean, motif_ban text, banni_le timestamptz)
+  motif_ban text, banni_le timestamptz)
   language sql stable security definer set search_path = '' as $$
   select u.id, u.email::text, p.pseudo, (u.created_at at time zone 'Europe/Paris')::date,
     (select max(v.day) from public.daily_visits v where v.user_id = u.id),
@@ -2783,10 +2685,9 @@ create or replace function public.admin_users() returns table (
     coalesce((select a.permanent from public.admins a where a.user_id = u.id), false),
     coalesce(u.banned_until > now(), false),
     u.email_confirmed_at is not null,
-    coalesce(s.ad_free, false), coalesce(s.close_friend, false), b.reason, b.banned_at
+    b.reason, b.banned_at
   from auth.users u
     left join public.profiles p on p.user_id = u.id
-    left join public.ad_status s on s.user_id = u.id
     left join public.account_bans b on b.user_id = u.id
   where public.is_admin()
   order by 5 desc nulls last, u.created_at desc

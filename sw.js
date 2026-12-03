@@ -34,8 +34,8 @@ const SHELL = [
   // profil, confidentialité, fil d'activité, objectifs et défis, notifications (V5 social)
   'css/goals.css', 'css/notifications.css', 'js/activity.js', 'js/goals.js', 'js/ui/celebrate.js',
   'js/views/privacy.js', 'js/views/profile.js', 'js/views/goals.js', 'js/views/notify-settings.js', 'js/views/notifications.js',
-  // pubs, suggestion de notation (V5 admin et bonus)
-  'css/ads.css', 'js/ads.js', 'js/views/ratehint.js',
+  // suggestion de notation, bannissement (V5 admin et bonus)
+  'css/bonus.css', 'js/views/ratehint.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

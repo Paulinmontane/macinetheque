@@ -1,5 +1,5 @@
-// V5 mission 3 dans le navigateur : bandeau de notation intelligent, pubs,
-// administration (recherche, sans pub, interrupteur global, bannissement).
+// V5 mission 3 dans le navigateur : bandeau de notation intelligent,
+// administration (recherche, bannissement).
 // Pile locale + site local (SITE_URL), puis :
 //   KEYS_FILE=<pile>/keys.env node tests/admin/ui.test.mjs
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
@@ -11,7 +11,6 @@ const shots = process.env.SHOTS_DIR || '/tmp/macinetheque-shots'; fs.mkdirSync(s
 const mk = async (name) => { const u = await user(`${name}-${run}@test.local`); u.pseudo = `${name}_${run}`; await rest(u, 'profiles', { method: 'POST', body: { user_id: u.id, pseudo: u.pseudo } }); return u; };
 const ADM = await mk('patron'), U = await mk('ugo'), V = await mk('vera');
 execSync(`PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -qc "insert into public.admins (user_id, permanent) values ('${ADM.id}', true) on conflict do nothing"`);
-await rpc(ADM, 'admin_set_site_ads', { ads_enabled: true, close_friends_free: true });
 
 // Dark (TVMaze 17861) : 10 + 8 + 8 épisodes. U a vu S01E01 et S01E02.
 const META = { 1: [[1, 52], [2, 45], [3, 46], [4, 48], [5, 46], [6, 51], [7, 52], [8, 50], [9, 55], [10, 57]], 2: [[1, 54], [2, 55], [3, 56], [4, 61], [5, 56], [6, 55], [7, 58], [8, 58]], 3: [[1, 62], [2, 60], [3, 57], [4, 64], [5, 64], [6, 59], [7, 69], [8, 73]] };
@@ -72,27 +71,11 @@ const prefs = (await rest(U, 'user_settings')).data?.[0]?.prefs;
 check('« Ne plus proposer » enregistré dans les réglages du compte', prefs?.noRateHint?.includes('tvmaze:17861'), JSON.stringify(prefs));
 check('le bandeau ne bloque rien : la note de la série reste modifiable', (await pu.locator('#ma-note .star').count()) === 5);
 
-// ================================================================ pubs
-await pu.goto(`${SITE}#/`); await pu.waitForTimeout(1500);
-check('pubs : visibles par défaut sur l’accueil', (await pu.locator('.ad-slot[data-place=accueil]').count()) === 1);
-const box = await pu.locator('.ad-slot').boundingBox();
-check('emplacement à hauteur fixe (112 px)', Math.round(box?.height) === 112, JSON.stringify(box));
-await pu.screenshot({ path: `${shots}/pub-accueil-iphone.png`, fullPage: true });
-await pu.goto(`${SITE}#/pour-toi`); await pu.waitForTimeout(1500);
-check('pubs : visibles dans « Pour toi »', (await pu.locator('.ad-slot[data-place=pour-toi]').count()) === 1);
-await openDark(pu);
-check('jamais de pub sur une fiche (notation)', (await pu.locator('.ad-slot').count()) === 0);
-await pu.goto(`${SITE}#/recaps`); await pu.waitForTimeout(800);
-check('jamais de pub dans les récaps', (await pu.locator('.ad-slot').count()) === 0);
-check('pas de bannière cookies avec les pubs « maison »', (await pu.locator('.consent').count()) === 0);
-check('aucun texte « null/undefined » (iPhone)', (await badText(pu)).length === 0);
-
 // ================================================================ admin
 const pa = await open(b);
 pa.on('dialog', (d) => d.accept()); // confirmations natives (débannir)
 await login(pa, ADM);
 await pa.goto(`${SITE}#/`); await pa.waitForTimeout(1200);
-check('admin : jamais de pub', (await pa.locator('.ad-slot').count()) === 0);
 await pa.goto(`${SITE}#/admin`);
 await pa.waitForSelector('.admin__tabs');
 await pa.getByRole('tab', { name: /Utilisateurs/ }).click();
@@ -102,30 +85,6 @@ check('recherche dès 1 caractère', rows.includes(U.pseudo));
 await pa.fill('input[aria-label="Chercher un utilisateur"]', `ugo_${run}`);
 rows = await pa.locator('.admin__table tbody').innerText();
 check('recherche instantanée : seul le bon compte', rows.includes(U.pseudo) && !rows.includes(V.pseudo));
-await pa.fill('input[aria-label="Chercher un utilisateur"]', '');
-await pa.getByRole('button', { name: 'Avec pub' }).click();
-check('filtre « Avec pub » : U oui, l’admin non', (await pa.locator('.admin__table tbody').innerText()).includes(U.pseudo) && !(await pa.locator('.admin__table tbody').innerText()).includes(ADM.pseudo));
-await pa.getByRole('button', { name: 'Tous' }).click();
-await pa.fill('input[aria-label="Chercher un utilisateur"]', U.pseudo);
-await pa.locator('.admin__row').first().click();
-await pa.waitForSelector('.admin__sheet');
-check('fiche : « Publicités : oui »', (await pa.locator('.admin__sheet').innerText()).includes('Publicités : oui'));
-await pa.locator('label[for=admin-ad_free]').click();
-await pa.waitForTimeout(1200);
-check('interrupteur « Sans pub » → enregistré par la base', (await rpc(U, 'my_ads')).data?.show === false);
-await pu.goto(`${SITE}#/`); await pu.reload(); await pu.waitForSelector('.topbar'); await pu.waitForTimeout(1500);
-check('U ne voit plus de pub après rechargement', (await pu.locator('.ad-slot').count()) === 0);
-await pa.screenshot({ path: `${shots}/admin-fiche.png`, fullPage: true });
-await pa.locator('label[for=admin-ad_free]').click(); await pa.waitForTimeout(1000);
-// onglet Pubs : interrupteur global
-await pa.getByRole('button', { name: /Tous les utilisateurs/ }).click();
-await pa.getByRole('tab', { name: 'Pubs' }).click();
-await pa.locator('label[for=site-ads_enabled]').click(); await pa.waitForTimeout(1200);
-check('interrupteur global coupé → plus de pub pour U', (await rpc(U, 'my_ads')).data?.show === false);
-await pa.screenshot({ path: `${shots}/admin-pubs.png`, fullPage: true });
-await pa.locator('label[for=site-ads_enabled]').click(); await pa.waitForTimeout(1200);
-check('rallumé → U a de nouveau des pubs', (await rpc(U, 'my_ads')).data?.show === true);
-
 // ================================================================ bannissement
 const pv = await open(b, { phone: true, light: true });
 await login(pv, V);

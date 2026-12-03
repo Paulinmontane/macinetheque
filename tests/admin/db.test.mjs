@@ -1,4 +1,4 @@
-// V5 mission 3 — pubs et bannissement, testés directement contre l'API (comme
+// V5 mission 3 — bannissement, testé directement contre l'API (comme
 // un utilisateur malveillant le ferait). Pile locale démarrée, puis :
 //   ADMIN_EMAIL=<compte déclaré admin permanent> KEYS_FILE=<pile>/keys.env node tests/admin/db.test.mjs
 // Le compte admin est créé par le test ; il doit être rendu admin permanent avec
@@ -11,36 +11,6 @@ const mk = async (name) => { const u = await user(`${name}-${run}@test.local`); 
 const ADM = await mk('admin'), A = await mk('alice'), B = await mk('bob'), C = await mk('chloe');
 // l'admin : déclaré dans la base (comme Paulin), via psql sur la pile locale
 execSync(`PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -qc "insert into public.admins (user_id, permanent) values ('${ADM.id}', true) on conflict do nothing"`);
-const show = async (u) => (await rpc(u, 'my_ads')).data?.show;
-// remise à zéro des réglages du site (tests rejouables)
-await rpc(ADM, 'admin_set_site_ads', { ads_enabled: true, close_friends_free: true });
-
-// ---------------------------------------------------------------- pubs
-check('pubs visibles par défaut pour un compte normal', await show(A) === true);
-check('jamais de pub pour l’admin', await show(ADM) === false);
-let r = await rest(A, 'ad_status', { method: 'POST', body: { user_id: A.id, ad_free: true } });
-check('impossible de s’ajouter soi-même « sans pub » (insertion directe)', r.status >= 400 && await show(A) === true, JSON.stringify(r));
-r = await rpc(A, 'admin_set_ads', { target: A.id, ad_free: true });
-check('impossible via la fonction admin', r.data === 'pas_admin' && await show(A) === true, JSON.stringify(r));
-r = await rest(A, 'site_settings?id=eq.1', { method: 'PATCH', body: { ads_enabled: false } });
-check('impossible de couper les pubs du site', (await rest(A, 'site_settings')).data[0]?.ads_enabled === true, JSON.stringify(r));
-check('un non-admin ne peut pas couper les pubs via la fonction', (await rpc(A, 'admin_set_site_ads', { ads_enabled: false })).data === 'pas_admin');
-
-check('admin : B passe « sans pub »', (await rpc(ADM, 'admin_set_ads', { target: B.id, ad_free: true })).data === 'ok' && await show(B) === false);
-check('B lit son propre statut', (await rest(B, 'ad_status')).data?.[0]?.ad_free === true);
-check('A ne voit pas le statut de B', (await rest(A, `ad_status?user_id=eq.${B.id}`)).data?.length === 0);
-r = await rest(B, `ad_status?user_id=eq.${B.id}`, { method: 'PATCH', body: { ad_free: false, close_friend: true } });
-check('B ne peut pas modifier sa ligne', (await rest(B, 'ad_status')).data?.[0]?.close_friend === false, JSON.stringify(r));
-check('admin : C dans « Amis proches » → sans pub', (await rpc(ADM, 'admin_set_ads', { target: C.id, close_friend: true })).data === 'ok' && await show(C) === false);
-await rpc(ADM, 'admin_set_site_ads', { close_friends_free: false });
-check('groupe « Amis proches » remis avec pubs → C en a', await show(C) === true && await show(B) === false);
-await rpc(ADM, 'admin_set_site_ads', { close_friends_free: true });
-await rpc(ADM, 'admin_set_site_ads', { ads_enabled: false });
-check('interrupteur global coupé → plus de pub pour personne', await show(A) === false && await show(C) === false);
-await rpc(ADM, 'admin_set_site_ads', { ads_enabled: true });
-check('interrupteur global rallumé → A revoit des pubs', await show(A) === true);
-const list = (await rpc(ADM, 'admin_users')).data || [];
-check('liste admin : colonnes sans_pub et ami_proche', list.find((u) => u.id === B.id)?.sans_pub === true && list.find((u) => u.id === C.id)?.ami_proche === true);
 check('liste admin vide pour un non-admin', ((await rpc(A, 'admin_users')).data || []).length === 0);
 
 // ---------------------------------------------------------------- bannissement
@@ -57,11 +27,11 @@ check('un non-admin ne peut pas débannir', (await rpc(A, 'admin_action', { acti
 check('impossible de se bannir soi-même', (await rpc(ADM, 'admin_action', { action: 'bannir', target: ADM.id })).data === 'soi_meme');
 check('l’admin bannit C avec un motif', (await rpc(ADM, 'admin_action', { action: 'bannir', target: C.id, note: 'Spam dans les commentaires' })).data === 'ok');
 
-r = await rest(C, 'items');
+let r = await rest(C, 'items');
 check('C (connexion encore ouverte) ne lit plus rien', r.status === 403 && /compte_suspendu/.test(JSON.stringify(r.data)), JSON.stringify(r));
 r = await rest(C, 'items', { method: 'POST', body: { source: 'wikidata', source_id: `Q2${run}`, type: 'film', title: 'Alien' } });
 check('C ne peut plus rien écrire', r.status === 403, JSON.stringify(r));
-r = await rpc(C, 'my_ads');
+r = await rpc(C, 'my_admin_status');
 check('C ne peut plus appeler de fonction', r.status === 403);
 const login = await fetch('http://localhost:54321/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: (await import('../social/lib.mjs')).env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: C.email, password: 'motdepasse123' }) }).then((x) => x.json());
 check('C ne peut plus se reconnecter (Supabase refuse)', !login.access_token && /banned/i.test(JSON.stringify(login)), JSON.stringify(login));
