@@ -17,6 +17,7 @@ import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
+import { adSlot } from '../ads.js';
 
 const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
 const filters = { type: 'all', genre: '' }; // gardés tant que l'onglet reste ouvert
@@ -81,7 +82,7 @@ export function renderForYou(root) {
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
       genreSelect, refresh),
-    cold, fresh, note, list, more);
+    cold, fresh, note, list, more, ...[adSlot('pour-toi')].filter(Boolean));
 
   // ------------------------------------------------------------------ « Tes amis ont adoré »
   /** Dessine la rangée (cachée s'il n'y a rien : pas d'amis, ou amis qui ne partagent pas leurs notes). */

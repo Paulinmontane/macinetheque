@@ -577,6 +577,77 @@ export function seriesCompletion(item, ratings) {
   };
 }
 
+// ---------------------------------------------------------------------------
+//  Progression d'une série : prochain épisode et suggestion de notation (V5)
+//  Un seul calcul, partagé par « À reprendre » (accueil) et le bandeau
+//  « Tu as vu S04E04 ? » de la fiche.
+// ---------------------------------------------------------------------------
+export const compareEpisodes = (a, b) => a.season - b.season || a.episode - b.episode;
+
+/** Épisodes connus d'après items.seasons_meta : [{ season, episode, runtime }] triés (saisons > 0). */
+export function episodesFromMeta(meta) {
+  if (!meta || typeof meta !== 'object') return [];
+  return Object.entries(meta)
+    .filter(([season]) => Number(season) > 0)
+    .flatMap(([season, list]) => (Array.isArray(list) ? list : []).map(([episode, runtime]) => (
+      { season: Number(season), episode: Number(episode), runtime: runtime || null, title: null, airdate: null })))
+    .sort(compareEpisodes);
+}
+
+/**
+ * Où j'en suis dans une série.
+ *   episodes : tous les épisodes, triés ({ season, episode, airdate? … }) ;
+ *   rows     : mes lignes de notes de cette série ;
+ *   today    : AAAA-MM-JJ (les épisodes pas encore sortis ne sont jamais proposés).
+ * Renvoie { last, next } :
+ *   last : dernier épisode vu { season, episode } (une saison marquée vue
+ *          compte jusqu'à son dernier épisode), null si rien n'est vu ;
+ *   next : premier épisode non vu APRÈS `last`, déjà sorti, ou null.
+ * Les épisodes spéciaux (saison 0) ne comptent pas.
+ */
+export function seriesProgress(episodes, rows, today) {
+  const list = episodes || [];
+  const seen = new Set();
+  let last = null;
+  const keep = (ep) => { if (!last || compareEpisodes(ep, last) > 0) last = { season: ep.season, episode: ep.episode }; };
+  for (const row of rows || []) {
+    if (row.season == null || row.season === 0) continue;
+    if (row.episode != null) { seen.add(`${row.season}/${row.episode}`); keep(row); continue; }
+    // saison entière marquée vue : tous ses épisodes connus
+    const inSeason = list.filter((ep) => ep.season === row.season);
+    for (const ep of inSeason) seen.add(`${ep.season}/${ep.episode}`);
+    if (inSeason.length) keep(inSeason[inSeason.length - 1]);
+  }
+  if (!last) return { last: null, next: null };
+  const next = list.find((ep) => compareEpisodes(ep, last) > 0 && !seen.has(`${ep.season}/${ep.episode}`) && !(ep.airdate && today && ep.airdate > today)) || null;
+  return { last, next };
+}
+
+/**
+ * La prochaine action logique sur une série que je regarde, ou null :
+ *   { kind: 'serie' }                       toute la série vue, sans note globale ;
+ *   { kind: 'saison', season }              la saison du dernier épisode vu est
+ *                                           finie, sans note de saison ;
+ *   { kind: 'episode', season, episode … }  le prochain épisode à regarder.
+ *   item     : l'œuvre enregistrée (avec seasons_meta) ;
+ *   episodes : épisodes connus (sinon ceux de seasons_meta).
+ */
+export function ratingSuggestion(item, ratings, episodes = null, today = null) {
+  if (!item || item.type !== 'serie') return null;
+  const rows = rowsOfItem(item, ratings);
+  const list = episodes?.length ? episodes : episodesFromMeta(item.seasons_meta);
+  const { last, next } = seriesProgress(list, rows, today);
+  if (!last) return null;
+  const completion = seriesCompletion(item, rows);
+  const main = rows.find((r) => r.season == null && r.episode == null);
+  if (completion.complete && main?.rating == null) return { kind: 'serie' };
+  const season = completion.seasons.get(last.season);
+  const seasonRow = rows.find((r) => r.season === last.season && r.episode == null);
+  if (season?.complete && seasonRow?.rating == null) return { kind: 'saison', season: last.season };
+  if (next) return { kind: 'episode', ...next };
+  return null;
+}
+
 /**
  * Ce qui vient de changer entre deux états des notes d'une même œuvre.
  *   before / after : lignes de notes de l'œuvre avant et après l'écriture

@@ -114,6 +114,7 @@ async function run(source) {
     if (manual) toast('À jour');
     return { ok: true, changed };
   } catch (error) {
+    if (/compte_suspendu/.test(error?.message || '')) { window.dispatchEvent(new Event('mc:suspendu')); return { ok: false }; }
     if (manual) toast(navigator.onLine ? 'Actualisation impossible pour le moment' : 'Pas de connexion', 'error');
     return { ok: false };
   } finally {

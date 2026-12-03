@@ -11,6 +11,7 @@ import { passwordField, linkConfirmation } from '../ui/password.js';
 export function authMessage(error) {
   const text = String(error?.message || error || '');
   const code = error?.code || '';
+  if (code === 'user_banned' || /user is banned|banned/i.test(text)) return 'Ton compte a été suspendu.';
   if (code === 'invalid_credentials' || /invalid login credentials/i.test(text)) return 'Email ou mot de passe incorrect.';
   if (code === 'email_not_confirmed' || /email not confirmed/i.test(text)) return 'Ton adresse email n’est pas encore confirmée. Clique sur le lien reçu par email.';
   if (code === 'user_already_exists' || /already registered|already been registered/i.test(text)) return 'Un compte existe déjà avec cette adresse email.';

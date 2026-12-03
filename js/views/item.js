@@ -27,6 +27,7 @@ import { poster, typeLabel, emptyState } from '../ui/cards.js';
 import { refreshItem, applyFresh, isStale } from '../refresh.js';
 import { addToListButton } from './lists.js';
 import { friendsRatingsBlock } from './friends.js';
+import { rateHint } from './ratehint.js';
 
 export function renderItem(root, { source, id, focusRating = false }) {
   const controller = new AbortController();
@@ -149,8 +150,13 @@ export function renderItem(root, { source, id, focusRating = false }) {
       h('h2', { class: 'panel__title' }, item.type === 'serie' ? 'Ma note sur la série' : 'Ma note'),
       ratingEditor({ item, label: `Note de ${item.title}` }));
 
+    // « Tu as vu S04E04 ? » : prochaine action logique sur une série commencée (V5)
+    const hint = item.type === 'serie' ? rateHint(item, { onSaved: notify }) : null;
+    if (hint) onRated(() => hint.update());
+
     page.replaceChildren(
       backLink(),
+      ...(hint ? [hint] : []),
       h('div', { class: 'item__top' },
         h('div', { class: 'item__poster' }, poster(item, { size: 'full', lazy: false })),
         h('div', { class: 'item__info' },

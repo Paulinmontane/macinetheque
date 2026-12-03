@@ -6,6 +6,7 @@ import { h, icon, normalize, formatNumber } from '../utils.js';
 import { collection, state } from '../store.js';
 import { card, grid, emptyState, pageHeader } from '../ui/cards.js';
 import { pendingRecap, bannerText } from '../recap/service.js';
+import { adSlot } from '../ads.js';
 import { resumeRow } from './resume.js';
 import { isAnime } from '../anime.js';
 import { goalCard } from './badges.js';
@@ -142,7 +143,8 @@ export function renderCollection(root, { query = '' } = {}) {
   const banner = recapBanner();
   const goal = goalCard(); // mes objectifs en cours (V5), sinon l'objectif de l'année (null s'il n'y a rien)
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
-  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
+  const ad = adSlot('accueil'); // publicité discrète entre « À reprendre » et la collection (null = pas de pub)
+  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), ...(ad ? [ad] : []), toolbar, count, results);
   update();
   // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
   onPageRefresh(null, { every: 5 * 60 * 1000 });

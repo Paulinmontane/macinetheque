@@ -28,3 +28,12 @@ export const MYMEMORY_EMAIL = '';
 // reste secrète : elle se met dans les secrets de la fonction « send-notifications » de Supabase.
 // Laisse vide ('') tant que les notifications ne sont pas configurées.
 export const VAPID_PUBLIC_KEY = '';
+
+// Facultatif : publicités (V5). Qui voit des pubs se règle dans l'Administration
+// (onglet « Pubs »), pas ici. Ici, seulement QUELLE régie affiche les pubs :
+//   'maison'  → pubs du site lui-même (mettent en avant une fonction), sans cookie ;
+//   'adsense' → Google AdSense : remplis aussi ADSENSE_CLIENT (« ca-pub-… ») et
+//               un numéro d'emplacement par page dans ADSENSE_SLOTS (voir le README).
+export const ADS_PROVIDER = 'maison';
+export const ADSENSE_CLIENT = '';
+export const ADSENSE_SLOTS = { accueil: '', 'pour-toi': '' };
