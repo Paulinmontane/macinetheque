@@ -77,6 +77,8 @@ function emit() { state.rev += 1; for (const fn of listeners) fn(); }
 function check({ data, error }) {
   if (error) {
     console.error('[Supabase]', error);
+    // limite anti-abus de la base (audit de sécurité) : message lisible
+    if (error.message === 'limite_atteinte') throw new Error(error.hint || 'Limite atteinte : réessaie plus tard.');
     throw new Error(error.message || 'Erreur de base de données');
   }
   return data;

@@ -277,6 +277,12 @@ window.addEventListener('error', (event) => logError(event.message));
 window.addEventListener('unhandledrejection', (event) => logError(event.reason?.message || event.reason));
 
 function start() {
+  // Le site affiché dans la page d'un autre site (piège au clic, « clickjacking ») :
+  // GitHub Pages ne permet pas l'en-tête qui l'interdit, on refuse donc ici.
+  if (window.top !== window.self) {
+    app.replaceChildren(h('main', { class: 'auth' }, h('p', { class: 'auth__sub' }, 'Ouvre MaCinéthèque directement, pas dans une autre page.')));
+    return;
+  }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {}); // facultatif : installation + hors-ligne
   }

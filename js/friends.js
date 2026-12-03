@@ -10,6 +10,8 @@ import { state } from './store.js';
 function check({ data, error }) {
   if (error) {
     console.error('[Amis]', error);
+    // limite anti-abus de la base (audit de sécurité) : message lisible
+    if (error.message === 'limite_atteinte') throw new Error(error.hint || 'Limite atteinte : réessaie plus tard.');
     throw new Error(error.message || 'Erreur de base de données');
   }
   return data;

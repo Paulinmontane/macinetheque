@@ -18,7 +18,7 @@ Un site personnel pour **noter les films et les séries que tu regardes** : rech
 6. [Créer ton compte sur le site](#étape-6--créer-ton-compte-sur-le-site)
 7. [Installer le site sur l'iPhone](#étape-7--installer-le-site-sur-lécran-daccueil-de-liphone)
 
-Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4) et [à la version 5](#passer-à-la-version-5).
+Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4) et [à la version 5](#passer-à-la-version-5) (dont la [sécurité](#54-sécurité-audit-de-décembre-2026)).
 
 Puis : [utilisation](#utilisation), [modifier le site](#modifier-le-site-plus-tard), [dépannage](#dépannage), [comment c'est fait](#comment-cest-fait), [limites à connaître](#limites-à-connaître), [tests réalisés](#tests-réalisés).
 
@@ -318,6 +318,19 @@ La troisième partie ajoute :
 
 Le SQL : colle [`supabase/migration_v5_admin.sql`](supabase/migration_v5_admin.sql) **après** celui de la 5.2 (même méthode). Rien n'est effacé, relançable sans danger.
 
+### 5.4 Sécurité (audit de décembre 2026)
+
+Un audit complet a été fait avant d'ouvrir le site à plus de monde. Il ajoute, sans rien changer à l'utilisation normale :
+- **des limites anti-robots** : taille maximale de chaque texte, nombre maximal de lignes par compte (20 000 œuvres, 100 000 notes, 200 listes…), au plus 20 commentaires par 10 minutes, 100 demandes d'amis par jour, et un journal d'erreurs qu'un robot ne peut plus remplir. Un robot ne peut donc plus remplir la base gratuite (500 Mo) ni inonder les autres. Si une limite est atteinte, le site affiche « Limite atteinte : réessaie plus tard » ;
+- **des portes fermées par défaut** : un visiteur non connecté n'a plus aucun droit sur les tables, les fonctions internes ne sont plus appelables de l'extérieur, et toute future table ou fonction naît fermée ;
+- **plus de vie privée** : personne ne peut plus demander à la base « ces deux personnes sont-elles amies ? » ou « l'une a-t-elle bloqué l'autre ? » pour deux autres comptes ;
+- **les caches partagés protégés** (traductions, acteurs) : la base note en secret qui a ajouté quoi ; **bannir** un compte efface ses ajouts (ils se reremplissent tout seuls, correctement) ;
+- **une règle de sécurité du navigateur** (« Content-Security-Policy ») : le site n'exécute que ses propres scripts et ne parle qu'à Supabase et aux sources de films ; il refuse aussi de s'afficher dans la page d'un autre site (piège au clic).
+
+Le SQL : colle [`supabase/migration_v5_securite.sql`](supabase/migration_v5_securite.sql) **après** celui de la 5.3 (même méthode). Rien n'est effacé, relançable sans danger. Tant qu'il n'est pas collé, le site marche comme avant.
+
+Le rapport détaillé (ce qui a été testé, ce qui reste à décider) n'est pas dans ce dépôt, qui est public : il a été remis à part.
+
 ## Utilisation
 
 | Action | Comment |
@@ -552,5 +565,7 @@ Le site a été testé dans un vrai navigateur (Chromium piloté automatiquement
 | **V5 — bannissement (API)** — 24 contrôles | Appels directs comme un utilisateur malveillant (`node tests/admin/db.test.mjs`) : un non-admin ne peut ni bannir, ni débannir, ni lire le journal ni la liste des comptes ; impossible de se bannir soi-même ; un compte banni avec une connexion encore ouverte ne peut plus rien lire, écrire ni appeler ; reconnexion refusée (avant, la connexion plantait) ; il disparaît des amis, des profils, de la recherche et des liens de liste ; débanni → tout revient, données intactes. |
 | **V5 — bandeau de notation, admin (navigateur)** — 23 contrôles | `tests/admin/ui.test.mjs` sur *Dark* (iPhone 13, ordinateur, mode clair) : « Tu as vu S01E03 ? » → un appui enregistre 4★ à la date du jour → S01E04 → « Vu, sans note » → « Noter la saison 1 ? » → « Tu as vu S02E01 ? » (le même dans « À reprendre ») → « Noter Dark ? » ; « Plus tard » revient à la visite suivante, « Ne plus proposer » jamais ; admin : recherche dès 1 caractère ; bannissement en deux confirmations avec motif → la personne connectée est renvoyée sur « Ton compte a été suspendu », ne peut plus se reconnecter, puis débannie se reconnecte. Anciens tests rejoués : amis 67 + 32, objectifs 48, notifications 46, sans migration 21 ; `schema.sql` installé sur une base neuve puis la migration rejouée. |
 | **V2 — migration** | Script appliqué deux fois sur une base remplie : toutes les données identiques avant / après ; le site fonctionne aussi tant que le script n'est pas collé. |
+
+| **Audit de sécurité (décembre 2026)** — 133 + 19 contrôles | Attaques contrôlées contre l'API comme un utilisateur malveillant (`node tests/security/attaques.test.mjs`) : sans connexion, aucune table lisible ni modifiable et seules 4 fonctions publiques appelables ; un inconnu ne lit, ne modifie, ne supprime rien d'un autre compte (16 tables) et ne tire rien des fonctions en passant l'identifiant d'un autre ; impossible de deviner qui est ami avec qui ou qui a bloqué qui ; impossible de devenir admin (table, métadonnées, fonctions) ; compte banni bloqué ; textes de 100 000 caractères à 3 Mo refusés ; 201 listes, 3 001 traductions ou 20 001 acteurs d'un coup refusés ; rafale de 40 commentaires freinée à 20 ; date d'ajout impossible à antidater ; journal d'erreurs protégé ; import de 1 000 œuvres d'un coup toujours possible ; fonctions serveur (notifications, santé) refusées sans jeton, avec la clé publique ou un faux secret, et 15 notifications test en boucle ramenées à 10. Dans le navigateur (`node tests/security/ui.test.mjs`, ordinateur et iPhone en mode clair) : du code HTML/JavaScript écrit par un « ami » malveillant dans 9 champs s'affiche comme du texte sur 18 écrans sans jamais s'exécuter ; aucune violation de la règle de sécurité ; site refusé dans la page d'un autre site. Toutes les anciennes suites rejouées. |
 
 Non testé ici, faute de pouvoir créer des comptes à ta place : le projet Supabase **en ligne**, la publication **GitHub Pages** et l'installation sur un **vrai iPhone** (dont la réception d'une notification push de la V5).
