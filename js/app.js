@@ -24,6 +24,8 @@ import { renderBadges, startBadges } from './views/badges.js';
 import { renderUpcoming } from './views/upcoming.js';
 import { refreshStale } from './refresh.js';
 import { createSearch } from './ui/search.js';
+import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
+import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
 
 const app = document.getElementById('app');
@@ -97,6 +99,7 @@ function showShell() {
         brand({ href: '#/' }),
         createSearch(),
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
+        h('button', { class: 'icon-btn topbar__refresh', type: 'button', 'aria-label': 'Actualiser', title: 'Actualiser (Ctrl+R)', onClick: () => refreshNow({ source: 'button' }) }, icon('refresh', 20)),
         h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)),
         h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste badges admin' } }, icon('user', 20)))),
     view,
@@ -113,11 +116,13 @@ function showShell() {
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
 let currentHash = null;
-function route() {
+function route({ keepScroll = false } = {}) {
   if (!state.user || !view) return;
-  if (currentHash !== null) scrollMemory.set(currentHash, window.scrollY);
+  const y = window.scrollY;
+  if (currentHash !== null) scrollMemory.set(currentHash, y);
   leaveView?.();
   leaveView = null;
+  pageChanged(); // la nouvelle page dira elle-même comment elle s'actualise
 
   const hash = location.hash.startsWith('#/') ? location.hash.slice(2) : '';
   const [path, query = ''] = hash.split('?');
@@ -164,7 +169,14 @@ function route() {
   }
   // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.
   const isList = page !== 'oeuvre' && page !== 'personne';
-  window.scrollTo(0, isList ? scrollMemory.get(location.hash) || 0 : 0);
+  window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(location.hash) || 0 : 0);
+}
+
+/** Redessine la page affichée sans bouger (actualisation automatique). */
+function redrawInPlace() {
+  // une fiche ou une page « personne » ne dépend pas de mes données relues : on la laisse
+  if (/^#\/(oeuvre|personne)\//.test(location.hash)) return;
+  route({ keepScroll: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +204,7 @@ async function onSession(session) {
     return;
   }
   if (!session) {
+    stopLive();
     leaveView?.();
     leaveView = null;
     view = null;
@@ -224,6 +237,8 @@ async function onSession(session) {
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
   showShell();
   route();
+  startLive(redrawInPlace); // actualisation automatique + temps réel
+  startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
   refreshStale().catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
   startBadges(); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
 }

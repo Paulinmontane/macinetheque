@@ -8,7 +8,8 @@ import { h, icon, toast, formatDate, todayISO, shiftDate, isAbort } from '../uti
 import { state, findItem, ratingsOf, isInWatchlist, addToWatchlist, removeFromWatchlist, subscribe } from '../store.js';
 import { loadItem, thumbnail } from '../catalog.js';
 import { poster, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
-import { upcomingFilms, upcomingPremieres, nextEpisode, releaseDates } from '../api/upcoming.js';
+import { upcomingFilms, upcomingPremieres, nextEpisode, releaseDates, kept, keep, isRecent } from '../api/upcoming.js';
+import { onPageRefresh } from '../live.js';
 import { getFilmsFacts, getCredits } from '../api/wikidata.js';
 import { currentProfile } from '../reco/engine.js';
 import { scoreCandidate, MIN_RATED } from '../reco/profile.js';
@@ -37,12 +38,17 @@ function weekLabel(monday) {
 export function renderUpcoming(root) {
   const controller = new AbortController();
   const { signal } = controller;
+  // Dernières versions gardées dans le navigateur : affichées tout de suite,
+  // puis remplacées en silence quand les sources ont répondu.
+  const me = state.user?.id || '';
+  const keptMine = kept(`mine:${me}`)?.value || {};
+  const keptForYou = kept(`foryou:${me}`);
   const data = {
-    films: null, filmsError: null, // sorties de films (null = chargement)
-    mine: [], mineLoading: true, // prochains épisodes de mes séries
-    premieres: null, premieresError: null, // nouvelles séries attendues
+    films: kept('films')?.value || null, filmsError: null, // sorties de films (null = chargement)
+    mine: Object.values(keptMine).filter((e) => e.next).map((e) => ({ show: e.show, next: e.next, mine: true })), mineLoading: true, // prochains épisodes de mes séries
+    premieres: kept('premieres')?.value || null, premieresError: null, // nouvelles séries attendues
     available: [], // films de ma liste « à voir » enfin sortis
-    forYou: null, forYouState: 'loading', // sélection « Pour toi »
+    forYou: keptForYou?.value || null, forYouState: keptForYou ? 'ok' : 'loading', // sélection « Pour toi »
   };
   let filter = 'all';
   const syncs = new Set(); // boutons « À voir » à mettre à jour
@@ -194,18 +200,28 @@ export function renderUpcoming(root) {
   }
 
   // ---------------------------------------------------------- chargements
-  async function loadFilms() {
-    data.filmsError = null; data.films = null; draw();
+  // Durées de validité des copies gardées (en heures)
+  const FRESH = { films: 12, premieres: 6, mine: 6, foryou: 6 };
+
+  async function loadFilms({ force = false } = {}) {
+    data.filmsError = null;
+    if (!force && data.films && isRecent(kept('films'), FRESH.films)) {
+      await loadAvailable().catch(() => {});
+      if (!signal.aborted) { draw(); computeForYou(); }
+      return;
+    }
+    if (!data.films) draw();
     try {
-      data.films = await upcomingFilms(signal);
+      data.films = await upcomingFilms(signal, 120, { force });
+      keep('films', data.films);
       await loadAvailable();
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
-      data.filmsError = error.message; data.films = null;
+      if (!data.films) data.filmsError = error.message; // on garde l'ancienne liste si on en a une
     }
     if (signal.aborted) return;
     draw();
-    computeForYou();
+    computeForYou({ force });
   }
 
   /** Films de ma liste « à voir » : sortis depuis que je les ai ajoutés, ou à venir hors liste connue. */
@@ -225,44 +241,64 @@ export function renderUpcoming(root) {
     }
   }
 
-  async function loadMine() {
+  /**
+   * Prochains épisodes de mes séries (commencées ou « à voir ») : seules les
+   * séries pas vérifiées depuis 6 h sont redemandées à TVMaze, 4 à la fois.
+   */
+  async function loadMine({ force = false } = {}) {
     const started = new Set(state.ratings.filter((r) => r.episode != null).map((r) => r.item_id));
     const shows = [...state.items.values()].filter((it) => it.type === 'serie' && it.source === 'tvmaze' && it.status !== 'abandoned'
-      && (started.has(it.id) || state.watchlist.has(it.id))).slice(0, 40);
+      && (started.has(it.id) || state.watchlist.has(it.id))).slice(0, 60);
+    const cache = { ...(kept(`mine:${me}`)?.value || {}) };
+    const limit = Date.now() - FRESH.mine * 3600000;
+    const todo = shows.filter((saved) => force || !cache[saved.id] || cache[saved.id].t < limit);
+    const rebuild = () => {
+      data.mine = shows.map((saved) => cache[saved.id]).filter((e) => e?.next).map((e) => ({ show: e.show, next: e.next, mine: true }));
+    };
+    rebuild();
     let next = 0;
+    let lastDraw = 0;
     const worker = async () => {
-      while (next < shows.length && !signal.aborted) {
-        const saved = shows[next++];
+      while (next < todo.length && !signal.aborted) {
+        const saved = todo[next++];
         try {
           const { show, next: ep } = await nextEpisode(saved.source_id, signal);
-          if (ep) data.mine.push({ show: { ...show, id: saved.id }, next: ep, mine: true });
-        } catch (error) { if (isAbort(error)) return; /* cette série : ignorée */ }
-        if (!signal.aborted) draw();
-        await new Promise((r) => setTimeout(r, 250));
+          cache[saved.id] = { t: Date.now(), show: { ...show, id: saved.id }, next: ep };
+        } catch (error) { if (isAbort(error)) return; /* cette série : on garde l'ancienne réponse */ }
+        rebuild();
+        if (!signal.aborted && Date.now() - lastDraw > 400) { lastDraw = Date.now(); draw(); }
+        await new Promise((r) => setTimeout(r, 150));
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    for (const id of Object.keys(cache)) if (!shows.some((saved) => String(saved.id) === id)) delete cache[id];
+    keep(`mine:${me}`, cache);
     data.mineLoading = false;
     if (!signal.aborted) draw();
   }
 
-  async function loadPremieres() {
-    data.premieresError = null; data.premieres = null; draw();
+  async function loadPremieres({ force = false } = {}) {
+    data.premieresError = null;
+    if (!force && data.premieres && isRecent(kept('premieres'), FRESH.premieres)) { draw(); computeForYou(); return; }
+    if (!data.premieres) draw();
     try {
-      data.premieres = await upcomingPremieres(signal, 14, (list) => { if (!signal.aborted) { data.premieres = list; draw(); } });
+      const list = await upcomingPremieres(signal, 14, (part) => { if (!signal.aborted && !data.premieres) { data.premieres = part; draw(); } });
+      data.premieres = list;
+      keep('premieres', list);
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
-      data.premieresError = error.message; data.premieres = [];
+      if (!data.premieres) { data.premieresError = error.message; data.premieres = []; }
     }
     if (signal.aborted) return;
     draw();
-    computeForYou();
+    computeForYou({ force });
   }
 
   /** « Pour toi » : sorties proches de mes goûts (même profil que la page Pour toi). */
   let forYouRun = 0;
-  async function computeForYou() {
+  async function computeForYou({ force = false } = {}) {
     if (data.films === null || data.premieres === null) return; // on attend les deux sources
+    if (!force && data.forYouState === 'ok' && isRecent(kept(`foryou:${me}`), FRESH.foryou)) return; // sélection récente gardée
     const run = ++forYouRun;
     const profile = currentProfile();
     if (profile.rated < MIN_RATED) { data.forYouState = 'cold'; draw(); return; }
@@ -286,6 +322,7 @@ export function renderUpcoming(root) {
       }
       data.forYou = scored.filter((s) => s.value >= 0.3).sort((a, b) => b.value - a.value).slice(0, 8);
       data.forYouState = 'ok';
+      keep(`foryou:${me}`, data.forYou);
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       data.forYouState = 'none'; // calcul impossible : on n'affiche pas la section
@@ -304,5 +341,7 @@ export function renderUpcoming(root) {
   loadFilms();
   loadPremieres();
   loadMine();
+  // tirer pour actualiser : tout est redemandé ; toutes les 5 min : seulement ce qui a vieilli
+  onPageRefresh(({ force }) => Promise.all([loadFilms({ force }), loadPremieres({ force }), loadMine({ force })]), { every: 5 * 60 * 1000 });
   return () => { controller.abort(); unsubscribe(); posterObserver?.disconnect(); };
 }

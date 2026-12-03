@@ -622,3 +622,24 @@ export async function getCastWithPhotos(qids, signal, max = 10) {
   }
   return result;
 }
+
+/**
+ * Nombre officiel de saisons et d'épisodes de séries, d'après leur identifiant
+ * TVMaze (P8600) : Map(id TVMaze → { seasons, episodes }). Sert seulement à
+ * repérer les trous du catalogue. Quand Wikidata donne plusieurs valeurs
+ * (numérotations différentes), on garde la plus grande.
+ */
+export async function seriesCounts(tvmazeIds, signal) {
+  const result = new Map();
+  for (const part of chunks([...new Set(tvmazeIds.map(String).filter((id) => /^\d+$/.test(id)))], 150)) {
+    const rows = await sparql(`SELECT ?tm (MAX(?s) AS ?seasons) (MAX(?e) AS ?episodes) WHERE {
+      VALUES ?tm { ${part.map((id) => `"${id}"`).join(' ')} }
+      ?x wdt:P8600 ?tm.
+      OPTIONAL { ?x wdt:P2437 ?s } OPTIONAL { ?x wdt:P1113 ?e }
+    } GROUP BY ?tm`, signal, 20000);
+    for (const row of rows) {
+      result.set(row.tm, { seasons: Number(row.seasons) || null, episodes: Number(row.episodes) || null });
+    }
+  }
+  return result;
+}

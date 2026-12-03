@@ -5,7 +5,7 @@
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
 import { state, addToWatchlist, dismissSuggestion } from '../store.js';
-import { loadSuggestions, rank, loadFilmDetails, saveCache } from '../reco/engine.js';
+import { loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache } from '../reco/engine.js';
 import { MIN_RATED } from '../reco/profile.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
@@ -13,8 +13,9 @@ import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.
 import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
+import { onPageRefresh } from '../live.js';
 
-const VISIBLE = 12; // nombre de suggestions affichées en même temps
+const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
 const filters = { type: 'all', genre: '' }; // gardés tant que l'onglet reste ouvert
 const keyOf = (candidate) => `${candidate.source}:${candidate.source_id}`;
 
@@ -36,6 +37,8 @@ export function renderForYou(root) {
   let seedsKey = ''; // résumé des goûts ayant servi à chercher ces candidats
   let loading = false;
   let cacheTimer = null;
+  let visible = STEP; // nombre de suggestions affichées
+  let waiting = null; // nouvelles suggestions prêtes, pas encore affichées
 
   // ---- la migration V2 n'est pas encore appliquée : on explique quoi faire
   if (!state.v2) {
@@ -49,6 +52,11 @@ export function renderForYou(root) {
 
   const list = h('div', { class: 'recos' });
   const note = h('p', { class: 'reco-note', 'aria-live': 'polite' });
+  const more = h('button', { class: 'btn reco-more', type: 'button', hidden: true }, 'Voir plus de suggestions');
+  more.addEventListener('click', () => { visible += STEP; redraw(); });
+  // « Nouvelles suggestions — afficher » : rien ne bouge tant qu'on ne l'a pas demandé
+  const fresh = h('button', { class: 'reco-fresh', type: 'button', hidden: true }, icon('sparkles', 16), 'Nouvelles suggestions prêtes — afficher');
+  fresh.addEventListener('click', () => { if (waiting) apply(waiting); });
   const cold = h('div', { class: 'banner', hidden: true });
   const genreSelect = h('select', { class: 'select', 'aria-label': 'Genre' });
   const refresh = h('button', { class: 'btn btn--small reco-bar__refresh', type: 'button' }, icon('refresh', 16), 'Rafraîchir');
@@ -66,7 +74,7 @@ export function renderForYou(root) {
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
       genreSelect, refresh),
-    cold, note, list);
+    cold, fresh, note, list, more);
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
@@ -91,8 +99,9 @@ export function renderForYou(root) {
   function redraw() {
     const result = ranked();
     syncChrome(result);
-    const top = result.list.slice(0, VISIBLE);
+    const top = result.list.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
+    more.hidden = result.list.length <= visible;
     if (!top.length) {
       list.replaceChildren(...(loading ? skeletons() : [emptyState({
         iconName: 'sparkles',
@@ -224,36 +233,61 @@ export function renderForYou(root) {
   /** Les affiches et résumés récupérés rejoignent le cache (une écriture groupée). */
   function scheduleCacheSave() {
     clearTimeout(cacheTimer);
-    cacheTimer = setTimeout(() => { cacheTimer = null; if (candidates.length && seedsKey) saveCache(seedsKey, candidates); }, 4000);
+    cacheTimer = setTimeout(() => { cacheTimer = null; if (candidates.length && seedsKey) saveCache(seedsKey, candidates, generatedAt || undefined); }, 4000);
   }
 
   // ------------------------------------------------------------------ chargement
+  const dayOf = (iso) => formatDate(String(iso).slice(0, 10));
+
+  /** Affiche un résultat (cache ou calcul) et retient de quand il date. */
+  function apply(result) {
+    waiting = null;
+    fresh.hidden = true;
+    candidates = result.candidates;
+    generatedAt = result.generatedAt;
+    seedsKey = result.seedsKey;
+    visible = STEP;
+    redraw();
+    setNote(result.failures && !result.fromCache
+      ? `Suggestions du ${dayOf(generatedAt)} — une source n’a pas répondu, la liste est peut-être incomplète.`
+      : `Suggestions du ${dayOf(generatedAt)}. Elles se renouvellent chaque jour, et dès que tes goûts changent.`);
+  }
+
+  /**
+   * 1) les dernières suggestions gardées s'affichent tout de suite (même anciennes) ;
+   * 2) si elles ne sont plus à jour (plus de 24 h, ou mes goûts ont changé), de
+   *    nouvelles sont calculées en arrière-plan ; elles remplacent la liste
+   *    seulement si rien n'était affiché, sinon un bandeau propose de les voir.
+   * `force` (bouton « Rafraîchir », tirer pour actualiser) : nouveau calcul affiché directement.
+   */
   async function load(force = false) {
     if (loading) return;
     loading = true;
     refresh.disabled = true;
     refresh.classList.add('is-loading');
-    if (force) candidates = [];
-    redraw();
     try {
+      let cached = null;
+      if (!force) {
+        cached = await cachedSuggestions();
+        if (signal.aborted) return;
+        if (cached) apply({ ...cached, fromCache: true });
+      }
+      if (!candidates.length) redraw(); // squelettes
+      if (cached && await isCacheFresh(cached, signal)) return;
+      if (signal.aborted) return;
+      const showing = candidates.length > 0 && !force;
+      if (!showing) candidates = [];
       const result = await loadSuggestions({
-        force, signal,
-        onStep: (text) => setNote(text, true),
-        onUpdate: (partial) => { candidates = partial.candidates; redraw(); },
+        signal,
+        onStep: (text) => { if (!showing) setNote(text, true); },
+        onUpdate: (partial) => { if (!showing && partial.candidates.length) { candidates = partial.candidates; redraw(); } },
       });
-      candidates = result.candidates;
-      generatedAt = result.generatedAt;
-      seedsKey = result.seedsKey;
-      loading = false;
-      redraw();
-      const day = formatDate(generatedAt.slice(0, 10));
-      setNote(result.failures && !result.fromCache
-        ? `Suggestions du ${day} — une source n’a pas répondu, la liste est peut-être incomplète.`
-        : `Suggestions du ${day}. Elles se renouvellent chaque jour, et dès que tes goûts changent.`);
+      if (signal.aborted) return;
+      if (showing && result.candidates.length) { waiting = result; fresh.hidden = false; } else apply(result);
     } catch (error) {
-      loading = false;
-      if (isAbort(error)) return;
+      if (isAbort(error) || signal.aborted) return;
       console.error(error);
+      if (candidates.length) { toast('Impossible de renouveler les suggestions pour le moment.', 'error'); return; }
       setNote('');
       list.replaceChildren(emptyState({
         iconName: 'sparkles',
@@ -263,16 +297,22 @@ export function renderForYou(root) {
       }));
       toast('Impossible de charger les suggestions pour le moment.', 'error');
     } finally {
-      refresh.disabled = false;
-      refresh.classList.remove('is-loading');
+      loading = false;
+      if (!signal.aborted) {
+        refresh.disabled = false;
+        refresh.classList.remove('is-loading');
+        if (!candidates.length) redraw();
+      }
     }
   }
   load(false);
+  // tirer pour actualiser : nouveau calcul ; actualisation automatique : simple reclassement
+  onPageRefresh(({ force }) => (force ? load(true) : (candidates.length && redraw(), Promise.resolve())));
 
   // Nettoyage quand on quitte la page.
   return () => {
     controller.abort();
     observer.disconnect();
-    if (cacheTimer) { clearTimeout(cacheTimer); if (candidates.length && seedsKey) saveCache(seedsKey, candidates); }
+    if (cacheTimer) { clearTimeout(cacheTimer); if (candidates.length && seedsKey) saveCache(seedsKey, candidates, generatedAt || undefined); }
   };
 }

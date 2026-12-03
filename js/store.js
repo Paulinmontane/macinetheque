@@ -27,6 +27,8 @@ export const state = {
   v3: false,
   // Migration V4 (supabase/migration_v4.sql) : admin, amis, listes, badges, sauvegardes…
   v4: false,
+  // Migration V5 (supabase/migration_v5.sql) : numérotation des séries, épisodes ajoutés à la main, animes, actualisation.
+  v5: false,
   isAdmin: false,
   profile: null, // pseudo + choix de partage avec les amis (V4)
   prefs: {}, // objectif de l'année, notifications… (V4)
@@ -34,6 +36,8 @@ export const state = {
   recaps: new Map(), // « kind:période » → { kind, period, signature, seen_at, generated_at }
   settings: null, // réglages enregistrés (thème) ou null
   loaded: false,
+  rev: 0, // augmente à chaque changement des données (sert aux calculs mis en mémoire)
+  syncedAt: 0, // dernière lecture complète des données dans Supabase (millisecondes)
 };
 
 // Colonnes de la table « items » qu'on a le droit d'écrire.
@@ -44,8 +48,10 @@ const ITEM_FIELDS_V2 = ['wikidata_id', 'directors', 'actors', 'credits_at'];
 const ITEM_FIELDS_V3 = ['seasons_meta', 'meta_at', 'cast_at'];
 // … et par la migration V4 (série abandonnée, date de la dernière actualisation)
 const ITEM_FIELDS_V4 = ['status', 'refreshed_at'];
+// … et par la migration V5 (numérotation choisie, épisodes ajoutés à la main, identifiant MyAnimeList)
+const ITEM_FIELDS_V5 = ['numbering', 'custom_episodes', 'mal_id'];
 const LIST_FIELDS = ['countries', 'genres', 'directors', 'actors'];
-const itemFields = () => [...ITEM_FIELDS, ...(state.v2 ? ITEM_FIELDS_V2 : []), ...(state.v3 ? ITEM_FIELDS_V3 : []), ...(state.v4 ? ITEM_FIELDS_V4 : [])];
+const itemFields = () => [...ITEM_FIELDS, ...(state.v2 ? ITEM_FIELDS_V2 : []), ...(state.v3 ? ITEM_FIELDS_V3 : []), ...(state.v4 ? ITEM_FIELDS_V4 : []), ...(state.v5 ? ITEM_FIELDS_V5 : [])];
 
 /**
  * Durées des épisodes d'une série, saison par saison, au format stocké dans
@@ -61,7 +67,7 @@ export function seasonsMetaOf(seasons) {
 // ---------------------------------------------------------------------------
 const listeners = new Set();
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-function emit() { for (const fn of listeners) fn(); }
+function emit() { state.rev += 1; for (const fn of listeners) fn(); }
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
 function check({ data, error }) {
@@ -83,10 +89,9 @@ async function fetchAll(table, orderColumn) {
   }
 }
 
-/** Charge toutes les données de l'utilisateur connecté. */
-export async function loadAll(user) {
-  state.user = user;
-  const [items, ratings, watchlist, probe, probe3, probe4] = await Promise.all([
+/** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */
+async function readAll(user) {
+  const [items, ratings, watchlist, probe, probe3, probe4, probe5] = await Promise.all([
     fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'),
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
@@ -105,7 +110,17 @@ export async function loadAll(user) {
       sb.from('user_settings').select('prefs').maybeSingle(),
       sb.from('user_badges').select('badge, earned_at'),
     ]),
+    // … et celles de la migration V5 (numérotation, empreinte des données) ?
+    Promise.all([
+      sb.from('items').select('numbering, custom_episodes, mal_id').limit(1),
+      sb.rpc('my_data_version'),
+    ]),
   ]);
+  return { items, ratings, watchlist, probe, probe3, probe4, probe5 };
+}
+
+/** Range dans `state` ce que readAll a lu. */
+function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5 }) {
   state.items = new Map(items.map((item) => [item.id, item]));
   state.ratings = ratings;
   state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
@@ -118,6 +133,15 @@ export async function loadAll(user) {
   state.profile = state.v4 ? probe4[0].data : null;
   state.prefs = (state.v4 && probe4[1].data?.prefs) || {};
   state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
+  state.v5 = state.v4 && probe5.every((result) => !result.error);
+  state.dataVersion = state.v5 ? probe5[1].data : null;
+  state.syncedAt = Date.now();
+}
+
+/** Charge toutes les données de l'utilisateur connecté. */
+export async function loadAll(user) {
+  state.user = user;
+  apply(user, await readAll(user));
   // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer)
   state.isAdmin = user.app_metadata?.role === 'admin';
   if (state.v4 && !state.isAdmin) { // table « admins » (vérifiée par la base)
@@ -126,6 +150,34 @@ export async function loadAll(user) {
   }
   state.loaded = true;
   emit();
+}
+
+/**
+ * Actualisation silencieuse (retour sur le site, tirer pour actualiser…).
+ * Avec la migration V5, on demande d'abord l'« empreinte » des données (une
+ * toute petite requête) : si rien n'a changé, on s'arrête là. Sinon (ou sans
+ * la migration), on relit tout. `force` relit tout dans tous les cas.
+ * Renvoie true si des données ont changé. Lève une erreur sans connexion.
+ */
+export async function syncAll({ force = false } = {}) {
+  if (!state.user || !state.loaded) return false;
+  if (state.v5 && !force) {
+    const { data, error } = await sb.rpc('my_data_version');
+    if (error) throw new Error(error.message);
+    if (JSON.stringify(data) === JSON.stringify(state.dataVersion)) { state.syncedAt = Date.now(); return false; }
+  }
+  const before = signature();
+  const fresh = await readAll(state.user);
+  apply(state.user, fresh);
+  const changed = force || signature() !== before;
+  if (changed) emit();
+  return changed;
+}
+
+/** Résumé court des données en mémoire (nombre de lignes, dernières modifications). */
+function signature() {
+  const latest = (rows) => rows.reduce((max, row) => (String(row.updated_at || row.added_at || '') > max ? String(row.updated_at || row.added_at || '') : max), '');
+  return [state.items.size, latest([...state.items.values()]), state.ratings.length, latest(state.ratings), state.watchlist.size, [...state.watchlist.values()].sort().at(-1) || ''].join('|');
 }
 
 /** Oublie tout (à la déconnexion). */
@@ -137,6 +189,9 @@ export function reset() {
   state.dismissed = new Map();
   state.v2 = false;
   state.v3 = false;
+  state.v4 = false;
+  state.v5 = false;
+  state.dataVersion = null;
   state.recaps = new Map();
   state.settings = null;
   state.loaded = false;
@@ -152,15 +207,34 @@ export function findItem(source, sourceId) {
   return null;
 }
 
+// Index des notes, reconstruit seulement quand la liste change (chaque écriture
+// remplace state.ratings par une nouvelle liste) : retrouver la note d'un
+// épisode reste instantané même avec 1 000 épisodes et 5 000 notes.
+let indexed = null;
+let byItem = new Map();
+let byTarget = new Map();
+function index() {
+  if (indexed === state.ratings) return;
+  indexed = state.ratings;
+  byItem = new Map();
+  byTarget = new Map();
+  for (const row of state.ratings) {
+    if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
+    byItem.get(row.item_id).push(row);
+    byTarget.set(`${row.item_id}|${row.season ?? ''}|${row.episode ?? ''}`, row);
+  }
+}
+
 export function ratingsOf(itemId) {
-  return state.ratings.filter((row) => row.item_id === itemId);
+  index();
+  return byItem.get(itemId) || [];
 }
 
 /** Note d'une œuvre (season/episode vides), d'une saison ou d'un épisode. */
 export function getRating(itemId, season = null, episode = null) {
   if (!itemId) return null;
-  return state.ratings.find((row) => row.item_id === itemId
-    && (row.season ?? null) === season && (row.episode ?? null) === episode) || null;
+  index();
+  return byTarget.get(`${itemId}|${season ?? ''}|${episode ?? ''}`) || null;
 }
 
 export function isInWatchlist(itemId) { return !!itemId && state.watchlist.has(itemId); }
@@ -172,8 +246,8 @@ const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / va
  * comme note de la saison). Renvoie { value, count } ou null.
  */
 export function seasonAverage(itemId, season) {
-  const notes = state.ratings
-    .filter((row) => row.item_id === itemId && row.season === season && row.episode != null && row.rating != null)
+  const notes = ratingsOf(itemId)
+    .filter((row) => row.season === season && row.episode != null && row.rating != null)
     .map((row) => row.rating);
   return notes.length ? { value: mean(notes), count: notes.length } : null;
 }
@@ -234,7 +308,20 @@ function serial(fn) {
 /** Enregistre (ou met à jour) une œuvre dans la base et renvoie la ligne avec son id. */
 async function ensureItemNow(data) {
   const existing = data.id ? state.items.get(data.id) : findItem(data.source, data.source_id);
-  if (existing) return existing;
+  if (existing) {
+    // Série enregistrée avant d'avoir choisi sa numérotation (dans la liste
+    // « à voir », par exemple) : on retient celle de la fiche au premier épisode
+    // noté, avec les durées des épisodes dans cette numérotation.
+    if (state.v5 && data.type === 'serie' && data.numbering && !existing.numbering && data.seasons?.length
+      && !ratingsOf(existing.id).some((row) => row.season != null && row.season !== 0)) {
+      const saved = check(await sb.from('items').update({ numbering: data.numbering, seasons_meta: seasonsMetaOf(data.seasons), meta_at: new Date().toISOString() })
+        .eq('id', existing.id).select().single());
+      state.items.set(saved.id, saved);
+      return saved;
+    }
+    return existing;
+  }
+  if (data.source === 'jikan' && !state.v5) throw new Error('Pour enregistrer cet anime, colle d’abord le fichier supabase/migration_v5.sql dans Supabase.');
   const row = { user_id: state.user.id };
   // série : on garde tout de suite la durée de chaque épisode (temps de visionnage)
   if (state.v3 && data.type === 'serie' && !data.seasons_meta && data.seasons) data = { ...data, seasons_meta: seasonsMetaOf(data.seasons), meta_at: new Date().toISOString() };
@@ -330,6 +417,37 @@ export const markSeasonSeen = serial(async (itemData, seasonNumber, episodes, da
   emit();
   return { item, added: rows.length };
 });
+
+/**
+ * Change la numérotation d'une série (origine ↔ Netflix…) et remplace d'un
+ * coup ses notes de saisons et d'épisodes par leur conversion (numbering.js).
+ * Tout passe par une seule fonction de la base (migration V5) : soit tout est
+ * fait, soit rien ne change. La note de la série elle-même n'est pas touchée.
+ *   rows : [{ season, episode, rating, comment, watched_on, runtime }]
+ */
+export const changeNumbering = serial(async (itemData, numbering, seasons, rows) => {
+  if (!state.v5) throw new Error('Colle d’abord le fichier supabase/migration_v5.sql dans Supabase.');
+  const item = await ensureItemNow(itemData);
+  const meta = seasonsMetaOf(seasons);
+  check(await sb.rpc('set_series_numbering', { p_item: item.id, p_numbering: numbering, p_meta: meta, p_rows: rows }));
+  // on relit la série et ses notes telles que la base les a enregistrées
+  const [fresh, freshRows] = await Promise.all([
+    sb.from('items').select('*').eq('id', item.id).single().then(check),
+    sb.from('ratings').select('*').eq('item_id', item.id).then(check),
+  ]);
+  state.items.set(fresh.id, fresh);
+  state.ratings = state.ratings.filter((row) => row.item_id !== item.id).concat(freshRows);
+  emit();
+  return fresh;
+});
+
+/** Remplace la liste des épisodes ajoutés à la main d'une série (migration V5). */
+export async function saveCustomEpisodes(itemData, customs) {
+  if (!state.v5) throw new Error('Colle d’abord le fichier supabase/migration_v5.sql dans Supabase.');
+  const item = await ensureItemNowSerial(itemData);
+  return updateItem(item.id, { custom_episodes: customs.length ? customs : null });
+}
+const ensureItemNowSerial = serial(ensureItemNow);
 
 /**
  * Import d'historique (Netflix, Prime Video) : enregistre des visionnages
@@ -431,9 +549,9 @@ export async function readSuggestionsCache() {
 }
 
 /** Enregistre les suggestions calculées (une seule ligne par utilisateur). */
-export async function writeSuggestionsCache(seedsKey, payload) {
+export async function writeSuggestionsCache(seedsKey, payload, generatedAt = new Date().toISOString()) {
   const { error } = await sb.from('suggestions_cache').upsert(
-    { user_id: state.user.id, seeds_key: seedsKey, payload, generated_at: new Date().toISOString() },
+    { user_id: state.user.id, seeds_key: seedsKey, payload, generated_at: generatedAt },
     { onConflict: 'user_id' },
   );
   if (error) throw new Error(error.message);

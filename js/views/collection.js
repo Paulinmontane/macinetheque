@@ -7,7 +7,9 @@ import { collection, state } from '../store.js';
 import { card, grid, emptyState, pageHeader } from '../ui/cards.js';
 import { pendingRecap, bannerText } from '../recap/service.js';
 import { resumeRow } from './resume.js';
+import { isAnime } from '../anime.js';
 import { goalCard } from './badges.js';
+import { onPageRefresh } from '../live.js';
 
 // Les réglages sont gardés tant que l'onglet reste ouvert.
 const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true };
@@ -60,7 +62,7 @@ export function renderCollection(root, { query = '' } = {}) {
     return node;
   };
 
-  const typeButtons = [['all', 'Tout'], ['film', 'Films'], ['serie', 'Séries']].map(([value, label]) =>
+  const typeButtons = [['all', 'Tout'], ['film', 'Films'], ['serie', 'Séries'], ['anime', 'Animes']].map(([value, label]) =>
     h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(filters.type === value), onClick: (event) => {
       filters.type = value;
       typeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === event.currentTarget)));
@@ -101,7 +103,7 @@ export function renderCollection(root, { query = '' } = {}) {
     const needle = normalize(filters.text);
     const minRating = Number(filters.minRating);
     const visible = entries.filter((e) =>
-      (filters.type === 'all' || e.item.type === filters.type)
+      (filters.type === 'all' || e.item.type === filters.type || (filters.type === 'anime' && isAnime(e.item)))
       && (!filters.genre || (e.item.genres || []).includes(filters.genre))
       && (!minRating || (minRating === -1 ? e.rating == null : e.rating != null && e.rating >= minRating))
       && (!filters.year || e.item.year === Number(filters.year))
@@ -142,6 +144,8 @@ export function renderCollection(root, { query = '' } = {}) {
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
   root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
   update();
+  // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
+  onPageRefresh(null, { every: 5 * 60 * 1000 });
 }
 
 /** Nombre d'œuvres dans la collection (affiché sur la page Compte). */

@@ -94,6 +94,99 @@
 .notify__status { min-height: 1.3em; margin-top: 10px; text-wrap: pretty; }
 .select--auto { width: auto; min-width: 90px; }
 
+/* ---------------------------------------------------------------- V5 */
+/* ---- Actualisation : on garde la main sur le geste « tirer vers le bas » */
+html, body { overscroll-behavior-y: contain; }
+.topbar__refresh .icon { transition: transform 0.5s var(--ease); }
+.topbar__refresh:active .icon { transform: rotate(180deg); }
+@media (hover: none) { .topbar__refresh { display: none; } } /* téléphone : on tire l'écran vers le bas */
+
+/* bulle avec la caméra du logo, qui descend sous l'en-tête pendant qu'on tire */
+.pull {
+  position: fixed; left: 50%; top: 0; z-index: 40; pointer-events: none;
+  transform: translate(-50%, calc(var(--safe-top) - 56px + var(--pull, 0px)));
+  opacity: 0; transition: opacity 0.15s var(--ease);
+}
+.pull.is-visible { opacity: 1; }
+.pull.is-animating { transition: transform 0.3s var(--ease), opacity 0.3s var(--ease); }
+.pull__bubble {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--muted);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--bg) 60%, transparent);
+  transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+.pull__bubble .logo { color: inherit; }
+.pull.is-ready .pull__bubble { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-soft); }
+.pull .logo__reel { transform: rotate(var(--turn, 0deg)); stroke-dasharray: 76 12; }
+.pull.is-refreshing .logo__reel { animation: spin 0.9s linear infinite; }
+
+/* fine barre en haut pendant une actualisation, et « Mis à jour à 14:32 » */
+.sync-bar {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 60; height: 2px; overflow: hidden; pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.sync-bar::after {
+  content: ''; position: absolute; inset: 0; width: 35%; background: var(--accent);
+  animation: syncbar 1.1s var(--ease) infinite;
+}
+@keyframes syncbar { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.sync-status {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 55; pointer-events: none;
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2);
+  color: var(--muted); font-size: 0.78rem; font-weight: 600; white-space: nowrap;
+  opacity: 0; transform: translate(-50%, 6px); transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+}
+.sync-status.is-visible { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---- Fiche série : numérotation, épisodes ajoutés, trous, animes */
+.numbering { display: grid; gap: 8px; margin-bottom: 14px; }
+.numbering__options { flex-wrap: wrap; border-radius: 16px; max-width: 100%; }
+.numbering__help { font-size: 0.84rem; text-wrap: pretty; }
+.markfirst { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.markfirst__label { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; font-weight: 600; }
+.markfirst__label .input { width: 90px; }
+.markfirst__date { display: grid; gap: 4px; }
+.season--upcoming { border-style: dashed; background: transparent; }
+.season__head--static { cursor: default; }
+.season__head--static:hover { background: transparent; }
+.season--special .season__name { color: var(--muted); }
+.episodes { display: grid; }
+.episodes__more { margin: 12px auto 0; display: flex; }
+.badge--soft { padding: 1px 7px; font-size: 0.62rem; letter-spacing: 0.04em; color: var(--muted); background: var(--surface-2); }
+.missing__wrap { display: grid; gap: 8px; margin-top: 8px; }
+.missing__gaps { padding: 10px 12px; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--accent-soft); font-size: 0.86rem; text-wrap: pretty; }
+.missing .link { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.missing__body { padding-top: 10px; }
+.missing__form { display: grid; gap: 10px; }
+.missing__fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.missing__title { grid-column: 1 / -1; }
+.missing__list { display: grid; gap: 6px; font-size: 0.88rem; }
+.missing__list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.related { margin-top: 18px; }
+.related__list { display: grid; gap: 6px; margin-top: 8px; }
+.related__list a { color: var(--accent-text); font-weight: 600; }
+
+/* ---- Statistiques : épisodes d'un jour, regroupés par série */
+.daylist__toggle { margin: -2px 0 4px 52px; }
+.daylist__episodes { margin: 0 0 8px 52px; color: var(--muted); font-size: 0.8rem; text-wrap: pretty; }
+
+/* ---- Pour toi : plus de suggestions, nouvelles suggestions prêtes */
+.reco-more { display: flex; margin: 22px auto 0; }
+.reco-fresh {
+  position: sticky; top: calc(var(--safe-top) + 70px); z-index: 20; display: flex; align-items: center; gap: 8px;
+  margin: 0 auto 16px; padding: 8px 16px; border: 1px solid var(--accent-line); border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 0.88rem; font-weight: 700;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+
+/* ---- Mes données : vérifier mes séries */
+.checkseries { display: grid; gap: 8px; margin-bottom: 8px; }
+.checkseries__list { display: grid; gap: 8px; }
+.checkseries__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.checkseries__what { display: grid; gap: 2px; min-width: 0; }
+.checkseries__what a { color: var(--title); font-weight: 700; }
+.checkseries__what .muted { font-size: 0.84rem; text-wrap: pretty; }
+
 @media (min-width: 720px) {
   .badge-list { grid-template-columns: 1fr 1fr; }
 }
@@ -104,4 +197,5 @@
   .badge-pop__medal { opacity: 1 !important; transform: none !important; }
   .badge-pop .confirm__draw { stroke-dashoffset: 0 !important; }
   .pbar__fill { transition: none; }
+  .pull.is-refreshing .logo__reel, .sync-bar::after { animation-duration: 3s; }
 }

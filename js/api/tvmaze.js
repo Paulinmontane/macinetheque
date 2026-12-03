@@ -61,25 +61,40 @@ export async function idFromImdb(imdbId, signal) {
   return String(show.id);
 }
 
-/** Fiche complète d'une série : infos + saisons + épisodes (une seule requête). */
+/** Épisode TVMaze → format du site (l'identifiant TVMaze sert aux numérotations alternatives). */
+function mapEpisode(ep, fallbackRuntime) {
+  return {
+    id: ep.id,
+    number: ep.number,
+    title: ep.name || `Épisode ${ep.number}`,
+    airdate: ep.airdate || null,
+    runtime: ep.runtime || fallbackRuntime || null,
+    summary: stripHtml(ep.summary) || null,
+  };
+}
+
+/**
+ * Fiche complète d'une série : infos + saisons + épisodes (une seule requête),
+ * dans la numérotation de la diffusion d'origine.
+ *   seasons         : saisons qui ont des épisodes numérotés
+ *   upcomingSeasons : saisons annoncées sans aucun épisode connu (« à venir »)
+ *   specials        : épisodes spéciaux / OAV (sans numéro chez TVMaze) ; on les
+ *                     range en « saison 0 », avec l'identifiant TVMaze comme numéro
+ *                     (stable même si un nouveau spécial apparaît avant eux)
+ */
 export async function getShow(id, signal) {
   const show = await fetchJson(`${BASE}/shows/${encodeURIComponent(id)}?embed[]=seasons&embed[]=episodes`, { signal });
   const item = mapShow(show);
+  const all = show._embedded?.episodes || [];
 
-  // On ne garde que les épisodes « normaux » (les hors-séries n'ont pas de numéro).
-  const episodes = (show._embedded?.episodes || []).filter((ep) => ep.number != null && ep.season != null);
+  // On garde à part les épisodes « normaux » (numérotés) et les spéciaux.
+  const episodes = all.filter((ep) => ep.number != null && ep.season != null);
   const seasonsInfo = new Map((show._embedded?.seasons || []).map((s) => [s.number, s]));
 
   const bySeason = new Map();
   for (const ep of episodes) {
     if (!bySeason.has(ep.season)) bySeason.set(ep.season, []);
-    bySeason.get(ep.season).push({
-      number: ep.number,
-      title: ep.name || `Épisode ${ep.number}`,
-      airdate: ep.airdate || null,
-      runtime: ep.runtime || item.runtime || null,
-      summary: stripHtml(ep.summary) || null,
-    });
+    bySeason.get(ep.season).push(mapEpisode(ep, item.runtime));
   }
 
   item.seasons = [...bySeason.keys()].sort((a, b) => a - b).map((number) => {
@@ -87,11 +102,60 @@ export async function getShow(id, signal) {
     const list = bySeason.get(number).sort((a, b) => a.number - b.number);
     return {
       number,
+      name: info?.name || null, // ex. « #1 - #8 » (One Piece), « Parte 1 & 2 »
       year: (info?.premiereDate || list[0]?.airdate || '').slice(0, 4) || null,
       episodes: list,
     };
   });
+  item.upcomingSeasons = [...seasonsInfo.values()]
+    .filter((s) => s.number != null && !bySeason.has(s.number) && s.number > Math.max(0, ...bySeason.keys()))
+    .map((s) => ({ number: s.number, date: s.premiereDate || null, announced: s.episodeOrder || null }))
+    .sort((a, b) => a.number - b.number);
+  item.specials = all
+    .filter((ep) => ep.number == null && ep.id)
+    .sort((a, b) => String(a.airdate || '9999').localeCompare(String(b.airdate || '9999')) || a.id - b.id)
+    .map((ep) => ({ ...mapEpisode(ep, null), number: ep.id, title: ep.name || 'Épisode spécial', special: true }));
   return item;
+}
+
+/**
+ * Numérotations alternatives connues de TVMaze (ordre Netflix, DVD…) :
+ * [{ id, label }]. Liste vide si la série n'en a pas.
+ */
+export async function alternateLists(id, signal) {
+  const lists = await fetchJson(`${BASE}/shows/${encodeURIComponent(id)}/alternatelists`, { signal });
+  return (lists || []).map((list) => {
+    const channel = list.webChannel?.name || list.network?.name || null;
+    const kind = list.dvd_release ? 'DVD' : list.verbatim_order ? 'ordre de diffusion' : null;
+    return { id: list.id, label: [channel, kind].filter(Boolean).join(' · ') || 'Autre numérotation', streaming: !!list.webChannel || !!list.streaming_premiere };
+  });
+}
+
+/**
+ * Épisodes d'une numérotation alternative : [{ season, number, airdate, runtime, ids }]
+ * où `ids` = identifiants TVMaze des épisodes d'origine qu'il couvre.
+ */
+export async function alternateEpisodes(listId, signal) {
+  const rows = await fetchJson(`${BASE}/alternatelists/${encodeURIComponent(listId)}/alternateepisodes?embed=episodes`, { signal });
+  return (rows || [])
+    .filter((row) => row.season != null && row.number != null)
+    .map((row) => ({
+      season: row.season,
+      number: row.number,
+      airdate: row.airdate || null,
+      runtime: row.runtime || null,
+      ids: (row._embedded?.episodes || []).map((ep) => ep.id).filter(Boolean),
+    }));
+}
+
+/** Recherche « une seule série » (la plus pertinente) : sert à relier un anime trouvé par Jikan. */
+export async function singleSearch(query, signal) {
+  try {
+    return mapShow(await fetchJson(`${BASE}/singlesearch/shows?q=${encodeURIComponent(query)}`, { signal }));
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------

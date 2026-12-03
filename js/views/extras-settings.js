@@ -5,6 +5,7 @@
 // ============================================================================
 import { h, toast } from '../utils.js';
 import { state, savePrefs } from '../store.js';
+import { autoRefreshEnabled, setAutoRefreshLocal } from '../live.js';
 import { NOTIFY_TYPES, notifyPrefs, pushSupport, currentSubscription, enablePush, disablePush, sendTest } from '../push.js';
 
 const v4Notice = () => (state.v4 ? [] : [h('p', { class: 'muted settings__hint' },
@@ -115,4 +116,22 @@ export function notificationsSection() {
     status,
     h('p', { class: 'muted settings__hint' }, 'iPhone / iPad : il faut iOS 16.4 ou plus et avoir ajouté le site à l’écran d’accueil'
       + (support.ios ? (support.standalone ? ' (c’est le cas ici).' : ' (ce n’est pas encore le cas ici).') : '.')));
+}
+
+// ---------------------------------------------------------------------------
+//  Actualisation automatique (V5)
+// ---------------------------------------------------------------------------
+export function autoRefreshSection() {
+  const box = h('input', { type: 'checkbox', class: 'notify__box', id: 'auto-refresh', checked: autoRefreshEnabled() });
+  box.addEventListener('change', async () => {
+    const on = box.checked;
+    setAutoRefreshLocal(on); // gardé sur cet appareil tout de suite
+    try { await savePrefs({ autoRefresh: on }); } catch (error) { toast(error.message, 'error'); }
+    toast(on ? 'Actualisation automatique activée' : 'Actualisation automatique coupée');
+  });
+  return h('section', { class: 'panel' },
+    h('h2', { class: 'panel__title' }, 'Actualisation'),
+    h('label', { class: 'notify__label', for: 'auto-refresh' }, box,
+      h('span', { class: 'notify__text' }, h('strong', {}, 'Actualisation automatique'),
+        h('span', { class: 'muted' }, 'Le site se met à jour tout seul quand tu reviens dessus après plus d’une minute (sans recharger ni perdre ta place). Coupé : seulement quand tu tires l’écran vers le bas ou touches ⟳.'))));
 }

@@ -5,6 +5,11 @@
 // ============================================================================
 import { h, formatDate, formatNumber, toast } from '../utils.js';
 import { state } from '../store.js';
+import { itemUrl } from '../ui/cards.js';
+import { findGaps, seasonsFromMeta, ORIGINAL } from '../numbering.js';
+import { seriesCounts } from '../api/wikidata.js';
+import { refreshItem } from '../refresh.js';
+import { loadSeries } from '../catalog.js';
 import {
   buildExport, notesCsv, watchlistCsv, download, stamp, parseBackup, normalizeBackup, analyseBackup, currentListNames,
   applyBackup, listBackups, readBackup, backupNow, deleteAccount, MAX_FILE_BYTES,
@@ -101,6 +106,76 @@ function confirmDelete() {
   word.focus();
 }
 
+/**
+ * « Vérifier mes séries » (V5) : repère les saisons ou épisodes qui manquent
+ * dans les séries enregistrées (numéros sautés, moins de saisons ou d'épisodes
+ * que ce qu'annonce Wikidata). Chaque série en cause a un bouton « Actualiser ».
+ */
+function checkSeriesBlock() {
+  const out = h('div', { class: 'checkseries', 'aria-live': 'polite' });
+  const run = h('button', { class: 'btn', type: 'button' }, 'Vérifier mes séries');
+
+  /**
+   * Problèmes d'une série. Les chiffres officiels (Wikidata) ne valent que pour
+   * la numérotation d'origine, et comptent aussi les saisons annoncées : on
+   * retire celles que TVMaze donne « à venir ».
+   */
+  const problemsOf = (item, counts, seasons = seasonsFromMeta(item.seasons_meta), upcoming = 0) => {
+    const official = !item.numbering || item.numbering === ORIGINAL ? counts.get(String(item.source_id)) : null;
+    return findGaps(seasons, official && { ...official, seasons: official.seasons ? official.seasons - upcoming : 0 });
+  };
+
+  function row(item, problems, stale) {
+    const fix = h('button', { class: 'btn btn--small', type: 'button' }, 'Actualiser');
+    const what = h('span', { class: 'muted' }, stale
+      ? `Fiche enregistrée pas à jour (${problems.join(' · ')}) : touche « Actualiser ».`
+      : `${problems.join(' · ')} : la source ne les a pas encore ; tu peux les ajouter à la main sur la fiche.`);
+    fix.hidden = !stale;
+    const li = h('li', { class: 'checkseries__row' },
+      h('span', { class: 'checkseries__what' }, h('a', { href: itemUrl(item) }, item.title), what), fix);
+    fix.addEventListener('click', async () => {
+      fix.disabled = true;
+      what.textContent = 'Actualisation…';
+      try {
+        await refreshItem(item);
+        what.textContent = 'Fiche actualisée ✓';
+        fix.hidden = true;
+      } catch (error) { what.textContent = error.message; }
+      fix.disabled = false;
+    });
+    return li;
+  }
+
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Vérification…'));
+    const series = [...state.items.values()].filter((item) => item.type === 'serie' && item.source === 'tvmaze' && item.seasons_meta);
+    let counts = new Map();
+    try { counts = await seriesCounts(series.filter((i) => !i.numbering || i.numbering === ORIGINAL).map((i) => i.source_id)); } catch { /* Wikidata en panne : seulement les numéros sautés */ }
+    // séries suspectes : on recharge leur fiche pour savoir si c'est la copie enregistrée qui est ancienne
+    const suspects = series.map((item) => ({ item, problems: problemsOf(item, counts) })).filter((x) => x.problems.length);
+    const bad = [];
+    for (const suspect of suspects) {
+      try {
+        const fresh = await loadSeries(suspect.item.source_id, undefined, { numbering: suspect.item.numbering || null });
+        const left = problemsOf(suspect.item, counts, fresh.seasons, (fresh.upcomingSeasons || []).length);
+        if (left.length) bad.push({ ...suspect, problems: left, stale: false });
+        else if (JSON.stringify(seasonsFromMeta(suspect.item.seasons_meta).map((x) => x.episodes.length)) !== JSON.stringify(fresh.seasons.filter((x) => x.number > 0).map((x) => x.episodes.length))) bad.push({ ...suspect, stale: true });
+      } catch { bad.push({ ...suspect, stale: false }); } // source en panne : on montre ce qu'on sait
+    }
+    bad.sort((a, b) => a.item.title.localeCompare(b.item.title, 'fr'));
+    out.replaceChildren(
+      h('p', { class: 'muted' }, bad.length
+        ? `${plural(bad.length, 'série')} sur ${formatNumber(series.length)} avec des trous possibles :`
+        : `Aucun trou repéré dans tes ${plural(series.length, 'série')}.`),
+      ...(bad.length ? [h('ul', { class: 'checkseries__list' }, bad.map(({ item, problems, stale }) => row(item, problems, stale)))] : []));
+    run.disabled = false;
+  });
+  return [h('h3', { class: 'field__label settings__label' }, 'Vérifier mes séries'),
+    h('p', { class: 'muted' }, 'Cherche les saisons ou épisodes qui manquent dans tes séries (par exemple une saison 2 absente).'),
+    h('div', { class: 'data__row' }, run), out];
+}
+
 /** La section complète, à poser dans la page Compte. */
 export function dataSection() {
   // ---- exports
@@ -176,6 +251,7 @@ export function dataSection() {
     h('div', { class: 'data__row' }, importButton, file),
     h('h3', { class: 'field__label settings__label' }, 'Sauvegardes automatiques'),
     status, h('div', { class: 'data__row' }, now), list,
+    ...checkSeriesBlock(),
     h('h3', { class: 'field__label settings__label' }, 'Zone sensible'),
     h('p', { class: 'muted' }, 'Efface ton compte, tes notes, tes listes, tes badges et tes sauvegardes. C’est définitif.'),
     h('div', { class: 'data__row' }, remove));

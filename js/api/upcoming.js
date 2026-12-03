@@ -8,6 +8,25 @@ import { mapShow } from './tvmaze.js';
 import { fetchJson, shiftDate, todayISO } from '../utils.js';
 
 const TVMAZE = 'https://api.tvmaze.com';
+
+// ---------------------------------------------------------------------------
+//  Copies gardées dans le navigateur : la page s'affiche tout de suite avec
+//  la dernière version connue, puis se met à jour en arrière-plan.
+// ---------------------------------------------------------------------------
+const KEEP_PREFIX = 'macinetheque:prochainement:';
+/** Lit une copie : { time, value } ou null. */
+export function kept(key) {
+  try {
+    const data = JSON.parse(localStorage.getItem(KEEP_PREFIX + key) || 'null');
+    return data && typeof data.time === 'number' ? data : null;
+  } catch { return null; }
+}
+/** Garde une copie (silencieux si le stockage est plein ou indisponible). */
+export function keep(key, value) {
+  try { localStorage.setItem(KEEP_PREFIX + key, JSON.stringify({ time: Date.now(), value })); } catch { /* indisponible */ }
+}
+/** Vrai si la copie a moins de `hours` heures. */
+export const isRecent = (copy, hours) => !!copy && Date.now() - copy.time < hours * 3600000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const day = (value) => (value ? String(value).slice(0, 10) : null);
 
@@ -23,10 +42,11 @@ let filmsCache = null; // { key, time, films } : évite de redemander à chaque 
  * Deux requêtes : (1) films dont la date est dans la période (rapide, index
  * des dates), (2) détails des films retenus (titre, notoriété, pages Wikipédia).
  */
-export async function upcomingFilms(signal, days = 120) {
+export async function upcomingFilms(signal, days = 120, { force = false } = {}) {
   const from = todayISO();
   const key = `${from}:${days}`;
-  if (filmsCache?.key === key && Date.now() - filmsCache.time < 10 * 60000) return filmsCache.films;
+  // copie en mémoire de moins de 10 minutes, sauf actualisation forcée
+  if (!force && filmsCache?.key === key && Date.now() - filmsCache.time < 10 * 60000) return filmsCache.films;
   const to = shiftDate(from, days);
   const rows = await sparql(`SELECT ?film (MIN(?d) AS ?first) WHERE {
     ?film wdt:P577 ?d.

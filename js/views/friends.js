@@ -6,6 +6,7 @@
 import { h, icon, toast, formatNumber, formatDate } from '../utils.js';
 import { state } from '../store.js';
 import { SITE_URL } from '../supabase.js';
+import { onPageRefresh } from '../live.js';
 import { poster, itemUrl, typeLabel, emptyState, pageHeader } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import {
@@ -198,6 +199,8 @@ export function renderFriends(root, { query = '' } = {}) {
     }
   }
   draw();
+  // actualisation : relit demandes, amis et activité (toutes les minutes si la page est visible)
+  onPageRefresh(() => draw(), { every: 60 * 1000 });
   return () => { alive = false; };
 }
 
