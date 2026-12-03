@@ -15,6 +15,7 @@ import { state, saveRating, updateItem } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
 import { poster, itemUrl } from '../ui/cards.js';
+import { seriesProgress, compareEpisodes } from '../stats/core.js';
 import { starInput } from '../ui/stars.js';
 import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
@@ -25,7 +26,6 @@ const failed = new Set(); // séries dont TVMaze n'a pas répondu (on n'insiste 
 
 /** « S02E06 », ou « Ép. 1000 » pour les longues séries rangées par année (One Piece). */
 const codeOf = (item, ep) => episodeCode(seasonsOfMeta(item.seasons_meta), ep.season, ep.episode);
-const compare = (a, b) => a.season - b.season || a.episode - b.episode;
 
 /** Tous les épisodes d'une série (ordre saison/épisode), ou null si on ne les connaît pas encore. */
 function episodesOf(item) {
@@ -39,19 +39,21 @@ function episodesOf(item) {
   return Object.entries(meta)
     .flatMap(([season, list]) => (Array.isArray(list) ? list : []).map(([episode, runtime]) => (
       { season: Number(season), episode: Number(episode), title: null, runtime: runtime || null, airdate: null })))
-    .sort(compare);
+    .sort(compareEpisodes);
 }
 
 /**
- * Séries commencées : [{ item, next, last, touched }]
+ * Séries commencées : [{ item, next, touched }]
  *   next    : prochain épisode, ou 'chargement' (épisodes pas encore connus) ;
  *   touched : date du dernier visionnage (AAAA-MM-JJ).
  * Les séries terminées (aucun épisode après le dernier vu) n'y figurent pas.
+ * Le calcul du prochain épisode est celui de js/stats/core.js (seriesProgress),
+ * le même que le bandeau « Tu as vu S04E04 ? » de la fiche.
  */
 function startedSeries() {
   const byItem = new Map();
   for (const row of state.ratings) {
-    if (row.episode == null || row.season == null || row.season === 0) continue; // seuls les épisodes comptent (pas les spéciaux)
+    if (row.season == null || row.season === 0) continue; // épisodes et saisons (pas les spéciaux)
     if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
     byItem.get(row.item_id).push(row);
   }
@@ -60,17 +62,14 @@ function startedSeries() {
   for (const [itemId, rows] of byItem) {
     const item = state.items.get(itemId);
     if (!item || item.type !== 'serie' || item.source !== 'tvmaze') continue;
-    const last = rows.reduce((best, row) => (compare(row, best) > 0 ? row : best), rows[0]);
     const dates = rows.map((row) => row.watched_on || (row.created_at || '').slice(0, 10)).filter(Boolean).sort();
     const touched = dates[dates.length - 1] || today;
-    const seen = new Set(rows.map((row) => `${row.season}/${row.episode}`));
     const episodes = episodesOf(item);
     let next = 'chargement';
-    if (episodes) {
-      // pas d'épisode futur : on ne propose que ce qui est déjà sorti
-      next = episodes.find((ep) => compare(ep, last) > 0 && !seen.has(`${ep.season}/${ep.episode}`) && !(ep.airdate && ep.airdate > today)) || null;
-    } else if (failed.has(item.id)) next = null; // épisodes introuvables : on ne propose rien
-    if (next) list.push({ item, next, last, touched });
+    // pas d'épisode futur : on ne propose que ce qui est déjà sorti
+    if (episodes) next = seriesProgress(episodes, rows, today).next;
+    else if (failed.has(item.id)) next = null; // épisodes introuvables : on ne propose rien
+    if (next) list.push({ item, next, touched });
   }
   return list.sort((a, b) => (a.touched < b.touched ? 1 : a.touched > b.touched ? -1 : 0));
 }

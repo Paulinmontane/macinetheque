@@ -8,6 +8,8 @@
 //  pouvoir donner ou retirer l'accès admin aux autres.
 //
 //  Onglets : Tableau de bord · Utilisateurs · Santé · Erreurs · Journal.
+//  Bannir (V5) : double confirmation, motif facultatif ; la personne est
+//  déconnectée et la base lui refuse tout (supabase/migration_v5_admin.sql).
 //  Les chiffres restent volontairement peu précis (visites par jour, nombre
 //  de notes) : jamais le détail de ce que chacun regarde ou note.
 // ============================================================================
@@ -122,13 +124,13 @@ export function renderAdmin(root, { standalone = false } = {}) {
     draw();
   }
 
-  async function act(action, user, confirmText = null) {
+  async function act(action, user, confirmText = null, note = null) {
     if (confirmText && !confirm(confirmText)) return;
     if (action === 'supprimer') {
       const typed = prompt(`Supprimer définitivement le compte ${user.email} et toutes ses données ?\nTape SUPPRIMER pour confirmer.`);
       if (typed !== 'SUPPRIMER') return;
     }
-    const { data: result, error } = await sb.rpc('admin_action', { action, target: user.id });
+    const { data: result, error } = await sb.rpc('admin_action', { action, target: user.id, ...(note ? { note } : {}) });
     if (error || result !== 'ok') { toast(REFUS[result] || error?.message || 'Action refusée.', 'error'); return; }
     toast('C’est fait');
     if (action === 'supprimer') view.open = null;
@@ -199,7 +201,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
     const cols = [['pseudo', 'Pseudo / email'], ['inscrit_le', 'Inscrit'], ['derniere_visite', 'Dernière visite'], ['visites_30_jours', 'Visites 30 j'], ['oeuvres', 'Œuvres'], ['notes', 'Notes']];
     function paintTable() {
       const q = view.search.trim().toLowerCase();
-      const keep = { tous: () => true, actifs: (u) => daysAgo(u.derniere_visite) != null && daysAgo(u.derniere_visite) < 7, inactifs: (u) => daysAgo(u.derniere_visite) == null || daysAgo(u.derniere_visite) >= 30, admins: (u) => u.admin, bannis: (u) => u.banni }[view.filter];
+      const keep = { tous: () => true, actifs: (u) => daysAgo(u.derniere_visite) != null && daysAgo(u.derniere_visite) < 7, inactifs: (u) => daysAgo(u.derniere_visite) == null || daysAgo(u.derniere_visite) >= 30, admins: (u) => u.admin, bannis: (u) => u.banni }[view.filter] || (() => true);
       const rows = data.users.filter(keep).filter((u) => !q || `${u.pseudo || ''} ${u.email}`.toLowerCase().includes(q))
         .sort((a, b) => { const x = a[view.sort] ?? ''; const y = b[view.sort] ?? ''; const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y)); return view.desc ? -c : c; });
       wrap.replaceChildren(h('table', { class: 'admin__table' },
@@ -223,11 +225,19 @@ export function renderAdmin(root, { standalone = false } = {}) {
         : h('button', { class: 'btn btn--primary', type: 'button', onClick: () => act('donner_admin', u, `Donner l’accès à l’administration à ${u.pseudo || u.email} ?`) }, 'Donner l’accès admin'));
       actions.push(h('button', { class: 'btn', type: 'button', onClick: () => act('deconnecter', u, `Déconnecter ${u.email} de tous ses appareils ?`) }, 'Déconnecter partout'));
       actions.push(u.banni
-        ? h('button', { class: 'btn', type: 'button', onClick: () => act('debannir', u) }, 'Débannir')
-        : h('button', { class: 'btn btn--danger', type: 'button', onClick: () => act('bannir', u, `Bannir ${u.email} ? Il ne pourra plus se connecter.`) }, 'Bannir'));
+        ? h('button', { class: 'btn', type: 'button', onClick: () => act('debannir', u, `Débannir ${u.pseudo || u.email} ? Ce compte pourra de nouveau se connecter et réapparaîtra pour ses amis.`) }, 'Débannir')
+        : h('button', { class: 'btn btn--danger', type: 'button', onClick: () => { banForm.hidden = false; banForm.querySelector('textarea').focus(); } }, 'Bannir…'));
       actions.push(h('button', { class: 'btn btn--danger', type: 'button', onClick: () => act('supprimer', u) }, 'Supprimer le compte'));
     }
     const fact = (label, value) => [h('dt', {}, label), h('dd', {}, value)];
+    // Bannir : 1re confirmation = ouvrir ce formulaire, 2e = « Oui, bannir »
+    const reason = h('textarea', { class: 'input admin__ban-reason', rows: 2, maxlength: 300, placeholder: 'Motif (facultatif, visible des admins seulement)', 'aria-label': 'Motif du bannissement' });
+    const banForm = h('div', { class: 'admin__ban', hidden: true },
+      h('p', {}, h('strong', {}, `Bannir ${u.pseudo || u.email} ?`), ' Ce compte sera déconnecté de partout, ne pourra plus se reconnecter (il verra « Ton compte a été suspendu ») et disparaîtra pour ses amis. Ses données sont gardées : tu pourras le débannir.'),
+      reason,
+      h('div', { class: 'admin__actions' },
+        h('button', { class: 'btn', type: 'button', onClick: () => { banForm.hidden = true; } }, 'Annuler'),
+        h('button', { class: 'btn btn--danger', type: 'button', onClick: () => act('bannir', u, null, reason.value.trim()) }, 'Oui, bannir')));
     return h('section', { class: 'panel admin__sheet' },
       h('button', { class: 'link', type: 'button', onClick: () => { view.open = null; draw(); } }, icon('back', 15), 'Tous les utilisateurs'),
       h('div', { class: 'admin__sheet-head' }, h('span', { class: 'admin__avatar admin__avatar--lg', 'aria-hidden': 'true' }, (u.pseudo || u.email)[0].toUpperCase()),
@@ -235,9 +245,10 @@ export function renderAdmin(root, { standalone = false } = {}) {
       h('dl', { class: 'admin__facts' },
         ...fact('Inscrit le', formatDate(u.inscrit_le)), ...fact('Email confirmé', u.confirme ? 'oui' : 'non'),
         ...fact('Dernière visite', u.derniere_visite ? `${formatDate(u.derniere_visite)} (${since(u.derniere_visite)})` : 'jamais'),
-        ...fact('Visites sur 30 jours', formatNumber(u.visites_30_jours)), ...fact('Œuvres dans sa collection', formatNumber(u.oeuvres)), ...fact('Notes données', formatNumber(u.notes))),
+        ...fact('Visites sur 30 jours', formatNumber(u.visites_30_jours)), ...fact('Œuvres dans sa collection', formatNumber(u.oeuvres)), ...fact('Notes données', formatNumber(u.notes)),
+        ...(u.banni ? fact('Banni', `${u.banni_le ? `le ${formatDate(u.banni_le.slice(0, 10))}` : 'oui'}${u.motif_ban ? ` — motif : ${u.motif_ban}` : ''}`) : [])),
       h('p', { class: 'muted' }, 'Par respect de la vie privée, le détail de ce que chacun regarde ou note n’est jamais affiché ici.'),
-      ...(u.permanent ? [h('p', { class: 'muted' }, 'Propriétaire du site : ce compte ne peut pas être modifié.')] : u.id && !actions.length ? [] : [h('div', { class: 'admin__actions' }, actions)]),
+      ...(u.permanent ? [h('p', { class: 'muted' }, 'Propriétaire du site : ce compte ne peut pas être modifié.')] : u.id && !actions.length ? [] : [h('div', { class: 'admin__actions' }, actions), banForm]),
       ...(!me.permanent && !u.permanent ? [h('p', { class: 'muted' }, 'Seul le propriétaire peut donner ou retirer l’accès admin.')] : []));
   }
 
@@ -280,7 +291,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
   function journalPage() {
     return [h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Journal des administrateurs'),
       data.log.length
-        ? h('ul', { class: 'admin__errors' }, data.log.map((j) => h('li', {}, h('span', {}, h('strong', {}, j.admin), ` ${ACTIONS[j.action] || j.action} `, h('strong', {}, j.target || '?')), h('span', { class: 'muted' }, new Date(j.at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })))))
+        ? h('ul', { class: 'admin__errors' }, data.log.map((j) => h('li', {}, h('span', {}, h('strong', {}, j.admin), ` ${ACTIONS[j.action] || j.action} `, h('strong', {}, j.target || '?'), ...(j.detail ? [` — motif : ${j.detail}`] : [])), h('span', { class: 'muted' }, new Date(j.at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })))))
         : h('p', { class: 'muted' }, 'Aucune action pour l’instant.'))];
   }
 

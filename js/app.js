@@ -77,7 +77,19 @@ function showSetup() {
 }
 
 /** Les données n'ont pas pu être chargées (SQL pas encore collé, panne réseau…). */
+// Compte suspendu par un administrateur (V5) : la base refuse tout
+// (« compte_suspendu ») ; on déconnecte et on l'explique sobrement.
+let suspendedNotice = null;
+async function onSuspended() {
+  if (suspendedNotice) return;
+  suspendedNotice = { kind: 'error', text: 'Ton compte a été suspendu.' };
+  await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+  onSession(null);
+}
+window.addEventListener('mc:suspendu', onSuspended);
+
 function showLoadError(error) {
+  if (/compte_suspendu/.test(error?.message || '')) { onSuspended(); return; }
   const missingTables = /relation .* does not exist|schema cache|PGRST205|42P01|permission denied/i.test(error.message);
   app.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth__card' },
     h('h1', { class: 'auth__title' }, 'Impossible de charger tes données'),
@@ -210,7 +222,7 @@ function showPublicList() {
 }
 
 async function onSession(session) {
-  if (session) { signedOut = false; publicShown = false; leavePublic?.(); leavePublic = null; }
+  if (session) { signedOut = false; publicShown = false; suspendedNotice = null; leavePublic?.(); leavePublic = null; }
   if (recovering && session) { // lien « mot de passe oublié » : choisir un nouveau mot de passe
     view = null;
     renderAuth(app, { mode: 'reset', onRecovered: () => { recovering = false; toast('Mot de passe modifié'); onSession(session); } });
@@ -225,7 +237,7 @@ async function onSession(session) {
     reset();
     signedOut = true;
     if (showPublicList()) return; // lien de liste partagée : lisible sans compte
-    const notice = urlAuth.error ? { kind: 'error', text: authMessage(urlAuth.error.replace(/\+/g, ' ')) } : null;
+    const notice = suspendedNotice || (urlAuth.error ? { kind: 'error', text: authMessage(urlAuth.error.replace(/\+/g, ' ')) } : null);
     urlAuth.error = null;
     renderAuth(app, { mode: 'login', notice });
     return;

@@ -1,0 +1,25 @@
+/* ============================================================================
+   V5 « admin et bonus » : bandeau de notation intelligent, bannissement
+   dans l'admin. Couleurs : uniquement les variables du thème.
+   ========================================================================= */
+
+/* ---------------------------------------------------------------- bandeau « Tu as vu S04E04 ? » */
+.rate-hint {
+  display: grid; gap: 10px; margin: 0 0 18px; padding: 14px 16px;
+  border: 1px solid var(--accent-line); border-radius: 14px; background: var(--accent-soft);
+}
+.rate-hint__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.rate-hint__title { font-size: 1rem; font-weight: 700; color: var(--text); }
+.rate-hint__sub { font-size: 0.82rem; color: var(--muted); }
+.rate-hint__row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.rate-hint__later { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.rate-hint__later .link { font-size: 0.82rem; color: var(--muted); }
+
+/* ---------------------------------------------------------------- admin : bannissement */
+.admin__ban {
+  display: grid; gap: 10px; margin-top: 12px; padding: 14px; border-radius: 14px;
+  border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.admin__ban-reason { width: 100%; resize: vertical; }
+.rate-hint__date summary { cursor: pointer; font-size: 0.82rem; color: var(--accent-text); }
+.rate-hint__date[open] summary { margin-bottom: 8px; }
