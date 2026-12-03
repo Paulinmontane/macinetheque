@@ -28,3 +28,9 @@ export const MYMEMORY_EMAIL = '';
 // reste secrète : elle se met dans les secrets de la fonction « send-notifications » de Supabase.
 // Laisse vide ('') tant que les notifications ne sont pas configurées.
 export const VAPID_PUBLIC_KEY = '';
+
+// Captcha anti-robots Cloudflare Turnstile : clé PUBLIQUE du site (sûre à publier).
+// La clé SECRÈTE, elle, se met seulement dans Supabase (Authentication → Attack
+// Protection → Captcha, fournisseur « Turnstile »). Voir le README, partie 5.5.
+// Laisse vide ('') pour ne pas utiliser de captcha.
+export const TURNSTILE_SITE_KEY = '0x4AAAAAAGew2PTh8ywKwIFE';

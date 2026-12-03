@@ -36,7 +36,7 @@ async function rest(who, path, { method = 'GET', body, prefer } = {}) {
 const rpc = (who, fn, args = {}) => rest(who, `rpc/${fn}`, { method: 'POST', body: args });
 async function mkUser(name) {
   const email = `${name}-${run}@test.local`;
-  const r = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'motdepasse123' }) });
+  const r = await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'motdepasse123', gotrue_meta_security: { captcha_token: 'XXXX.DUMMY.TOKEN.XXXX' } }) });
   const j = await r.json();
   const u = { token: j.access_token, id: j.user.id, pseudo: `${name}${run}`.slice(0, 24) };
   await rest(u, 'profiles', { method: 'POST', body: { user_id: u.id, pseudo: u.pseudo } });

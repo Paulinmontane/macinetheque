@@ -15,6 +15,8 @@
 // ============================================================================
 import { h, icon, formatNumber, formatDate, toast } from '../utils.js';
 import { sb } from '../supabase.js';
+import { authMessage } from './auth.js';
+import { captchaBox } from '../ui/captcha.js';
 import { barChart } from '../ui/charts.js';
 
 const CHECK_NAMES = {
@@ -26,6 +28,7 @@ const STATUS = { ok: ['OK', 'ok'], warning: ['Attention', 'warn'], error: ['Erre
 const ACTIONS = {
   donner_admin: 'a donné l’accès admin à', retirer_admin: 'a retiré l’accès admin de', bannir: 'a banni',
   debannir: 'a débanni', deconnecter: 'a déconnecté partout', supprimer: 'a supprimé le compte de',
+  purger_caches: 'a effacé les ajouts aux caches partagés de',
 };
 const REFUS = {
   pas_admin: 'Ce compte n’est pas administrateur.', soi_meme: 'Pas sur ton propre compte.', compte: 'Compte introuvable.',
@@ -67,17 +70,22 @@ export function renderAdmin(root, { standalone = false } = {}) {
     const email = h('input', { class: 'input', type: 'email', id: 'admin-email', autocomplete: 'email', required: true, placeholder: 'prenom@exemple.fr' });
     const password = h('input', { class: 'input', type: 'password', id: 'admin-password', autocomplete: 'current-password', required: true, placeholder: 'Ton mot de passe' });
     const submit = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, 'Entrer');
+    const captcha = captchaBox(); // captcha anti-robots, comme sur le site
     const form = h('form', { class: 'form' },
       ...(error ? [h('p', { class: 'form__message form__message--error', role: 'alert' }, error)] : []),
       h('label', { class: 'field', for: 'admin-email' }, h('span', { class: 'field__label' }, 'Email'), email),
       h('label', { class: 'field', for: 'admin-password' }, h('span', { class: 'field__label' }, 'Mot de passe'), password),
+      captcha.el,
       submit);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       submit.disabled = true;
-      const { error: e } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value });
+      let e = null;
+      try {
+        ({ error: e } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: password.value, options: { captchaToken: await captcha.token() } }));
+      } catch (failure) { e = failure; }
       submit.disabled = false;
-      if (e) return loginScreen(/invalid/i.test(e.message) ? 'Email ou mot de passe incorrect.' : e.message);
+      if (e) return loginScreen(authMessage(e));
       start();
     });
     root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth__card' },
@@ -227,6 +235,8 @@ export function renderAdmin(root, { standalone = false } = {}) {
       actions.push(u.banni
         ? h('button', { class: 'btn', type: 'button', onClick: () => act('debannir', u, `Débannir ${u.pseudo || u.email} ? Ce compte pourra de nouveau se connecter et réapparaîtra pour ses amis.`) }, 'Débannir')
         : h('button', { class: 'btn btn--danger', type: 'button', onClick: () => { banForm.hidden = false; banForm.querySelector('textarea').focus(); } }, 'Bannir…'));
+      // fausses traductions ou fiches d'acteurs : on les efface sans bannir (migration_v5_securite2.sql)
+      if (Number(u.ajouts_caches) > 0) actions.push(h('button', { class: 'btn', type: 'button', onClick: () => act('purger_caches', u, `Effacer les ${formatNumber(u.ajouts_caches)} traductions et fiches d’acteurs ajoutées par ${u.pseudo || u.email} ? Elles seront refaites au besoin, rien d’autre n’est touché.`) }, 'Effacer ses ajouts aux caches'));
       actions.push(h('button', { class: 'btn btn--danger', type: 'button', onClick: () => act('supprimer', u) }, 'Supprimer le compte'));
     }
     const fact = (label, value) => [h('dt', {}, label), h('dd', {}, value)];
@@ -246,6 +256,8 @@ export function renderAdmin(root, { standalone = false } = {}) {
         ...fact('Inscrit le', formatDate(u.inscrit_le)), ...fact('Email confirmé', u.confirme ? 'oui' : 'non'),
         ...fact('Dernière visite', u.derniere_visite ? `${formatDate(u.derniere_visite)} (${since(u.derniere_visite)})` : 'jamais'),
         ...fact('Visites sur 30 jours', formatNumber(u.visites_30_jours)), ...fact('Œuvres dans sa collection', formatNumber(u.oeuvres)), ...fact('Notes données', formatNumber(u.notes)),
+        // traductions et fiches d'acteurs partagées avec tout le monde (absent avant la migration)
+        ...(u.ajouts_caches == null ? [] : fact('Ajouts aux caches partagés', formatNumber(u.ajouts_caches))),
         ...(u.banni ? fact('Banni', `${u.banni_le ? `le ${formatDate(u.banni_le.slice(0, 10))}` : 'oui'}${u.motif_ban ? ` — motif : ${u.motif_ban}` : ''}`) : [])),
       h('p', { class: 'muted' }, 'Par respect de la vie privée, le détail de ce que chacun regarde ou note n’est jamais affiché ici.'),
       ...(u.permanent ? [h('p', { class: 'muted' }, 'Propriétaire du site : ce compte ne peut pas être modifié.')] : u.id && !actions.length ? [] : [h('div', { class: 'admin__actions' }, actions), banForm]),

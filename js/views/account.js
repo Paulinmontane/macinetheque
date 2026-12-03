@@ -7,25 +7,28 @@ import { sb } from '../supabase.js';
 import { state, collection } from '../store.js';
 import { pageHeader } from '../ui/cards.js';
 import { authMessage } from './auth.js';
-import { passwordField, linkConfirmation } from '../ui/password.js';
+import { passwordField, linkConfirmation, NEW_PASSWORD_MIN } from '../ui/password.js';
 import { dataSection } from './data.js';
 
 export function renderAccount(root) {
   const count = collection().length;
 
-  // ---- changement de mot de passe
-  const pass = passwordField({ id: 'account-password', label: 'Nouveau mot de passe', autocomplete: 'new-password', placeholder: '6 caractères minimum' });
+  // ---- changement de mot de passe : l'ancien est redemandé (Supabase le vérifie),
+  // pour qu'une personne qui trouve le téléphone déverrouillé ne puisse pas le changer
+  const current = passwordField({ id: 'account-current-password', label: 'Mot de passe actuel', autocomplete: 'current-password', placeholder: 'Ton mot de passe actuel' });
+  const pass = passwordField({ id: 'account-password', label: 'Nouveau mot de passe', autocomplete: 'new-password', placeholder: `${NEW_PASSWORD_MIN} caractères minimum` });
   const confirm = passwordField({ id: 'account-password-confirm', label: 'Confirmer le mot de passe', autocomplete: 'new-password', placeholder: 'Le même mot de passe' });
   const password = pass.input;
   const save = h('button', { class: 'btn', type: 'submit' }, 'Changer le mot de passe');
   const passwordsMatch = linkConfirmation({ password, confirm: confirm.input, hint: confirm.hint, submit: save });
-  const form = h('form', { class: 'form form--narrow' }, pass.field, confirm.field, h('div', {}, save));
+  const form = h('form', { class: 'form form--narrow' }, current.field, pass.field, confirm.field, h('div', {}, save));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!passwordsMatch()) return;
     save.disabled = true;
-    const { error } = await sb.auth.updateUser({ password: password.value });
-    if (error) { passwordsMatch(); toast(authMessage(error), 'error'); return; }
+    const { error } = await sb.auth.updateUser({ password: password.value, current_password: current.input.value });
+    if (error) { passwordsMatch(); toast(authMessage(error), 'error'); if (/current/i.test(error.code || error.message)) current.input.select(); return; }
+    current.input.value = '';
     password.value = '';
     confirm.input.value = '';
     passwordsMatch();
