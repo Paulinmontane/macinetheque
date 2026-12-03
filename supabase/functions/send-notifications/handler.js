@@ -1,42 +1,135 @@
 // ============================================================================
-//  Notifications push de MaCinéthèque (Edge Function « send-notifications »).
+//  Notifications de MaCinéthèque (Edge Function « send-notifications »), V5.
 //
-//  Lancée toutes les heures par pg_cron (secret x-cron-secret = CRON_SECRET), ou
-//  par un utilisateur connecté pour sa notification TEST (son jeton : la
-//  fonction n'écrit alors qu'à lui). Pour chaque utilisateur dont l'heure
-//  choisie (heure de Paris) est l'heure actuelle :
-//    - nouveaux épisodes sortis (TVMaze) des séries suivies (épisodes vus, série non abandonnée)
-//    - films de la liste « à voir » sortis (Wikidata, date de sortie précise)
-//    - récap du mois / de l'année prêt
-//  Chaque notification n'est envoyée qu'une fois (table notifications_sent) ;
-//  les abonnements expirés (404 / 410) sont supprimés.
+//  Lancée toutes les 15 minutes par pg_cron (secret x-cron-secret = CRON_SECRET),
+//  ou par un utilisateur connecté pour une notification TEST (body { test: true,
+//  kind }) : envoyée tout de suite, à lui seul, sans compter dans la limite.
 //
-//  Secrets à définir : VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET
-//  (facultatifs : VAPID_SUBJECT, SITE_URL). SUPABASE_* sont fournis par Supabase.
+//  1. Recherche des événements (une fois par jour et par utilisateur, au
+//     passage de 7 h à Paris ou au premier passage qui suit) :
+//       - nouveaux épisodes des séries suivies (TVMaze)              → series
+//       - films de la liste « à voir » qui sortent (Wikidata)        → releases
+//       - récap du mois / de l'année prêt                            → recaps
+//       - objectif mensuel / annuel presque atteint, à J-3 de la fin → goals
+//     Chaque événement est rangé avec rpc notify() : table notifications
+//     (centre de notifications ET file d'attente), jamais deux fois le même
+//     (user_id, kind, ref). Les notifications « amis » sont créées par la base
+//     elle-même (déclencheurs), jamais pour ses propres actions.
+//
+//  2. Livraison (à chaque passage), pour chaque utilisateur qui a un téléphone abonné :
+//       - rien si « Tout couper » ; rien pendant les heures calmes (défaut 22 h – 8 h) ;
+//       - au plus 3 envois par jour (heure de Paris, table push_log) ;
+//       - « immédiat » : dès que possible ; « regroupé du jour » : à l'heure du
+//         résumé (digest_hour) ; « hebdomadaire » : le dimanche à cette heure ;
+//       - tout ce qui est prêt part en UN seul envoi (« 4 nouveautés de tes amis ») ;
+//       - le 3e envoi du jour reprend aussi tout ce qui devait partir aujourd'hui ;
+//       - canal « app » : seulement dans le centre de notifications, jamais poussé ;
+//       - déjà lue dans l'appli : pas poussée ; envoi raté : pas marqué (réessai
+//         au passage suivant) ; abonnements expirés (404 / 410) supprimés.
+//
+//  Secrets : VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET (créés tout seuls
+//  et rangés dans la table app_secrets s'ils manquent ; facultatifs : VAPID_SUBJECT,
+//  SITE_URL). SUPABASE_* sont fournis par Supabase.
 // ============================================================================
 import { db, json, CORS } from '../_shared/rest.js';
 import { withDbSecrets } from '../_shared/rest.js';
 import { sendPush, generateVapidKeys, pushHostAllowed } from '../_shared/webpush.js';
 
-const DEFAULT_HOUR = 18;
-const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé (cron manqué)
-const MAX_SERIES = 60; // séries vérifiées par utilisateur et par passage
+export const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system'];
+const MAX_PER_DAY = 3; // envois sur le téléphone par jour (heure de Paris)
+const SCAN_HOUR = 7; // recherche quotidienne des événements à partir de 7 h
+const PUSH_MAX_AGE_DAYS = 8; // plus vieux : reste dans le centre, n'est plus poussé
+const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé
+const MAX_SERIES = 60; // séries vérifiées par utilisateur et par jour
+const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_hour: 18, types: {} };
+const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
+
+/** Écran ouvert par un envoi qui regroupe plusieurs notifications d'un même type. */
+const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications' };
+/** « 4 nouveautés de tes amis » */
+const GROUP_LABEL = {
+  series: 'nouveautés de tes séries', releases: 'sorties de ta liste à voir', friends: 'nouveautés de tes amis',
+  recaps: 'récaps prêts', goals: 'nouvelles de tes objectifs', system: 'messages de MaCinéthèque',
+};
 
 // ---------------------------------------------------------------------------
 //  Dates (heure de Paris)
 // ---------------------------------------------------------------------------
-/** { date: 'AAAA-MM-JJ', hour: 0-23 } à Paris. */
+const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const parisParts = (at) => Object.fromEntries(PARIS.formatToParts(at).map((p) => [p.type, p.value]));
+
+/** { date: 'AAAA-MM-JJ', hour: 0-23, weekday: 0 (dimanche) - 6 } à Paris. */
 export function parisNow(now = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
-    .formatToParts(now).map((p) => [p.type, p.value]));
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+  const p = parisParts(now);
+  const date = `${p.year}-${p.month}-${p.day}`;
+  return { date, hour: Number(p.hour), weekday: new Date(`${date}T00:00:00Z`).getUTCDay() };
+}
+/** L'instant où il est `hour` h 00 à Paris le jour `dateKey` (heure d'été comprise). */
+export function parisTime(dateKey, hour = 0) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hour);
+  const offset = (at) => { const p = parisParts(new Date(at)); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(at / 1000) * 1000; };
+  let t = guess - offset(guess);
+  t = guess - offset(t);
+  return new Date(t);
 }
 const addDays = (key, days) => { const [y, m, d] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10); };
+const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const ofMonth = (key) => { const name = MONTHS[Number(key.slice(5, 7)) - 1]; return /^[aeiouyéèâàô]/i.test(name) ? `d’${name}` : `de ${name}`; };
 const epLabel = (e) => `S${String(e.season).padStart(2, '0')}E${String(e.number).padStart(2, '0')}`;
 const chunk = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
 const inList = (ids) => `in.(${ids.map((id) => encodeURIComponent(id)).join(',')})`;
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+/** Les heures calmes s'appliquent-elles à cette heure ? (début = fin : pas d'heures calmes) */
+export function inQuietHours(hour, start, end) {
+  if (start === end) return false;
+  return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+
+/** Réglage d'un type (valeurs par défaut comprises), comme public.notif_pref() dans la base. */
+export function typePref(prefs, kind) {
+  const own = prefs?.types?.[kind];
+  return { ...DEFAULT_TYPE, ...(own && typeof own === 'object' ? own : {}) };
+}
+
+/**
+ * Dernier créneau d'envoi passé, à l'instant `at`, pour une fréquence :
+ * « day » → aujourd'hui à digestHour (ou hier si l'heure n'est pas encore passée) ;
+ * « week » → le dernier dimanche à digestHour.
+ */
+function lastSlot(freq, at, digestHour) {
+  const { date, hour, weekday } = parisNow(at);
+  if (freq === 'week') {
+    let sunday = addDays(date, -weekday);
+    if (weekday === 0 && hour < digestHour) sunday = addDays(sunday, -7);
+    return parisTime(sunday, digestHour);
+  }
+  return parisTime(hour >= digestHour ? date : addDays(date, -1), digestHour);
+}
+/** Une notification est-elle prête à partir à l'instant `at` ? */
+export function isDue(n, pref, at, digestHour) {
+  const freq = pref.freq === 'daily' || pref.freq === 'weekly' ? pref.freq : 'immediate';
+  if (freq === 'immediate') return true;
+  return new Date(n.created_at) < lastSlot(freq === 'weekly' ? 'week' : 'day', at, digestHour);
+}
+
+/** Un seul message pour une ou plusieurs notifications (« 5 nouveautés »). */
+export function compose(list) {
+  if (list.length === 1) { const n = list[0]; return { title: n.title, body: n.body || '', url: n.url || '#/', tag: `n${n.id}` }; }
+  const kinds = [...new Set(list.map((n) => n.kind))];
+  const single = kinds.length === 1 ? kinds[0] : '';
+  const urls = [...new Set(list.map((n) => n.url))];
+  const shown = list.slice(0, 3).map((n) => n.title).join(' · ');
+  return {
+    title: single ? `${list.length} ${GROUP_LABEL[single]}` : `${list.length} nouveautés`,
+    body: list.length > 3 ? `${shown} · et ${plural(list.length - 3, 'autre', 'autres')}` : shown,
+    // types mélangés : le centre de notifications ; un seul type : son écran (ou l'adresse commune)
+    url: !single ? '#/notifications' : (urls.length === 1 ? urls[0] : KIND_URL[single]),
+    tag: `g${list[0].id}`,
+  };
+}
 
 // ---------------------------------------------------------------------------
 //  Qui appelle ?
@@ -52,9 +145,9 @@ async function identify(req, env) {
 }
 
 // ---------------------------------------------------------------------------
-//  Sources des notifications
+//  1. Recherche des événements
 // ---------------------------------------------------------------------------
-/** Nouveaux épisodes des séries suivies : une notification par série. */
+/** Nouveaux épisodes des séries suivies : une notification par série (ref = les épisodes annoncés). */
 async function newEpisodes(base, uid, today, cache) {
   let series;
   try { series = await base.select(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze&status=is.null`); } catch { // colonne « status » absente (migration pas collée)
@@ -67,6 +160,13 @@ async function newEpisodes(base, uid, today, cache) {
     const rows = await base.select(`ratings?select=item_id,season,episode&user_id=eq.${uid}&episode=not.is.null&item_id=${inList(part)}&limit=20000`);
     for (const r of rows) { followed.add(r.item_id); seen.add(`${r.item_id}:${r.season}:${r.episode}`); }
   }
+  if (!followed.size) return [];
+  // épisodes déjà annoncés (ref « tvmaze:<id>:S01E02,S01E03 », aussi le format de la V4)
+  const known = new Set();
+  for (const n of await base.select(`notifications?select=ref&user_id=eq.${uid}&kind=eq.series&ref=like.tvmaze:*`)) {
+    const [, id, labels = ''] = n.ref.split(':');
+    for (const label of labels.split(',')) known.add(`${id}:${label}`);
+  }
   const out = [];
   for (const show of series.filter((s) => followed.has(s.id)).slice(0, MAX_SERIES)) {
     let episodes = cache.get(show.source_id);
@@ -74,19 +174,21 @@ async function newEpisodes(base, uid, today, cache) {
       try {
         const r = await fetch(`https://api.tvmaze.com/shows/${encodeURIComponent(show.source_id)}/episodes`, { headers: { 'User-Agent': 'MaCinetheque-notifications/1.0' } });
         episodes = r.ok ? await r.json() : [];
-      } catch { episodes = []; } // TVMaze en panne : on réessaiera à la prochaine heure
+      } catch { episodes = []; } // TVMaze en panne : on réessaiera demain (ou au prochain passage)
       cache.set(show.source_id, episodes);
     }
-    const fresh = episodes.filter((e) => e.airdate && e.airdate <= today && e.airdate >= addDays(today, -GRACE_DAYS) && e.number != null && !seen.has(`${show.id}:${e.season}:${e.number}`));
+    const fresh = episodes.filter((e) => e.airdate && e.airdate <= today && e.airdate >= addDays(today, -GRACE_DAYS) && e.number != null
+      && !seen.has(`${show.id}:${e.season}:${e.number}`) && !known.has(`${show.source_id}:${epLabel(e)}`));
     if (!fresh.length) continue;
     fresh.sort((a, b) => a.season - b.season || a.number - b.number);
+    let ref = `tvmaze:${show.source_id}:`;
+    for (const e of fresh) { const next = `${ref}${ref.endsWith(':') ? '' : ','}${epLabel(e)}`; if (next.length > 300) break; ref = next; }
+    const newSeason = fresh.some((e) => e.number === 1);
     out.push({
-      kind: 'episode',
-      refs: fresh.map((e) => `tvmaze:${show.source_id}:${epLabel({ season: e.season, number: e.number })}`),
-      title: fresh.length > 1 ? `Nouveaux épisodes · ${show.title}` : `Nouvel épisode · ${show.title}`,
-      body: fresh.length > 1 ? `${fresh.map(epLabel).join(', ')} sont sortis.` : `${epLabel(fresh[0])}${fresh[0].name ? ` « ${fresh[0].name} »` : ''} est sorti.`,
+      kind: 'series', ref,
+      title: newSeason ? `Nouvelle saison · ${show.title}` : `${fresh.length > 1 ? 'Nouveaux épisodes' : 'Nouvel épisode'} · ${show.title}`,
+      body: fresh.length > 1 ? `${fresh.map(epLabel).join(', ')} sont sortis.` : `${epLabel(fresh[0])}${fresh[0].name ? ` « ${fresh[0].name} »` : ''} est sorti le ${fresh[0].airdate.split('-').reverse().join('/')}.`,
       url: `#/oeuvre/tvmaze/${show.source_id}`,
-      tag: `episode-${show.source_id}`,
     });
   }
   return out;
@@ -131,9 +233,9 @@ async function cinemaReleases(base, uid, today) {
     const day = dates.get(film.source_id);
     if (!day || day > today || day < addDays(today, -GRACE_DAYS)) continue;
     out.push({
-      kind: 'cinema', refs: [`film:${film.source_id}`],
-      title: 'Sortie au cinéma', body: day === today ? `« ${film.title} » sort aujourd’hui.` : `« ${film.title} » est sorti.`,
-      url: `#/oeuvre/wikidata/${film.source_id}`, tag: `cinema-${film.source_id}`,
+      kind: 'releases', ref: `film:${film.source_id}`,
+      title: 'Sortie au cinéma', body: day === today ? `« ${film.title} » sort aujourd’hui.` : `« ${film.title} » est sorti le ${day.split('-').reverse().join('/')}.`,
+      url: `#/oeuvre/wikidata/${film.source_id}`,
     });
   }
   return out;
@@ -149,73 +251,161 @@ async function recapsReady(base, uid, today) {
   const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const monthEnd = `${y}-${String(m).padStart(2, '0')}-01`;
   if (await hasViewings(`${prevMonth}-01`, monthEnd) && await unseen('month', prevMonth)) {
-    out.push({ kind: 'recap', refs: [`month:${prevMonth}`], title: 'Ton récap est prêt', body: `Ton mois ${ofMonth(prevMonth)} en images : touche pour le voir.`, url: `#/recaps?ouvrir=month:${prevMonth}`, tag: 'recap' });
+    out.push({ kind: 'recaps', ref: `month:${prevMonth}`, title: 'Ton récap est prêt', body: `Ton mois ${ofMonth(prevMonth)} en images : touche pour le voir.`, url: `#/recaps?ouvrir=month:${prevMonth}` });
   }
   if (m === 12 && await hasViewings(`${y}-01-01`, `${y + 1}-01-01`) && await unseen('year', String(y))) {
-    out.push({ kind: 'recap', refs: [`year:${y}:en-cours`], title: `Ton récap ${y} est prêt`, body: 'Ton année cinéma (version en cours) est disponible.', url: `#/recaps?ouvrir=year:${y}`, tag: 'recap-year' });
+    out.push({ kind: 'recaps', ref: `year:${y}:en-cours`, title: `Ton récap ${y} est prêt`, body: 'Ton année cinéma (version en cours) est disponible.', url: `#/recaps?ouvrir=year:${y}` });
   }
   if (m === 1 && await hasViewings(`${y - 1}-01-01`, `${y}-01-01`) && await unseen('year', String(y - 1))) {
-    out.push({ kind: 'recap', refs: [`year:${y - 1}`], title: `Ton récap ${y - 1} est prêt`, body: 'Ton année cinéma est terminée : découvre-la.', url: `#/recaps?ouvrir=year:${y - 1}`, tag: 'recap-year' });
+    out.push({ kind: 'recaps', ref: `year:${y - 1}`, title: `Ton récap ${y - 1} est prêt`, body: 'Ton année cinéma est terminée : découvre-la.', url: `#/recaps?ouvrir=year:${y - 1}` });
   }
   return out;
 }
 
-// ---------------------------------------------------------------------------
-//  Envoi à un utilisateur
-// ---------------------------------------------------------------------------
-/** Réserve les références (insertion dans notifications_sent) ; renvoie celles qui étaient libres. */
-async function claim(base, uid, kind, refs, already) {
-  const free = refs.filter((ref) => !already.has(`${kind}:${ref}`));
-  const got = [];
-  for (const ref of free) {
-    try { await base.insert('notifications_sent', [{ user_id: uid, kind, ref }]); got.push(ref); } catch { /* déjà réservée par un autre passage */ }
+/** Fin de période d'un objectif : dernier jour du mois ou de l'année. */
+function periodEnd(period, today) {
+  if (period === 'year') return `${today.slice(0, 4)}-12-31`;
+  const [y, m] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+const GOAL_UNITS = { films: ['film', 'films'], series: ['série terminée', 'séries terminées'], episodes: ['épisode', 'épisodes'], minutes: ['minute', 'minutes'], genre: ['œuvre', 'œuvres'] };
+
+/**
+ * Objectifs mensuels / annuels presque atteints (au moins la moitié faite)
+ * à 3 jours ou moins de la fin de la période, d'après goals.progress
+ * (instantané { period, done, target, streak, ends } écrit par le site).
+ */
+async function goalsNearlyDone(base, uid, today) {
+  const goals = await base.select(`goals?select=id,kind,genre,period,target,title,progress&user_id=eq.${uid}&archived_at=is.null&period=in.(month,year)`);
+  const out = [];
+  for (const g of goals) {
+    const p = g.progress;
+    if (!p || typeof p !== 'object' || !Number.isFinite(Number(p.done))) continue;
+    const current = g.period === 'year' ? today.slice(0, 4) : today.slice(0, 7);
+    if (p.period && String(p.period) !== current) continue; // instantané d'une période passée
+    const ends = /^\d{4}-\d{2}-\d{2}/.test(String(p.ends || '')) ? String(p.ends).slice(0, 10) : periodEnd(g.period, today);
+    const left = daysBetween(today, ends);
+    const target = Number(p.target) || g.target;
+    const done = Number(p.done);
+    if (left < 0 || left > 3 || done >= target || done < target / 2) continue;
+    const [one, many] = GOAL_UNITS[g.kind] || ['œuvre', 'œuvres'];
+    const missing = target - done;
+    const what = g.title || `ton objectif ${g.period === 'year' ? 'de l’année' : 'du mois'}`;
+    out.push({
+      kind: 'goals', ref: `presque:${g.id}:${current}`,
+      title: 'Objectif presque atteint',
+      body: `${left === 0 ? 'Dernier jour' : `Plus que ${plural(left, 'jour', 'jours')}`} : encore ${missing} ${missing > 1 ? many : one}${g.kind === 'genre' && g.genre ? ` (${g.genre})` : ''} pour « ${what} » (${done}/${target}).`,
+      url: '#/objectifs',
+    });
   }
-  return got;
+  return out;
 }
 
-async function notifyUser(base, env, vapid, uid, { test, today, hour, prefs, cache, summary }) {
-  const subs = (await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`))
-    .filter((sub) => pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS)); // seulement les vrais services de notification
-  if (!subs.length) { summary.noDevice += 1; return; }
-
-  let list = [];
-  if (test) {
-    list = [{ kind: 'test', refs: [], title: 'MaCinéthèque', body: 'Notification test : tout fonctionne !', url: '#/reglages', tag: 'test' }];
-  } else {
-    const notify = prefs.notify || {};
-    if (Number(notify.hour ?? DEFAULT_HOUR) !== hour) return; // ce n'est pas son heure
-    summary.users += 1;
-    const sources = [['episodes', () => newEpisodes(base, uid, today, cache)], ['cinema', () => cinemaReleases(base, uid, today)], ['recap', () => recapsReady(base, uid, today)]];
-    for (const [flag, load] of sources) {
-      if (!notify[flag]) continue;
-      try { list.push(...await load()); } catch (error) { summary.errors.push(`${flag} : ${error.message}`); }
-    }
+/** Cherche les événements d'un utilisateur et les range dans notifications (sans doublon). */
+async function scanUser(base, uid, prefs, { today, cache, summary }) {
+  const sources = [
+    ['series', () => newEpisodes(base, uid, today, cache)],
+    ['releases', () => cinemaReleases(base, uid, today)],
+    ['recaps', () => recapsReady(base, uid, today)],
+    ['goals', () => goalsNearlyDone(base, uid, today)],
+  ];
+  for (const [kind, load] of sources) {
+    if (!typePref(prefs, kind).on) continue; // type coupé : inutile de chercher
+    try {
+      for (const n of await load()) {
+        if (await base.rpc('notify', { uid, kind: n.kind, ref: n.ref, title: n.title, body: n.body, url: n.url })) summary.created += 1;
+      }
+    } catch (error) { summary.errors.push(`${kind} : ${error.message}`); }
   }
+}
 
-  const already = new Set((test ? [] : await base.select(`notifications_sent?select=kind,ref&user_id=eq.${uid}`)).map((r) => `${r.kind}:${r.ref}`));
-  for (const n of list) {
-    const refs = test ? [] : await claim(base, uid, n.kind, n.refs, already);
-    if (!test && !refs.length) { summary.duplicates += 1; continue; }
-    const payload = JSON.stringify({ title: n.title, body: n.body, url: n.url, tag: n.tag });
-    let delivered = 0;
-    for (const sub of subs) {
-      if (sub.gone) continue;
-      try {
-        const result = await sendPush({ subscription: sub, payload, vapid });
-        if (result.ok) delivered += 1;
-        else if (result.gone) { sub.gone = true; summary.removed += 1; await base.remove(`push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`).catch(() => {}); } else summary.errors.push(`push : HTTP ${result.status}`);
-      } catch (error) { summary.errors.push(`push : ${error.message}`); }
-    }
-    if (delivered) summary.sent += 1;
-    else if (!test) for (const ref of refs) await base.remove(`notifications_sent?user_id=eq.${uid}&kind=eq.${encodeURIComponent(n.kind)}&ref=eq.${encodeURIComponent(ref)}`).catch(() => {}); // rien reçu : on réessaiera
+// ---------------------------------------------------------------------------
+//  2. Livraison
+// ---------------------------------------------------------------------------
+/** Envoie un message à tous les appareils d'un utilisateur ; renvoie le nombre d'appareils atteints. */
+async function pushTo(base, subs, message, vapid, summary) {
+  const payload = JSON.stringify(message);
+  let delivered = 0;
+  for (const sub of subs) {
+    if (sub.gone) continue;
+    try {
+      const result = await sendPush({ subscription: sub, payload, vapid });
+      if (result.ok) delivered += 1;
+      else if (result.gone) { sub.gone = true; summary.removed += 1; await base.remove(`push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`).catch(() => {}); } else summary.errors.push(`push : HTTP ${result.status}`);
+    } catch (error) { summary.errors.push(`push : ${error.message}`); }
   }
+  return delivered;
+}
+
+async function deliver(base, vapid, uid, prefs, subs, { now, summary }) {
+  if (prefs.all_off) { summary.allOff += 1; return; }
+  const { date: today, hour } = parisNow(now);
+  if (inQuietHours(hour, prefs.quiet_start, prefs.quiet_end)) { summary.quiet += 1; return; }
+  const sentToday = (await base.select(`push_log?select=id&user_id=eq.${uid}&sent_at=gte.${encodeURIComponent(parisTime(today, 0).toISOString())}&sent_at=lte.${encodeURIComponent(now.toISOString())}`)).length;
+  if (sentToday >= MAX_PER_DAY) { summary.limited += 1; return; }
+
+  const cutoff = new Date(now.getTime() - PUSH_MAX_AGE_DAYS * 86400000).toISOString();
+  const pending = await base.select(`notifications?select=id,kind,ref,title,body,url,created_at&user_id=eq.${uid}&pushed_at=is.null&read_at=is.null&created_at=gte.${encodeURIComponent(cutoff)}&order=created_at.asc&limit=200`);
+  // canal « app » (seulement dans le centre) et types coupés : jamais poussés
+  const pushable = pending.filter((n) => { const p = typePref(prefs, n.kind); return p.on !== false && p.channel !== 'app'; });
+  const ready = pushable.filter((n) => isDue(n, typePref(prefs, n.kind), now, prefs.digest_hour));
+  if (!ready.length) return;
+  // dernier envoi permis aujourd'hui : il reprend aussi ce qui devait partir plus tard dans la journée
+  const endOfDay = new Date(parisTime(addDays(today, 1), 0).getTime() - 1);
+  const batch = sentToday === MAX_PER_DAY - 1 ? pushable.filter((n) => isDue(n, typePref(prefs, n.kind), endOfDay, prefs.digest_hour)) : ready;
+
+  // on réserve d'abord (pushed_at) : deux passages en même temps n'enverront pas deux fois la même chose
+  const claimed = await base.update(`notifications?id=${inList(batch.map((n) => n.id))}&pushed_at=is.null&read_at=is.null`, { pushed_at: now.toISOString() });
+  if (!claimed.length) return;
+  claimed.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
+  const message = compose(claimed);
+  const delivered = await pushTo(base, subs, message, vapid, summary);
+  if (!delivered) { // rien reçu : on rend les notifications au prochain passage
+    await base.update(`notifications?id=${inList(claimed.map((n) => n.id))}`, { pushed_at: null }).catch(() => {});
+    return;
+  }
+  await base.insert('push_log', [{ user_id: uid, sent_at: now.toISOString(), title: message.title, items: claimed.length }]);
+  summary.sent += 1;
+  summary.items += claimed.length;
+}
+
+// ---------------------------------------------------------------------------
+//  Notification test (un type précis, envoyée tout de suite)
+// ---------------------------------------------------------------------------
+const TEST_MESSAGES = {
+  series: { title: 'Nouvel épisode · Ta série', body: 'Notification test : S01E02 est sorti.', url: '#/prochainement' },
+  releases: { title: 'Sortie au cinéma', body: 'Notification test : « Ton film » sort aujourd’hui.', url: '#/a-voir' },
+  friends: { title: 'Nouvelle demande d’ami', body: 'Notification test : quelqu’un veut devenir ton ami.', url: '#/amis' },
+  recaps: { title: 'Ton récap est prêt', body: 'Notification test : ton mois en images.', url: '#/recaps' },
+  goals: { title: 'Objectif presque atteint', body: 'Notification test : plus que 3 jours pour ton objectif.', url: '#/objectifs' },
+  system: { title: 'MaCinéthèque', body: 'Notification test : tout fonctionne !', url: '#/reglages' },
+};
+
+async function sendTest(base, env, vapid, uid, kind, now) {
+  const summary = { ok: true, mode: 'test', kind, sent: 0, inApp: false, removed: 0, noDevice: 0, errors: [] };
+  const message = { ...TEST_MESSAGES[kind], tag: `test-${kind}` };
+  let prefs = DEFAULT_PREFS;
+  try { prefs = { ...DEFAULT_PREFS, ...((await base.select(`notification_prefs?select=*&user_id=eq.${uid}`))[0] || {}) }; } catch { /* migration pas collée : réglages par défaut */ }
+  if (typePref(prefs, kind).channel === 'app') { // « Seulement dans l'appli » : le test arrive dans le centre de notifications
+    try {
+      summary.inApp = !!await base.rpc('notify', { uid, kind, ref: `test:${now.getTime()}`, title: message.title, body: message.body, url: message.url });
+    } catch (error) { summary.errors.push(error.message); }
+    return summary;
+  }
+  const subs = (await base.select(`push_subscriptions?select=endpoint,p256dh,auth&user_id=eq.${uid}`)).filter((sub) => pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS));
+  if (!subs.length) { summary.noDevice = 1; return summary; }
+  if (await pushTo(base, subs, message, vapid, summary)) summary.sent = 1; // ne compte pas dans la limite (pas de push_log)
+  return summary;
 }
 
 // ---------------------------------------------------------------------------
 //  Point d'entrée
 // ---------------------------------------------------------------------------
-/** handler(req, env, { now }) — `now` ne sert qu'aux tests. */
-export default async function handler(req, env, { now = new Date() } = {}) {
+/**
+ * handler(req, env, { now, users }) — `now` (date simulée) et `users` (limiter
+ * le passage à ces comptes) ne servent qu'aux tests.
+ */
+export default async function handler(req, env, { now = new Date(), users = null } = {}) {
   env = await withDbSecrets(env); // CRON_SECRET et clés VAPID peuvent être rangés dans la base
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'POST seulement' }, 405);
@@ -230,19 +420,55 @@ export default async function handler(req, env, { now = new Date() } = {}) {
   }
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return json({ error: 'VAPID non configuré : clés VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY manquantes dans les secrets de la fonction' }, 503);
   const vapid = { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || env.SITE_URL || 'https://paulinmontane.github.io/macinetheque/' };
-
   const base = db(env);
-  const { date: today, hour } = parisNow(now);
-  const summary = { ok: true, mode: who.role === 'cron' ? 'cron' : 'test', users: 0, sent: 0, duplicates: 0, removed: 0, noDevice: 0, errors: [] };
-  const cache = new Map(); // épisodes TVMaze déjà lus pendant ce passage
 
   if (who.role === 'user') { // test : uniquement pour soi
-    await notifyUser(base, env, vapid, who.id, { test: true, today, hour, prefs: {}, cache, summary });
-    return json(summary);
+    let body = {};
+    try { body = await req.json(); } catch { body = {}; }
+    if (!body?.test) return json({ error: 'seule la notification test est permise' }, 400);
+    return json(await sendTest(base, env, vapid, who.id, KINDS.includes(body.kind) ? body.kind : 'system', now));
   }
-  const rows = await base.select('user_settings?select=user_id,prefs&prefs->notify=not.is.null&limit=5000');
-  for (const row of rows) {
-    try { await notifyUser(base, env, vapid, row.user_id, { test: false, today, hour, prefs: row.prefs || {}, cache, summary }); } catch (error) { summary.errors.push(`${row.user_id.slice(0, 8)} : ${error.message}`); }
+
+  const { date: today, hour } = parisNow(now);
+  const summary = { ok: true, mode: 'cron', scanned: 0, created: 0, users: 0, sent: 0, items: 0, quiet: 0, limited: 0, allOff: 0, removed: 0, noDevice: 0, errors: [] };
+  const only = Array.isArray(users) ? new Set(users) : null;
+  const keep = (uid) => !only || only.has(uid);
+
+  let prefRows;
+  try { prefRows = await base.select('notification_prefs?select=*&limit=10000'); } catch {
+    return json({ ...summary, ok: false, error: 'Table notification_prefs absente : colle d’abord supabase/migration_v5_social.sql dans Supabase.' }, 503);
   }
+  const prefsOf = new Map(prefRows.map((row) => [row.user_id, { ...DEFAULT_PREFS, ...row }]));
+  const prefs = (uid) => prefsOf.get(uid) || DEFAULT_PREFS;
+  const subsOf = new Map();
+  for (const sub of await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth&limit=10000')) {
+    if (!pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS) || !keep(sub.user_id)) continue; // seulement les vrais services de notification
+    subsOf.set(sub.user_id, [...(subsOf.get(sub.user_id) || []), sub]);
+  }
+
+  // 1. recherche quotidienne (à partir de 7 h) : qui a déjà été vu aujourd'hui est noté dans app_secrets (NOTIF_SCAN)
+  if (hour >= SCAN_HOUR) {
+    let scan = { day: today, done: [] };
+    try {
+      const saved = JSON.parse((await base.select('app_secrets?select=value&name=eq.NOTIF_SCAN'))[0]?.value || 'null');
+      if (saved?.day === today && Array.isArray(saved.done)) scan = saved;
+    } catch { /* état illisible : on recommence la journée (sans risque, notify() évite les doublons) */ }
+    const done = new Set(scan.done);
+    const todo = [...new Set([...prefsOf.keys(), ...subsOf.keys()])].filter((uid) => keep(uid) && !done.has(uid));
+    const cache = new Map(); // épisodes TVMaze déjà lus pendant ce passage
+    for (const uid of todo) {
+      try { await scanUser(base, uid, prefs(uid), { today, cache, summary }); } catch (error) { summary.errors.push(`${uid.slice(0, 8)} : ${error.message}`); }
+      done.add(uid);
+      summary.scanned += 1;
+      await base.upsert('app_secrets', [{ name: 'NOTIF_SCAN', value: JSON.stringify({ day: today, done: [...done] }) }]).catch(() => {});
+    }
+  }
+
+  // 2. livraison : seulement ceux qui ont un téléphone (ou un ordinateur) abonné
+  for (const [uid, subs] of subsOf) {
+    summary.users += 1;
+    try { await deliver(base, vapid, uid, prefs(uid), subs, { now, summary }); } catch (error) { summary.errors.push(`${uid.slice(0, 8)} : ${error.message}`); }
+  }
+  summary.noDevice = [...prefsOf.keys()].filter((uid) => keep(uid) && !subsOf.has(uid)).length;
   return json(summary);
 }

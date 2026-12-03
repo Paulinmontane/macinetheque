@@ -10,7 +10,7 @@
 import { sb } from './supabase.js';
 import { setRemoteCache } from './api/translate.js';
 import { todayISO } from './utils.js';
-import { summarizeRatings } from './stats/core.js';
+import { summarizeRatings, finishTransitions } from './stats/core.js';
 
 export { summarizeRatings }; // (le calcul est centralisé dans js/stats/core.js)
 
@@ -29,6 +29,10 @@ export const state = {
   v4: false,
   // Migration V5 (supabase/migration_v5.sql) : numérotation des séries, épisodes ajoutés à la main, animes, actualisation.
   v5: false,
+  // Migration V5 « social » (supabase/migration_v5_social.sql) : profil, confidentialité par ami, objectifs, notifications.
+  social: false,
+  goals: [], // mes objectifs (table goals)
+  notifyPrefs: null, // mes réglages de notifications (table notification_prefs), null = valeurs par défaut
   isAdmin: false,
   profile: null, // pseudo + choix de partage avec les amis (V4)
   prefs: {}, // objectif de l'année, notifications… (V4)
@@ -91,7 +95,7 @@ async function fetchAll(table, orderColumn) {
 
 /** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */
 async function readAll(user) {
-  const [items, ratings, watchlist, probe, probe3, probe4, probe5] = await Promise.all([
+  const [items, ratings, watchlist, probe, probe3, probe4, probe5, probeS] = await Promise.all([
     fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'),
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
@@ -115,12 +119,17 @@ async function readAll(user) {
       sb.from('items').select('numbering, custom_episodes, mal_id').limit(1),
       sb.rpc('my_data_version'),
     ]),
+    // … et celles de la V5 « social » (migration_v5_social.sql : objectifs, notifications) ?
+    Promise.all([
+      sb.from('goals').select('*').order('created_at'),
+      sb.from('notification_prefs').select('*').maybeSingle(),
+    ]),
   ]);
-  return { items, ratings, watchlist, probe, probe3, probe4, probe5 };
+  return { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS };
 }
 
 /** Range dans `state` ce que readAll a lu. */
-function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5 }) {
+function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS }) {
   state.items = new Map(items.map((item) => [item.id, item]));
   state.ratings = ratings;
   state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
@@ -135,6 +144,9 @@ function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5 
   state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
   state.v5 = state.v4 && probe5.every((result) => !result.error);
   state.dataVersion = state.v5 ? probe5[1].data : null;
+  state.social = state.v4 && probeS.every((result) => !result.error);
+  state.goals = state.social ? probeS[0].data || [] : [];
+  state.notifyPrefs = state.social ? probeS[1].data : null;
   state.syncedAt = Date.now();
 }
 
@@ -191,6 +203,9 @@ export function reset() {
   state.v3 = false;
   state.v4 = false;
   state.v5 = false;
+  state.social = false;
+  state.goals = [];
+  state.notifyPrefs = null;
   state.dataVersion = null;
   state.recaps = new Map();
   state.settings = null;
@@ -346,6 +361,47 @@ export const updateItem = serial(async (id, patch) => {
   return saved;
 });
 
+// ---------------------------------------------------------------------------
+//  V5 : « Film terminé ! », « Saison terminée ! », « Série terminée ! »
+//  Toutes les écritures qui marquent quelque chose comme vu (saveRating,
+//  markSeasonSeen, importViewings avec { celebrate: true }) comparent l'état
+//  de l'œuvre avant / après (calcul : finishTransitions, js/stats/core.js) :
+//    - écran de célébration (js/ui/celebrate.js) ;
+//    - fil d'activité pour mes amis (js/activity.js) : rated, started, season, finished.
+//  Jamais pendant un import (importViewings sans option, restauration d'une
+//  sauvegarde, page « Importer ») ni un changement de numérotation.
+// ---------------------------------------------------------------------------
+// Pages où les écritures viennent d'un import (Netflix / Prime Video, sauvegarde)
+const QUIET_PAGES = /^#\/(importer|compte)(?:[/?]|$)/;
+let quietDepth = 0;
+
+/** Exécute `fn` sans célébration ni fil d'activité (écritures en lot). */
+export async function quietly(fn) {
+  quietDepth += 1;
+  try { return await fn(); } finally { quietDepth -= 1; }
+}
+
+/** État d'une œuvre avant une écriture (ou null si on ne doit rien signaler). */
+function beforeFinish(item) {
+  if (!state.user || quietDepth > 0 || QUIET_PAGES.test(globalThis.location?.hash || '')) return null;
+  return ratingsOf(item.id);
+}
+
+/** Après l'écriture : célébration et fil d'activité si quelque chose vient de se terminer. */
+function afterFinish(item, before) {
+  if (!before) return;
+  const t = finishTransitions(item, before, ratingsOf(item.id));
+  if (!t.any) return;
+  // (chargés à la demande : ces modules dépendent eux-mêmes de store.js)
+  import('./activity.js').then(({ publishActivity }) => {
+    if (t.rated != null) publishActivity('rated', item, { rating: t.rated });
+    if (t.started) publishActivity('started', item);
+    for (const season of t.seasons) publishActivity('season', item, { season });
+    if (t.series) publishActivity('finished', item);
+  }).catch(() => {});
+  import('./ui/celebrate.js').then(({ celebrateFinish }) => celebrateFinish(item, t)).catch((error) => console.warn('[Célébration]', error?.message));
+}
+
 /**
  * Crée ou modifie une note. `target` = { season, episode } (vides pour l'œuvre).
  * `patch` peut contenir rating, comment, watched_on, runtime — chacun est
@@ -358,6 +414,7 @@ export const saveRating = serial(async (itemData, target, patch) => {
   const season = target?.season ?? null;
   const episode = target?.episode ?? null;
   const current = getRating(item.id, season, episode);
+  const before = beforeFinish(item);
   const row = {
     user_id: state.user.id,
     item_id: item.id,
@@ -382,6 +439,7 @@ export const saveRating = serial(async (itemData, target, patch) => {
     removedFromWatchlist = true;
   }
   emit();
+  afterFinish(item, before);
   return { item, rating: saved, removedFromWatchlist };
 });
 
@@ -402,6 +460,7 @@ export const deleteRating = serial(async (itemId, season = null, episode = null)
  */
 export const markSeasonSeen = serial(async (itemData, seasonNumber, episodes, date = todayISO()) => {
   const item = await ensureItemNow(itemData);
+  const before = beforeFinish(item);
   const rows = episodes
     .filter((ep) => !getRating(item.id, seasonNumber, ep.number))
     .map((ep) => ({
@@ -415,6 +474,7 @@ export const markSeasonSeen = serial(async (itemData, seasonNumber, episodes, da
     state.ratings = state.ratings.filter((row) => !ids.has(row.id)).concat(saved);
   }
   emit();
+  afterFinish(item, before);
   return { item, added: rows.length };
 });
 
@@ -455,9 +515,13 @@ const ensureItemNowSerial = serial(ensureItemNow);
  *   rows : [{ season, episode, watched_on, runtime }] (season/episode vides pour un film)
  * Ne touche jamais à une note, un commentaire ou une date déjà présents :
  * seule une date « inconnue » est complétée. Renvoie { item, added, dated }.
+ *   celebrate : vrai pour un marquage fait à la main (« J'ai vu les épisodes 1
+ *               à N ») : célébration et fil d'activité comme pour une note.
+ *               Faux par défaut : jamais pendant un vrai import.
  */
-export const importViewings = serial(async (itemData, rows) => {
+export const importViewings = serial(async (itemData, rows, { celebrate = false } = {}) => {
   const item = await ensureItemNow(itemData);
+  const before = celebrate ? beforeFinish(item) : null;
   const fresh = [];
   const toDate = [];
   for (const r of rows) {
@@ -480,6 +544,7 @@ export const importViewings = serial(async (itemData, rows) => {
   // un film vu sort de la liste « à voir »
   if (item.type === 'film' && state.watchlist.has(item.id)) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
+  afterFinish(item, before);
   return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: toDate.length };
 });
 

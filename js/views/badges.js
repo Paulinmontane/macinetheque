@@ -12,8 +12,10 @@ import { state, subscribe } from '../store.js';
 import { pageHeader } from '../ui/cards.js';
 import { logo } from '../ui/logo.js';
 import { computeBadges, goalProgress } from '../badges.js';
+import { queueOverlay } from '../ui/celebrate.js';
+import { goalsCard } from './goals.js';
+import { startGoals } from '../goals.js';
 
-const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // ---------------------------------------------------------------------------
 //  Médaille d'un badge
@@ -85,6 +87,8 @@ export function renderBadges(root) {
  *   link : ajoute un lien vers la page Badges
  */
 export function goalCard({ link = true } = {}) {
+  // V5 « social » : l'objectif de l'année devient un objectif comme les autres (page #/objectifs)
+  if (state.social) return goalsCard();
   const goal = goalProgress(state.prefs, state.items, state.ratings, todayISO());
   if (!goal) return null;
   const film = (n) => `${formatNumber(n)} film${n > 1 ? 's' : ''}`;
@@ -109,17 +113,21 @@ let popup = null;
 
 function closePopup(immediate = false) {
   if (!popup) return;
-  const { node, timer, onKey } = popup;
+  const { node, timer, onKey, done } = popup;
   popup = null;
+  done?.();
   clearTimeout(timer);
   document.removeEventListener('keydown', onKey);
   node.classList.remove('is-visible');
   if (immediate) node.remove(); else setTimeout(() => node.remove(), 250);
 }
 
-/** Affiche « Badge débloqué » avec la médaille ; plusieurs badges d'un coup → la liste. */
+/**
+ * Affiche « Badge débloqué » avec la médaille ; plusieurs badges d'un coup → la liste.
+ * Renvoie une promesse tenue quand l'écran est refermé.
+ */
 export function showBadges(list) {
-  if (!list.length) return;
+  if (!list.length) return Promise.resolve();
   closePopup(true);
   const [first, ...others] = list;
   const mark = svg('svg', { class: 'confirm__mark', viewBox: '0 0 52 52', 'aria-hidden': 'true' },
@@ -138,15 +146,13 @@ export function showBadges(list) {
   document.body.append(node);
   const onKey = (event) => { if (event.key === 'Escape' || event.key === 'Enter') closePopup(); };
   document.addEventListener('keydown', onKey);
-  popup = { node, onKey, timer: setTimeout(() => closePopup(), 250 + HOLD_MS) };
+  let done;
+  const closed = new Promise((resolve) => { done = () => setTimeout(resolve, 250); });
+  popup = { node, onKey, done, timer: setTimeout(() => closePopup(), 250 + HOLD_MS) };
   requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('is-visible')));
+  return closed;
 }
 
-/** Attend que l'écran « Note enregistrée » ait disparu, pour ne pas se superposer à lui. */
-async function afterConfirm() {
-  for (let i = 0; i < 40 && document.querySelector('.confirm'); i += 1) await new Promise((r) => setTimeout(r, 150));
-  if (reduced()) await new Promise((r) => setTimeout(r, 50));
-}
 
 // ---------------------------------------------------------------------------
 //  Surveillance : après chaque changement de données, y a-t-il un nouveau badge ?
@@ -177,7 +183,8 @@ export async function checkBadges({ silent = false } = {}) {
       { onConflict: 'user_id,badge', ignoreDuplicates: true });
     if (error) { console.warn('[Badges] non enregistrés :', error.message); return []; }
     for (const b of fresh) state.badges.set(b.id, b.date);
-    if (!silent) { await afterConfirm(); showBadges(fresh); }
+    // après « Note enregistrée » et une éventuelle célébration (« Série terminée ! ») : jamais l'un sur l'autre
+    if (!silent) queueOverlay(() => showBadges(fresh));
     return fresh;
   } finally {
     running = false;
@@ -187,6 +194,7 @@ export async function checkBadges({ silent = false } = {}) {
 
 /** À appeler une fois les données chargées : rattrapage silencieux, puis écoute des changements. */
 export function startBadges() {
+  startGoals(); // objectifs personnalisés (V5) : suivi de la progression, « objectif atteint »
   firstCheck = true;
   checkBadges({ silent: true }).catch((error) => console.warn('[Badges]', error.message)).finally(() => { firstCheck = false; });
   if (watching) return;

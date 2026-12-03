@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v7'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v8'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -31,6 +31,9 @@ const SHELL = [
   'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js',
   // saisons et numérotations, animes, actualisation automatique (V5)
   'js/numbering.js', 'js/anime.js', 'js/api/jikan.js', 'js/live.js', 'js/ui/pull.js',
+  // profil, confidentialité, fil d'activité, objectifs et défis, notifications (V5 social)
+  'css/goals.css', 'css/notifications.css', 'js/activity.js', 'js/goals.js', 'js/ui/celebrate.js',
+  'js/views/privacy.js', 'js/views/profile.js', 'js/views/goals.js', 'js/views/notify-settings.js', 'js/views/notifications.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer
@@ -85,18 +88,33 @@ self.addEventListener('push', (event) => {
   }));
 });
 
+/**
+ * Ouvre l'écran d'une notification (« #/amis », « #/recaps?ouvrir=… ») :
+ * dans la fenêtre du site déjà ouverte (mise au premier plan, puis la page
+ * change d'écran sans se recharger), sinon dans une nouvelle fenêtre.
+ */
+async function openFromNotification(url) {
+  const target = new URL(url || './', self.registration.scope).href; // l'adresse est relative au site
+  const hash = new URL(target).hash || '#/';
+  const page = (href) => href.split('#')[0];
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const mine = windows.filter((w) => w.url.startsWith(self.registration.scope));
+  const open = mine.find((w) => w.focused) || mine.find((w) => w.visibilityState === 'visible') || mine[0];
+  if (!open) return self.clients.openWindow(target);
+  await open.focus().catch(() => {});
+  if (page(open.url) === page(target)) {
+    // même page : elle change d'écran elle-même (message reçu par js/views/notifications.js) ;
+    // navigate() en plus, pour une page qui n'écouterait pas (même adresse : pas de rechargement)
+    open.postMessage({ type: 'macinetheque:ouvrir', url: hash });
+    if ('navigate' in open && open.url !== target) await open.navigate(target).catch(() => {});
+    return open;
+  }
+  // autre page du site (admin…) : on y charge la bonne adresse, ou une nouvelle fenêtre si impossible
+  return ('navigate' in open ? open.navigate(target).catch(() => null) : Promise.resolve(null))
+    .then((client) => client || self.clients.openWindow(target));
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  // l'adresse (« #/recaps?ouvrir=… ») est relative au site
-  const target = new URL(event.notification.data?.url || './', self.registration.scope).href;
-  event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const open = windows.find((w) => w.url.startsWith(self.registration.scope));
-    if (open) {
-      await open.focus();
-      if ('navigate' in open && open.url !== target) await open.navigate(target).catch(() => {});
-      return;
-    }
-    await self.clients.openWindow(target);
-  })());
+  event.waitUntil(openFromNotification(event.notification.data?.url));
 });

@@ -1,0 +1,1076 @@
+-- ============================================================================
+--  MaCinéthèque — V5, mission 2 : profil, confidentialité par ami, fil
+--  d'activité, objectifs et défis, notifications refaites.
+-- ============================================================================
+--  À coller APRÈS supabase/migration_v5.sql (mission 1).
+--  SQL Editor → Create a new snippet → coller tout ce fichier → Run.
+--  Rejouable sans risque : rien n'est supprimé, tes notes ne sont pas touchées.
+--
+--  Principe de confidentialité (garanti ICI, par la base, pas par le site) :
+--    - 9 catégories : notes, comments, watchlist, stats, progress (séries en
+--      cours), recent (derniers visionnages), goals, lists, activity ;
+--    - « réglage commun » = colonnes share_* de profiles (tout privé par défaut) ;
+--    - pour CHAQUE ami, un choix dans friend_shares : tant qu'il n'existe pas,
+--      cet ami ne voit RIEN ; shares vide = « comme le réglage commun » ;
+--      shares rempli = exception pour cet ami ;
+--    - un abonné (« suivre ») voit le réglage commun, seulement si la personne
+--      a activé « On peut me suivre » (coupé par défaut) ;
+--    - un blocage, dans un sens ou dans l'autre, coupe tout.
+--  Les données des autres ne se lisent que par les fonctions ci-dessous, qui
+--  appliquent ces règles (security definer + vérifications).
+-- ============================================================================
+
+
+-- ----------------------------------------------------------------------------
+-- 1. Profil : nouvelles catégories, recherche par pseudo, abonnés, favoris
+-- ----------------------------------------------------------------------------
+alter table public.profiles add column if not exists share_progress boolean not null default false;
+alter table public.profiles add column if not exists share_recent   boolean not null default false;
+alter table public.profiles add column if not exists share_goals    boolean not null default false;
+alter table public.profiles add column if not exists share_lists    boolean not null default false;
+alter table public.profiles add column if not exists share_activity boolean not null default false;
+alter table public.profiles add column if not exists discoverable   boolean not null default true;   -- « Me trouver par mon pseudo »
+alter table public.profiles add column if not exists allow_follow   boolean not null default false;  -- « On peut me suivre »
+-- favoris épinglés : { "source": "…", "source_id": "…", "type": "film", "title": "…", "year": 2010, "poster_url": "…" }
+alter table public.profiles add column if not exists fav_film  jsonb;
+alter table public.profiles add column if not exists fav_serie jsonb;
+alter table public.profiles drop constraint if exists profiles_fav_check;
+alter table public.profiles add constraint profiles_fav_check check (
+  (fav_film  is null or (jsonb_typeof(fav_film)  = 'object' and pg_column_size(fav_film)  <= 2000)) and
+  (fav_serie is null or (jsonb_typeof(fav_serie) = 'object' and pg_column_size(fav_serie) <= 2000)));
+
+-- Choix de partage pour chaque ami (fait à chaque nouvel ami).
+create table if not exists public.friend_shares (
+  owner      uuid not null references auth.users (id) on delete cascade,
+  friend     uuid not null references auth.users (id) on delete cascade,
+  shares     jsonb check (shares is null or (jsonb_typeof(shares) = 'object' and pg_column_size(shares) <= 1000)),
+  chosen_at  timestamptz not null default now(),
+  primary key (owner, friend),
+  check (owner <> friend)
+);
+comment on table public.friend_shares is
+  'Ce que chaque utilisateur montre à chacun de ses amis. Pas de ligne = rien de visible (choix pas encore fait). shares vide = réglage commun.';
+
+-- Abonnements (suivre sans être ami) et blocages.
+create table if not exists public.follows (
+  follower    uuid not null references auth.users (id) on delete cascade,
+  followee    uuid not null references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (follower, followee),
+  check (follower <> followee)
+);
+create table if not exists public.blocks (
+  blocker     uuid not null references auth.users (id) on delete cascade,
+  blocked     uuid not null references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+-- compteur anti-abus (recherche de pseudos) : lu et écrit seulement par les fonctions
+create table if not exists public.rate_limits (
+  user_id       uuid not null references auth.users (id) on delete cascade,
+  bucket        text not null,
+  window_start  timestamptz not null default now(),
+  hits          integer not null default 0,
+  primary key (user_id, bucket)
+);
+
+alter table public.friend_shares enable row level security;
+alter table public.follows       enable row level security;
+alter table public.blocks        enable row level security;
+alter table public.rate_limits   enable row level security;   -- aucune règle : personne n'y accède directement
+grant select, insert, update, delete on public.friend_shares to authenticated;
+grant select, insert, delete on public.follows to authenticated;
+grant select, insert, delete on public.blocks to authenticated;
+
+drop policy if exists "partages : les miens" on public.friend_shares;
+create policy "partages : les miens" on public.friend_shares for all to authenticated
+  using ((select auth.uid()) = owner)
+  with check ((select auth.uid()) = owner and public.are_friends(owner, friend));
+
+drop policy if exists "blocages : les miens" on public.blocks;
+create policy "blocages : les miens" on public.blocks for all to authenticated
+  using ((select auth.uid()) = blocker) with check ((select auth.uid()) = blocker);
+
+/** Vrai si l'un a bloqué l'autre. */
+create or replace function public.is_blocked(a uuid, b uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.blocks where (blocker = a and blocked = b) or (blocker = b and blocked = a))
+$$;
+revoke all on function public.is_blocked(uuid, uuid) from public, anon;
+grant execute on function public.is_blocked(uuid, uuid) to authenticated;
+
+/** Compte suspendu (mission 3 : bannissement) : invisible pour les autres. */
+create or replace function public.is_banned(uid uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from auth.users where id = uid and banned_until is not null and banned_until > now())
+$$;
+revoke all on function public.is_banned(uuid) from public, anon, authenticated;
+
+/** Cette personne accepte-t-elle des abonnés ? (lu sans passer par les règles de profiles) */
+create or replace function public.accepts_followers(uid uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles p where p.user_id = uid and p.allow_follow)
+$$;
+revoke all on function public.accepts_followers(uuid) from public, anon;
+grant execute on function public.accepts_followers(uuid) to authenticated;
+
+drop policy if exists "abonnements : voir les miens" on public.follows;
+create policy "abonnements : voir les miens" on public.follows for select to authenticated
+  using ((select auth.uid()) in (follower, followee));
+drop policy if exists "abonnements : suivre" on public.follows;
+create policy "abonnements : suivre" on public.follows for insert to authenticated
+  with check ((select auth.uid()) = follower
+    and public.accepts_followers(followee)
+    and not public.is_blocked(follower, followee));
+drop policy if exists "abonnements : arrêter" on public.follows;
+create policy "abonnements : arrêter" on public.follows for delete to authenticated
+  using ((select auth.uid()) in (follower, followee));   -- je peux aussi retirer un abonné
+
+/** Bloquer coupe l'amitié, les demandes et les abonnements dans les deux sens. */
+create or replace function public.after_block() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.friendships where (requester = new.blocker and addressee = new.blocked) or (requester = new.blocked and addressee = new.blocker);
+  delete from public.follows where (follower = new.blocker and followee = new.blocked) or (follower = new.blocked and followee = new.blocker);
+  delete from public.friend_shares where (owner = new.blocker and friend = new.blocked) or (owner = new.blocked and friend = new.blocker);
+  return new;
+end $$;
+drop trigger if exists blocks_cleanup on public.blocks;
+create trigger blocks_cleanup after insert on public.blocks for each row execute function public.after_block();
+
+/** Une amitié retirée : les choix de partage liés disparaissent aussi. */
+create or replace function public.after_unfriend() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.friend_shares where (owner = old.requester and friend = old.addressee) or (owner = old.addressee and friend = old.requester);
+  return old;
+end $$;
+drop trigger if exists friendships_cleanup on public.friendships;
+create trigger friendships_cleanup after delete on public.friendships for each row execute function public.after_unfriend();
+
+-- Les amis déjà là avant cette version gardent ce qu'ils voyaient (réglage commun).
+insert into public.friend_shares (owner, friend, shares)
+select f.requester, f.addressee, null from public.friendships f where f.status = 'accepted'
+on conflict do nothing;
+insert into public.friend_shares (owner, friend, shares)
+select f.addressee, f.requester, null from public.friendships f where f.status = 'accepted'
+on conflict do nothing;
+
+
+-- ----------------------------------------------------------------------------
+-- 2. Qui voit quoi
+-- ----------------------------------------------------------------------------
+/** Réglage commun d'un utilisateur (9 catégories). */
+create or replace function public.default_shares(owner uuid) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+  select coalesce((select jsonb_build_object(
+    'notes', p.share_notes, 'comments', p.share_comments, 'watchlist', p.share_watchlist, 'stats', p.share_stats,
+    'progress', p.share_progress, 'recent', p.share_recent, 'goals', p.share_goals, 'lists', p.share_lists, 'activity', p.share_activity)
+    from public.profiles p where p.user_id = owner), '{}'::jsonb)
+$$;
+revoke all on function public.default_shares(uuid) from public, anon, authenticated;
+
+/** Les 9 catégories à « vrai » ou à « faux ». */
+create or replace function public.all_shares(value boolean) returns jsonb
+  language sql immutable set search_path = '' as $$
+  select jsonb_build_object('notes', value, 'comments', value, 'watchlist', value, 'stats', value,
+    'progress', value, 'recent', value, 'goals', value, 'lists', value, 'activity', value)
+$$;
+
+/** Ce que `viewer` peut voir de `owner` (9 catégories). */
+create or replace function public.effective_shares(owner uuid, viewer uuid) returns jsonb
+  language plpgsql stable security definer set search_path = '' as $$
+declare fs public.friend_shares; base jsonb;
+begin
+  if owner is null or viewer is null then return public.all_shares(false); end if;
+  if owner = viewer then return public.all_shares(true); end if;
+  if public.is_banned(owner) or public.is_blocked(owner, viewer) then return public.all_shares(false); end if;
+  if public.are_friends(owner, viewer) then
+    select * into fs from public.friend_shares where friend_shares.owner = effective_shares.owner and friend = viewer;
+    if not found then return public.all_shares(false); end if;   -- pas encore choisi : rien
+    base := public.all_shares(false) || coalesce(fs.shares, public.default_shares(owner));
+    return base;
+  end if;
+  if exists (select 1 from public.follows f join public.profiles p on p.user_id = f.followee
+             where f.follower = viewer and f.followee = owner and p.allow_follow) then
+    return public.all_shares(false) || public.default_shares(owner);
+  end if;
+  return public.all_shares(false);
+end $$;
+revoke all on function public.effective_shares(uuid, uuid) from public, anon, authenticated;
+
+create or replace function public.can_see(owner uuid, viewer uuid, category text) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select coalesce((public.effective_shares(owner, viewer) ->> category)::boolean, false)
+$$;
+revoke all on function public.can_see(uuid, uuid, text) from public, anon;
+grant execute on function public.can_see(uuid, uuid, text) to authenticated;
+
+/** Amis acceptés pour qui je n'ai pas encore choisi ce qu'ils voient (écran plein écran). */
+create or replace function public.my_pending_privacy() returns table (user_id uuid, pseudo text)
+  language sql stable security definer set search_path = '' as $$
+  select o.other, p.pseudo
+  from (select case when f.requester = auth.uid() then f.addressee else f.requester end as other
+        from public.friendships f where f.status = 'accepted' and auth.uid() in (f.requester, f.addressee)) o
+  left join public.profiles p on p.user_id = o.other
+  where not exists (select 1 from public.friend_shares s where s.owner = auth.uid() and s.friend = o.other)
+$$;
+revoke all on function public.my_pending_privacy() from public, anon;
+grant execute on function public.my_pending_privacy() to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 3. Recherche de pseudos (ajout d'amis)
+-- ----------------------------------------------------------------------------
+--   Dès 2 caractères, 10 résultats au plus, 40 recherches par minute au plus.
+--   Ne renvoie QUE le pseudo (jamais l'email). Amis d'amis en premier.
+create or replace function public.search_pseudos(q text)
+returns table (user_id uuid, pseudo text, mutual integer, state text)
+  language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare me uuid := auth.uid(); needle text := lower(trim(coalesce(q, ''))); rl public.rate_limits;
+begin
+  if me is null then raise exception 'Connexion nécessaire'; end if;
+  if length(needle) < 2 or length(needle) > 24 then return; end if;
+  -- limite de fréquence : 40 recherches par minute
+  insert into public.rate_limits as r (user_id, bucket, window_start, hits) values (me, 'pseudo', now(), 1)
+  on conflict (user_id, bucket) do update
+    set hits = case when r.window_start < now() - interval '1 minute' then 1 else r.hits + 1 end,
+        window_start = case when r.window_start < now() - interval '1 minute' then now() else r.window_start end
+  returning * into rl;
+  if rl.hits > 40 then raise exception 'Trop de recherches : attends une minute.'; end if;
+  needle := replace(replace(replace(needle, '\', '\\'), '%', '\%'), '_', '\_');
+
+  return query
+  with mine as (   -- mes amis
+    select case when f.requester = me then f.addressee else f.requester end as id
+    from public.friendships f where f.status = 'accepted' and me in (f.requester, f.addressee)
+  ), candidates as (
+    select p.user_id, p.pseudo from public.profiles p
+    where p.user_id <> me and p.pseudo is not null
+      and lower(p.pseudo) like '%' || needle || '%'
+      and (p.discoverable or exists (select 1 from mine where mine.id = p.user_id))
+      and not public.is_blocked(me, p.user_id)
+      and not public.is_banned(p.user_id)
+  )
+  select c.user_id, c.pseudo,
+    (select count(*)::integer from public.friendships f2
+      where f2.status = 'accepted' and c.user_id in (f2.requester, f2.addressee)
+        and (case when f2.requester = c.user_id then f2.addressee else f2.requester end) in (select id from mine)) as mutual,
+    case
+      when exists (select 1 from mine where mine.id = c.user_id) then 'ami'
+      when exists (select 1 from public.friendships f3 where f3.requester = me and f3.addressee = c.user_id) then 'envoyee'
+      when exists (select 1 from public.friendships f4 where f4.requester = c.user_id and f4.addressee = me) then 'recue'
+      else null end as state
+  from candidates c
+  order by mutual desc, (lower(c.pseudo) like needle || '%') desc, length(c.pseudo), lower(c.pseudo)
+  limit 10;
+end $$;
+revoke all on function public.search_pseudos(text) from public, anon;
+grant execute on function public.search_pseudos(text) to authenticated;
+
+/** Demande d'ami par pseudo : comme avant, mais refusée en silence si blocage ou compte suspendu. */
+create or replace function public.friend_request(target_pseudo text) returns text
+  language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); target uuid;
+begin
+  if me is null then raise exception 'Connexion nécessaire'; end if;
+  select user_id into target from public.profiles where lower(pseudo) = lower(trim(target_pseudo));
+  if target is null or public.is_blocked(me, target) or public.is_banned(target) then return 'introuvable'; end if;
+  if target = me then return 'soi-meme'; end if;
+  if public.are_friends(me, target) then return 'deja-amis'; end if;
+  -- l'autre m'avait déjà demandé : on accepte directement
+  if exists (select 1 from public.friendships where requester = target and addressee = me) then
+    update public.friendships set status = 'accepted' where requester = target and addressee = me;
+    return 'acceptee';
+  end if;
+  if (select count(*) from public.friendships where requester = me and status = 'pending') >= 50 then return 'trop'; end if;
+  insert into public.friendships (requester, addressee) values (me, target) on conflict do nothing;
+  return 'envoyee';
+end $$;
+revoke all on function public.friend_request(text) from public, anon;
+grant execute on function public.friend_request(text) to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 4. Fil d'activité, réactions, commentaires
+-- ----------------------------------------------------------------------------
+--   Écrit par le site de chacun pour lui-même (jamais pendant un import) :
+--   rated (a noté), started (a commencé), finished (a terminé une série),
+--   season (a terminé une saison), goal (a atteint un objectif).
+create table if not exists public.activity (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  kind        text not null check (kind in ('rated', 'started', 'finished', 'season', 'goal')),
+  source      text check (source is null or length(source) <= 20),
+  source_id   text check (source_id is null or length(source_id) <= 100),
+  type        text check (type is null or type in ('film', 'serie')),
+  title       text check (title is null or length(title) <= 300),
+  poster_url  text check (poster_url is null or length(poster_url) <= 1000),
+  season      integer,
+  rating      smallint check (rating is null or rating between 1 and 5),
+  detail      text check (detail is null or length(detail) <= 300),
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists activity_once on public.activity
+  (user_id, kind, coalesce(source, ''), coalesce(source_id, ''), coalesce(season, -1), coalesce(detail, ''));
+create index if not exists activity_recent on public.activity (user_id, created_at desc);
+
+create table if not exists public.activity_reactions (
+  activity_id  bigint not null references public.activity (id) on delete cascade,
+  user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  emoji        text not null check (emoji in ('❤️', '🔥', '😂', '😮', '👏', '🍿')),
+  created_at   timestamptz not null default now(),
+  primary key (activity_id, user_id)
+);
+create table if not exists public.activity_comments (
+  id           bigint generated always as identity primary key,
+  activity_id  bigint not null references public.activity (id) on delete cascade,
+  user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  body         text not null check (length(trim(body)) between 1 and 500),
+  created_at   timestamptz not null default now()
+);
+create index if not exists activity_comments_by on public.activity_comments (activity_id, created_at);
+
+alter table public.activity           enable row level security;
+alter table public.activity_reactions enable row level security;
+alter table public.activity_comments  enable row level security;
+grant select, insert, delete on public.activity to authenticated;
+grant select, insert, update, delete on public.activity_reactions to authenticated;
+grant select, insert, delete on public.activity_comments to authenticated;
+
+/** Puis-je voir cette activité ? (la mienne, ou celle d'un ami / d'une personne suivie qui partage son activité) */
+create or replace function public.can_see_activity(aid bigint) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.activity a where a.id = aid
+    and (a.user_id = auth.uid() or public.can_see(a.user_id, auth.uid(), 'activity')))
+$$;
+revoke all on function public.can_see_activity(bigint) from public, anon;
+grant execute on function public.can_see_activity(bigint) to authenticated;
+
+drop policy if exists "activité : voir" on public.activity;
+create policy "activité : voir" on public.activity for select to authenticated
+  using ((select auth.uid()) = user_id or public.can_see(user_id, (select auth.uid()), 'activity'));
+drop policy if exists "activité : écrire la sienne" on public.activity;
+create policy "activité : écrire la sienne" on public.activity for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "activité : effacer la sienne" on public.activity;
+create policy "activité : effacer la sienne" on public.activity for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "réactions : voir" on public.activity_reactions;
+create policy "réactions : voir" on public.activity_reactions for select to authenticated
+  using (public.can_see_activity(activity_id));
+drop policy if exists "réactions : la mienne" on public.activity_reactions;
+create policy "réactions : la mienne" on public.activity_reactions for insert to authenticated
+  with check ((select auth.uid()) = user_id and public.can_see_activity(activity_id));
+drop policy if exists "réactions : changer la mienne" on public.activity_reactions;
+create policy "réactions : changer la mienne" on public.activity_reactions for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id and public.can_see_activity(activity_id));
+drop policy if exists "réactions : retirer la mienne" on public.activity_reactions;
+create policy "réactions : retirer la mienne" on public.activity_reactions for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "commentaires : voir" on public.activity_comments;
+create policy "commentaires : voir" on public.activity_comments for select to authenticated
+  using (public.can_see_activity(activity_id));
+drop policy if exists "commentaires : écrire" on public.activity_comments;
+create policy "commentaires : écrire" on public.activity_comments for insert to authenticated
+  with check ((select auth.uid()) = user_id and public.can_see_activity(activity_id));
+drop policy if exists "commentaires : effacer" on public.activity_comments;
+create policy "commentaires : effacer" on public.activity_comments for delete to authenticated
+  using ((select auth.uid()) = user_id
+         or exists (select 1 from public.activity a where a.id = activity_id and a.user_id = (select auth.uid())));
+
+/**
+ * Fil des amis (et des personnes suivies) : 30 derniers jours, 60 au plus,
+ * avec réactions et nombre de commentaires.
+ */
+create or replace function public.friends_feed(before timestamptz default null)
+returns table (id bigint, user_id uuid, pseudo text, kind text, source text, source_id text, type text, title text,
+               poster_url text, season integer, rating smallint, detail text, created_at timestamptz,
+               reactions jsonb, my_reaction text, comments integer)
+  language sql stable security definer set search_path = '' as $$
+  with people as (
+    select distinct x.id from (
+      select case when f.requester = auth.uid() then f.addressee else f.requester end as id
+        from public.friendships f where f.status = 'accepted' and auth.uid() in (f.requester, f.addressee)
+      union select fo.followee from public.follows fo where fo.follower = auth.uid()) x
+    where public.can_see(x.id, auth.uid(), 'activity')
+  )
+  select a.id, a.user_id, p.pseudo, a.kind, a.source, a.source_id, a.type, a.title, a.poster_url, a.season,
+    case when public.can_see(a.user_id, auth.uid(), 'notes') then a.rating end, a.detail, a.created_at,
+    coalesce((select jsonb_object_agg(r.emoji, r.n) from (select emoji, count(*) n from public.activity_reactions where activity_id = a.id group by emoji) r), '{}'::jsonb),
+    (select r.emoji from public.activity_reactions r where r.activity_id = a.id and r.user_id = auth.uid()),
+    (select count(*)::integer from public.activity_comments c where c.activity_id = a.id)
+  from public.activity a
+  join people on people.id = a.user_id
+  left join public.profiles p on p.user_id = a.user_id
+  where a.created_at > now() - interval '30 days' and (before is null or a.created_at < before)
+  order by a.created_at desc
+  limit 60
+$$;
+revoke all on function public.friends_feed(timestamptz) from public, anon;
+grant execute on function public.friends_feed(timestamptz) to authenticated;
+
+/** Commentaires d'une activité (avec les pseudos). */
+create or replace function public.activity_thread(aid bigint)
+returns table (id bigint, user_id uuid, pseudo text, body text, created_at timestamptz, mine boolean)
+  language sql stable security definer set search_path = '' as $$
+  select c.id, c.user_id, p.pseudo, c.body, c.created_at, c.user_id = auth.uid()
+  from public.activity_comments c left join public.profiles p on p.user_id = c.user_id
+  where c.activity_id = aid and public.can_see_activity(aid)
+  order by c.created_at
+  limit 200
+$$;
+revoke all on function public.activity_thread(bigint) from public, anon;
+grant execute on function public.activity_thread(bigint) to authenticated;
+
+-- Anciennes fonctions de la V4 : elles suivent maintenant les choix par ami.
+create or replace function public.friends_ratings(work_source text, work_id text) returns table (pseudo text, rating smallint, comment text, watched_on date)
+  language sql stable security definer set search_path = '' as $$
+  select p.pseudo, r.rating, case when public.can_see(i.user_id, auth.uid(), 'comments') then r.comment end, r.watched_on
+  from public.items i
+  join public.ratings r on r.item_id = i.id and r.season is null and r.episode is null and r.rating is not null
+  join public.profiles p on p.user_id = i.user_id
+  where i.source = work_source and i.source_id = work_id
+    and i.user_id <> auth.uid() and public.are_friends(auth.uid(), i.user_id)
+    and public.can_see(i.user_id, auth.uid(), 'notes')
+$$;
+revoke all on function public.friends_ratings(text, text) from public, anon;
+grant execute on function public.friends_ratings(text, text) to authenticated;
+
+create or replace function public.friends_activity() returns table (pseudo text, title text, type text, source text, source_id text, poster_url text, rating smallint, season integer, updated_at timestamptz)
+  language sql stable security definer set search_path = '' as $$
+  select p.pseudo, i.title, i.type, i.source, i.source_id, i.poster_url, r.rating, r.season, r.updated_at
+  from public.ratings r
+  join public.items i on i.id = r.item_id
+  join public.profiles p on p.user_id = r.user_id
+  where r.user_id <> auth.uid() and public.are_friends(auth.uid(), r.user_id)
+    and public.can_see(r.user_id, auth.uid(), 'notes')
+    and r.rating is not null and r.episode is null and r.updated_at > now() - interval '30 days'
+  order by r.updated_at desc limit 40
+$$;
+revoke all on function public.friends_activity() from public, anon;
+grant execute on function public.friends_activity() to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 5. Objectifs personnalisés et défis entre amis
+-- ----------------------------------------------------------------------------
+--   kind   : films, series (terminées), episodes, minutes, genre (œuvres d'un genre)
+--   period : day, week, month, year
+--   progress : dernier état calculé par le site (js/stats/core.js), pour le
+--              profil vu par un ami et le rappel « plus que 3 jours » :
+--              { "period": "2026-12", "done": 7, "target": 10, "streak": 3, "at": "…" }
+create table if not exists public.goals (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  kind         text not null check (kind in ('films', 'series', 'episodes', 'minutes', 'genre')),
+  genre        text check (genre is null or length(genre) <= 60),
+  period       text not null check (period in ('day', 'week', 'month', 'year')),
+  target       integer not null check (target between 1 and 100000),
+  title        text check (title is null or length(title) <= 80),
+  visible      boolean not null default false,          -- visible par mes amis (si « objectifs » est partagé)
+  progress     jsonb check (progress is null or pg_column_size(progress) <= 2000),
+  created_at   timestamptz not null default now(),
+  archived_at  timestamptz,
+  check (kind <> 'genre' or genre is not null)
+);
+create index if not exists goals_by_user on public.goals (user_id);
+alter table public.goals enable row level security;
+grant select, insert, update, delete on public.goals to authenticated;
+drop policy if exists "objectifs : les miens" on public.goals;
+create policy "objectifs : les miens" on public.goals for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+create table if not exists public.challenges (
+  id          uuid primary key default gen_random_uuid(),
+  owner       uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  title       text not null check (length(title) between 1 and 80),
+  kind        text not null check (kind in ('films', 'series', 'episodes', 'minutes', 'genre')),
+  genre       text check (genre is null or length(genre) <= 60),
+  starts_on   date not null,
+  ends_on     date not null,
+  created_at  timestamptz not null default now(),
+  check (ends_on >= starts_on and ends_on - starts_on <= 366)
+);
+create table if not exists public.challenge_members (
+  challenge_id  uuid not null references public.challenges (id) on delete cascade,
+  user_id       uuid not null references auth.users (id) on delete cascade,
+  status        text not null default 'invited' check (status in ('invited', 'joined')),
+  score         integer not null default 0 check (score >= 0),
+  score_at      timestamptz,
+  primary key (challenge_id, user_id)
+);
+alter table public.challenges        enable row level security;
+alter table public.challenge_members enable row level security;
+grant select, insert, update, delete on public.challenges to authenticated;
+grant select, insert, update, delete on public.challenge_members to authenticated;
+
+create or replace function public.in_challenge(cid uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.challenge_members m where m.challenge_id = cid and m.user_id = auth.uid())
+      or exists (select 1 from public.challenges c where c.id = cid and c.owner = auth.uid())
+$$;
+revoke all on function public.in_challenge(uuid) from public, anon;
+grant execute on function public.in_challenge(uuid) to authenticated;
+
+drop policy if exists "défis : voir" on public.challenges;
+create policy "défis : voir" on public.challenges for select to authenticated using ((select auth.uid()) = owner or public.in_challenge(id));
+drop policy if exists "défis : créer" on public.challenges;
+create policy "défis : créer" on public.challenges for insert to authenticated with check ((select auth.uid()) = owner);
+drop policy if exists "défis : modifier" on public.challenges;
+create policy "défis : modifier" on public.challenges for update to authenticated using ((select auth.uid()) = owner) with check ((select auth.uid()) = owner);
+drop policy if exists "défis : supprimer" on public.challenges;
+create policy "défis : supprimer" on public.challenges for delete to authenticated using ((select auth.uid()) = owner);
+
+drop policy if exists "participants : voir" on public.challenge_members;
+create policy "participants : voir" on public.challenge_members for select to authenticated using (public.in_challenge(challenge_id));
+-- le créateur s'inscrit lui-même et invite seulement ses amis
+drop policy if exists "participants : inviter" on public.challenge_members;
+create policy "participants : inviter" on public.challenge_members for insert to authenticated
+  with check (exists (select 1 from public.challenges c where c.id = challenge_id and c.owner = (select auth.uid()))
+    and (user_id = (select auth.uid()) or public.are_friends((select auth.uid()), user_id)));
+-- chacun ne change que SA ligne (accepter, son score)
+drop policy if exists "participants : ma ligne" on public.challenge_members;
+create policy "participants : ma ligne" on public.challenge_members for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "participants : quitter" on public.challenge_members;
+create policy "participants : quitter" on public.challenge_members for delete to authenticated
+  using ((select auth.uid()) = user_id
+         or exists (select 1 from public.challenges c where c.id = challenge_id and c.owner = (select auth.uid())));
+
+/** Mes défis, avec le classement (pseudos et scores). */
+create or replace function public.my_challenges()
+returns table (id uuid, owner uuid, title text, kind text, genre text, starts_on date, ends_on date, my_status text, members jsonb)
+  language sql stable security definer set search_path = '' as $$
+  select c.id, c.owner, c.title, c.kind, c.genre, c.starts_on, c.ends_on,
+    (select m.status from public.challenge_members m where m.challenge_id = c.id and m.user_id = auth.uid()),
+    coalesce((select jsonb_agg(jsonb_build_object('user_id', m.user_id, 'pseudo', p.pseudo, 'status', m.status, 'score', m.score, 'score_at', m.score_at)
+                               order by m.score desc, p.pseudo)
+      from public.challenge_members m left join public.profiles p on p.user_id = m.user_id where m.challenge_id = c.id), '[]'::jsonb)
+  from public.challenges c
+  where public.in_challenge(c.id) and c.ends_on > current_date - 60
+  order by c.ends_on desc
+$$;
+revoke all on function public.my_challenges() from public, anon;
+grant execute on function public.my_challenges() to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 6. Profil complet et vue détaillée d'une œuvre chez un ami
+-- ----------------------------------------------------------------------------
+/** Séries d'un utilisateur avec leur avancement (saison → [épisodes connus, épisodes vus]). */
+create or replace function public.series_progress(uid uuid)
+returns table (source text, source_id text, title text, year integer, poster_url text, status text,
+               seasons jsonb, last_season integer, last_episode integer, touched date, finished boolean)
+  language sql stable security definer set search_path = '' as $$
+  with seen as (
+    select r.item_id, r.season, count(*) as n, max(r.episode) as last_ep,
+           max(coalesce(r.watched_on, r.created_at::date)) as touched
+    from public.ratings r
+    where r.user_id = uid and r.episode is not null and r.season > 0
+    group by r.item_id, r.season
+  ), per_item as (
+    select s.item_id, max(s.season) as last_season, max(s.touched) as touched,
+           jsonb_object_agg(s.season::text, s.n) as seen
+    from seen s group by s.item_id
+  )
+  select i.source, i.source_id, i.title, i.year, i.poster_url, i.status,
+    coalesce((select jsonb_object_agg(m.key, jsonb_build_array(jsonb_array_length(m.value), coalesce((pi.seen ->> m.key)::int, 0)))
+              from jsonb_each(case when jsonb_typeof(i.seasons_meta) = 'object' then i.seasons_meta else '{}'::jsonb end) m
+              where m.key ~ '^[0-9]+$' and m.key::int > 0 and jsonb_typeof(m.value) = 'array'), '{}'::jsonb),
+    pi.last_season,
+    (select s.last_ep from seen s where s.item_id = i.id and s.season = pi.last_season),
+    pi.touched,
+    -- terminée : toutes les saisons connues entièrement vues
+    coalesce((select bool_and(coalesce((pi.seen ->> m.key)::int, 0) >= jsonb_array_length(m.value))
+              from jsonb_each(case when jsonb_typeof(i.seasons_meta) = 'object' then i.seasons_meta else '{}'::jsonb end) m
+              where m.key ~ '^[0-9]+$' and m.key::int > 0 and jsonb_typeof(m.value) = 'array'), false)
+  from per_item pi join public.items i on i.id = pi.item_id
+  where i.user_id = uid and i.type = 'serie'
+  order by pi.touched desc nulls last
+  limit 80
+$$;
+revoke all on function public.series_progress(uuid) from public, anon, authenticated;
+
+/**
+ * Le profil de `target` tel que je peux le voir.
+ *   as_viewer (aperçu, seulement pour MON profil) :
+ *     null → ce que je vois moi-même (tout) ;
+ *     '00000000-0000-0000-0000-000000000000' → un ami qui suit le réglage commun ;
+ *     <id d'un ami> → ce que voit cet ami précis.
+ */
+create or replace function public.profile_view(target uuid, as_viewer uuid default null) returns jsonb
+  language plpgsql stable security definer set search_path = '' as $$
+#variable_conflict use_variable
+declare
+  me uuid := auth.uid(); p public.profiles; sh jsonb; rel text; out jsonb; preview boolean := as_viewer is not null;
+  default_viewer constant uuid := '00000000-0000-0000-0000-000000000000';
+begin
+  if me is null or target is null then return null; end if;
+  if preview and target <> me then return null; end if;
+  if public.is_banned(target) and target <> me then return null; end if;
+  select * into p from public.profiles where user_id = target;
+
+  if not preview then
+    sh := public.effective_shares(target, me);
+    rel := case when target = me then 'self'
+                when public.are_friends(target, me) then 'friend'
+                when exists (select 1 from public.follows where follower = me and followee = target) then 'follower'
+                else 'none' end;
+  elsif as_viewer = default_viewer then
+    sh := public.all_shares(false) || public.default_shares(me); rel := 'friend';
+  else
+    if not public.are_friends(me, as_viewer) then return null; end if;
+    sh := public.effective_shares(me, as_viewer); rel := 'friend';
+  end if;
+
+  if rel = 'none' then
+    -- inconnu : rien, sauf le pseudo si la personne se laisse trouver (et le bouton « Suivre » si permis)
+    if p.user_id is null or public.is_blocked(target, me) or not (p.discoverable or exists (
+         select 1 from public.friendships f where (f.requester = me and f.addressee = target) or (f.requester = target and f.addressee = me))) then
+      return null;
+    end if;
+    return jsonb_build_object('user_id', target, 'pseudo', p.pseudo, 'relation', rel, 'shares', sh,
+      'can_follow', p.allow_follow and not public.is_blocked(target, me),
+      'request', (select case when f.requester = me then 'envoyee' else 'recue' end from public.friendships f
+                  where f.status = 'pending' and ((f.requester = me and f.addressee = target) or (f.requester = target and f.addressee = me)) limit 1));
+  end if;
+
+  out := jsonb_build_object('user_id', target, 'pseudo', p.pseudo, 'relation', rel, 'preview', preview, 'shares', sh,
+    'since', (select (u.created_at at time zone 'Europe/Paris')::date from auth.users u where u.id = target),
+    'fav_film', p.fav_film, 'fav_serie', p.fav_serie,
+    'can_follow', coalesce(p.allow_follow, false),
+    'chosen', case when rel = 'friend' and not preview then exists (select 1 from public.friend_shares s where s.owner = me and s.friend = target) end);
+  if rel = 'self' and not preview then
+    out := out || jsonb_build_object('defaults', public.all_shares(false) || public.default_shares(me),
+      'discoverable', coalesce(p.discoverable, true), 'allow_follow', coalesce(p.allow_follow, false),
+      'friends', (select count(*) from public.friendships f where f.status = 'accepted' and me in (f.requester, f.addressee)),
+      'followers', (select count(*) from public.follows f where f.followee = me));
+  end if;
+
+  if (sh ->> 'stats')::boolean then
+    out := out || jsonb_build_object('stats', jsonb_build_object(
+      'films', (select count(distinct r.item_id) from public.ratings r join public.items i on i.id = r.item_id where r.user_id = target and i.type = 'film'),
+      'series', (select count(distinct r.item_id) from public.ratings r join public.items i on i.id = r.item_id where r.user_id = target and i.type = 'serie'),
+      'episodes', (select count(*) from public.ratings r where r.user_id = target and r.episode is not null),
+      'average', (select round(avg(r.rating)::numeric, 2) from public.ratings r where r.user_id = target and r.rating is not null),
+      'badges', coalesce((select jsonb_agg(jsonb_build_object('badge', b.badge, 'earned_at', b.earned_at) order by b.earned_at desc)
+                          from (select * from public.user_badges where user_id = target order by earned_at desc limit 6) b), '[]'::jsonb)));
+  end if;
+
+  if (sh ->> 'progress')::boolean or (sh ->> 'recent')::boolean then
+    out := out || jsonb_build_object('series', coalesce((select jsonb_agg(jsonb_build_object(
+        'source', s.source, 'source_id', s.source_id, 'type', 'serie', 'title', s.title, 'year', s.year, 'poster_url', s.poster_url,
+        'status', s.status, 'seasons', s.seasons, 'last_season', s.last_season, 'last_episode', s.last_episode,
+        'touched', s.touched, 'finished', s.finished,
+        'rating', case when (sh ->> 'notes')::boolean then (select r.rating from public.ratings r join public.items i on i.id = r.item_id
+                    where r.user_id = target and i.source = s.source and i.source_id = s.source_id and r.season is null and r.episode is null) end))
+      from public.series_progress(target) s
+      where (s.finished and (sh ->> 'recent')::boolean) or (not s.finished and (sh ->> 'progress')::boolean)), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'recent')::boolean then
+    out := out || jsonb_build_object('recent_films', coalesce((select jsonb_agg(x) from (
+      select jsonb_build_object('source', i.source, 'source_id', i.source_id, 'type', i.type, 'title', i.title, 'year', i.year,
+        'poster_url', i.poster_url, 'watched_on', r.watched_on,
+        'rating', case when (sh ->> 'notes')::boolean then r.rating end) as x
+      from public.ratings r join public.items i on i.id = r.item_id
+      where r.user_id = target and i.type = 'film' and r.season is null and r.episode is null
+      order by r.watched_on desc nulls last, r.updated_at desc limit 12) t), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'notes')::boolean then
+    out := out || jsonb_build_object('notes', coalesce((select jsonb_agg(x order by x->>'updated_at' desc) from (
+      select jsonb_build_object('source', i.source, 'source_id', i.source_id, 'type', i.type, 'title', i.title, 'year', i.year,
+        'poster_url', i.poster_url, 'genres', i.genres, 'rating', r.rating,
+        'comment', case when (sh ->> 'comments')::boolean then r.comment end, 'watched_on', r.watched_on, 'updated_at', r.updated_at) as x
+      from public.ratings r join public.items i on i.id = r.item_id
+      where r.user_id = target and r.rating is not null and r.season is null and r.episode is null
+      order by r.updated_at desc limit 500) t), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'watchlist')::boolean then
+    out := out || jsonb_build_object('watchlist', coalesce((select jsonb_agg(jsonb_build_object('source', i.source, 'source_id', i.source_id, 'type', i.type,
+        'title', i.title, 'year', i.year, 'poster_url', i.poster_url) order by w.added_at desc)
+      from public.watchlist w join public.items i on i.id = w.item_id where w.user_id = target), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'goals')::boolean then
+    out := out || jsonb_build_object('goals', coalesce((select jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'genre', g.genre,
+        'period', g.period, 'target', g.target, 'title', g.title, 'progress', g.progress) order by g.created_at)
+      from public.goals g where g.user_id = target and g.archived_at is null and (g.visible or target = me and not preview)), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'lists')::boolean then
+    out := out || jsonb_build_object('lists', coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'name', l.name, 'emoji', l.emoji,
+        'description', l.description, 'token', l.share_token,
+        'count', (select count(*) from public.list_items li where li.list_id = l.id),
+        'posters', (select coalesce(jsonb_agg(li.poster_url), '[]'::jsonb) from (select poster_url from public.list_items where list_id = l.id and poster_url is not null order by position, id limit 3) li))
+        order by l.updated_at desc)
+      from public.lists l where l.user_id = target and l.visibility = 'link'), '[]'::jsonb));
+  end if;
+
+  if (sh ->> 'activity')::boolean then
+    out := out || jsonb_build_object('activity', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'kind', a.kind, 'source', a.source,
+        'source_id', a.source_id, 'type', a.type, 'title', a.title, 'poster_url', a.poster_url, 'season', a.season,
+        'rating', case when (sh ->> 'notes')::boolean then a.rating end, 'detail', a.detail, 'created_at', a.created_at) order by a.created_at desc)
+      from (select * from public.activity where user_id = target order by created_at desc limit 20) a), '[]'::jsonb));
+  end if;
+  return out;
+end $$;
+revoke all on function public.profile_view(uuid, uuid) from public, anon;
+grant execute on function public.profile_view(uuid, uuid) to authenticated;
+
+/**
+ * Ce qu'un ami a fait d'une œuvre (vue détaillée depuis son profil) :
+ * la fiche telle qu'il l'a enregistrée + ses notes œuvre / saisons / épisodes,
+ * chaque détail seulement s'il le partage avec moi. null = rien de visible.
+ */
+create or replace function public.friend_work(target uuid, work_source text, work_id text) returns jsonb
+  language plpgsql stable security definer set search_path = '' as $$
+declare me uuid := auth.uid(); sh jsonb; it public.items; notes boolean; seen boolean;
+begin
+  if me is null or target is null or target = me then return null; end if;
+  sh := public.effective_shares(target, me);
+  notes := (sh ->> 'notes')::boolean;
+  seen := (sh ->> 'progress')::boolean or (sh ->> 'recent')::boolean;
+  if not (notes or seen or (sh ->> 'watchlist')::boolean) then return null; end if;
+  select * into it from public.items where user_id = target and source = work_source and source_id = work_id;
+  if not found then return null; end if;
+  return jsonb_build_object(
+    'pseudo', (select pseudo from public.profiles where user_id = target),
+    'shares', sh,
+    'item', jsonb_build_object('source', it.source, 'source_id', it.source_id, 'type', it.type, 'title', it.title, 'year', it.year,
+      'countries', it.countries, 'genres', it.genres, 'poster_url', it.poster_url, 'summary_fr', it.summary_fr,
+      'summary_original', it.summary_original, 'runtime', it.runtime, 'seasons_meta', it.seasons_meta),
+    'in_watchlist', case when (sh ->> 'watchlist')::boolean then exists (select 1 from public.watchlist w where w.user_id = target and w.item_id = it.id) end,
+    'ratings', case when notes or seen then coalesce((select jsonb_agg(jsonb_build_object('season', r.season, 'episode', r.episode,
+        'rating', case when notes then r.rating end,
+        'comment', case when (sh ->> 'comments')::boolean then r.comment end,
+        'watched_on', case when seen or notes then r.watched_on end) order by r.season nulls first, r.episode nulls first)
+      from public.ratings r where r.user_id = target and r.item_id = it.id and (seen or (r.rating is not null))), '[]'::jsonb) else '[]'::jsonb end);
+end $$;
+revoke all on function public.friend_work(uuid, text, text) from public, anon;
+grant execute on function public.friend_work(uuid, text, text) to authenticated;
+
+/** L'ancienne page d'un ami (V4) passe par les mêmes règles. */
+create or replace function public.friend_view(friend uuid) returns jsonb
+  language plpgsql stable security definer set search_path = '' as $$
+declare v jsonb;
+begin
+  if auth.uid() is null or not public.are_friends(auth.uid(), friend) then return null; end if;
+  v := public.profile_view(friend);
+  return v;
+end $$;
+revoke all on function public.friend_view(uuid) from public, anon;
+grant execute on function public.friend_view(uuid) to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 7. « Tes amis ont adoré »
+-- ----------------------------------------------------------------------------
+--   Œuvres notées 4 ou 5★ par mes amis (qui partagent leurs notes avec moi),
+--   que je n'ai pas vues. Compatibilité = 100 − 25 × écart moyen de nos notes
+--   sur les œuvres notées en commun (60 % s'il n'y en a pas).
+create or replace function public.friends_loved()
+returns table (source text, source_id text, type text, title text, year integer, poster_url text, genres text[], fans jsonb, score numeric)
+  language sql stable security definer set search_path = '' as $$
+  with friends as (
+    select case when f.requester = auth.uid() then f.addressee else f.requester end as id
+    from public.friendships f where f.status = 'accepted' and auth.uid() in (f.requester, f.addressee)
+  ), sharing as (
+    select fr.id from friends fr where public.can_see(fr.id, auth.uid(), 'notes')
+  ), work_notes as (   -- notes d'œuvres entières (moi + amis qui partagent)
+    select r.user_id, i.source, i.source_id, r.rating, i.type, i.title, i.year, i.poster_url, i.genres
+    from public.ratings r join public.items i on i.id = r.item_id
+    where r.season is null and r.episode is null and r.rating is not null
+      and (r.user_id = auth.uid() or r.user_id in (select id from sharing))
+  ), compat as (   -- compatibilité avec chaque ami
+    select s.id, greatest(0, least(100, coalesce(round(100 - 25 * avg(abs(f.rating - m.rating))), 60)))::numeric as pct
+    from sharing s
+    left join (work_notes f join work_notes m on m.user_id = auth.uid() and m.source = f.source and m.source_id = f.source_id)
+      on f.user_id = s.id
+    group by s.id
+  ), seen as (   -- tout ce que j'ai déjà vu ou noté
+    select distinct i.source, i.source_id from public.items i join public.ratings r on r.item_id = i.id where i.user_id = auth.uid()
+  )
+  select w.source, w.source_id, min(w.type), min(w.title), min(w.year), min(w.poster_url), min(w.genres),
+    jsonb_agg(jsonb_build_object('pseudo', p.pseudo, 'user_id', w.user_id, 'rating', w.rating, 'compat', c.pct) order by w.rating desc, c.pct desc),
+    round(sum((w.rating - 3) * c.pct / 100.0), 2)
+  from work_notes w
+  join compat c on c.id = w.user_id
+  left join public.profiles p on p.user_id = w.user_id
+  where w.user_id <> auth.uid() and w.rating >= 4
+    and not exists (select 1 from seen s where s.source = w.source and s.source_id = w.source_id)
+  group by w.source, w.source_id
+  order by 9 desc, count(*) desc
+  limit 40
+$$;
+revoke all on function public.friends_loved() from public, anon;
+grant execute on function public.friends_loved() to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 8. Notifications refaites
+-- ----------------------------------------------------------------------------
+--   notification_prefs : réglages (Tout couper, heures calmes, heure du résumé,
+--                        et pour chaque type : activé, fréquence, canal).
+--   notifications      : centre de notifications (30 jours) ET file d'attente :
+--                        pushed_at vide = pas encore envoyée sur le téléphone.
+--                        (user_id, kind, ref) unique = jamais deux fois la même.
+--   push_log           : envois sur le téléphone (pour la limite de 3 par jour).
+--   Types : series, releases, friends, recaps, goals, system.
+create table if not exists public.notification_prefs (
+  user_id      uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  all_off      boolean not null default false,
+  quiet_start  smallint not null default 22 check (quiet_start between 0 and 23),
+  quiet_end    smallint not null default 8  check (quiet_end between 0 and 23),
+  digest_hour  smallint not null default 18 check (digest_hour between 0 and 23),
+  -- { "series": { "on": true, "freq": "immediate", "channel": "push" }, … }
+  types        jsonb not null default '{}'::jsonb check (jsonb_typeof(types) = 'object' and pg_column_size(types) <= 4000),
+  updated_at   timestamptz not null default now()
+);
+create table if not exists public.notifications (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  kind        text not null check (kind in ('series', 'releases', 'friends', 'recaps', 'goals', 'system')),
+  ref         text not null check (length(ref) <= 300),
+  title       text not null check (length(title) <= 200),
+  body        text not null default '' check (length(body) <= 500),
+  url         text not null default '#/' check (url ~ '^#/' and length(url) <= 300),
+  created_at  timestamptz not null default now(),
+  pushed_at   timestamptz,
+  read_at     timestamptz,
+  unique (user_id, kind, ref)
+);
+create index if not exists notifications_pending on public.notifications (user_id, created_at) where pushed_at is null and read_at is null;
+create table if not exists public.push_log (
+  id       bigint generated always as identity primary key,
+  user_id  uuid not null references auth.users (id) on delete cascade,
+  sent_at  timestamptz not null default now(),
+  title    text,
+  items    integer not null default 1
+);
+create index if not exists push_log_by_user on public.push_log (user_id, sent_at desc);
+
+alter table public.notification_prefs enable row level security;
+alter table public.notifications      enable row level security;
+alter table public.push_log           enable row level security;
+grant select, insert, update on public.notification_prefs to authenticated;
+revoke insert, update on public.notifications from authenticated, anon;   -- (Supabase donne tout par défaut)
+grant select, delete on public.notifications to authenticated;
+grant update (read_at) on public.notifications to authenticated;   -- seulement « lue »
+grant select on public.push_log to authenticated;
+
+drop policy if exists "préférences notifs : les miennes" on public.notification_prefs;
+create policy "préférences notifs : les miennes" on public.notification_prefs for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "notifications : les miennes" on public.notifications;
+create policy "notifications : les miennes" on public.notifications for select to authenticated using ((select auth.uid()) = user_id);
+drop policy if exists "notifications : marquer lues" on public.notifications;
+create policy "notifications : marquer lues" on public.notifications for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "notifications : effacer" on public.notifications;
+create policy "notifications : effacer" on public.notifications for delete to authenticated using ((select auth.uid()) = user_id);
+drop policy if exists "envois : les miens" on public.push_log;
+create policy "envois : les miens" on public.push_log for select to authenticated using ((select auth.uid()) = user_id);
+
+drop trigger if exists notification_prefs_set_updated_at on public.notification_prefs;
+create trigger notification_prefs_set_updated_at before update on public.notification_prefs
+  for each row execute function public.set_updated_at();
+
+/** Réglage d'un type pour un utilisateur (valeurs par défaut comprises). */
+create or replace function public.notif_pref(uid uuid, kind text) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('on', true, 'freq', 'immediate', 'channel', 'push')
+      || coalesce((select np.types -> kind from public.notification_prefs np where np.user_id = uid and jsonb_typeof(np.types -> kind) = 'object'), '{}'::jsonb)
+$$;
+revoke all on function public.notif_pref(uuid, text) from public, anon, authenticated;
+grant execute on function public.notif_pref(uuid, text) to service_role;
+
+/**
+ * Ajoute une notification (si ce type est activé). Une même (kind, ref) n'est
+ * jamais créée deux fois. Utilisée par les déclencheurs ci-dessous et par la
+ * fonction d'envoi (clé serveur) ; pas appelable depuis le site.
+ */
+create or replace function public.notify(uid uuid, kind text, ref text, title text, body text, url text) returns boolean
+  language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
+declare n integer;
+begin
+  if uid is null or not coalesce((public.notif_pref(uid, kind) ->> 'on')::boolean, true) then return false; end if;
+  insert into public.notifications (user_id, kind, ref, title, body, url)
+  values (uid, kind, left(ref, 300), left(title, 200), left(coalesce(body, ''), 500), coalesce(nullif(url, ''), '#/'))
+  on conflict on constraint notifications_user_id_kind_ref_key do nothing;
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+revoke all on function public.notify(uuid, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.notify(uuid, text, text, text, text, text) to service_role;
+
+/**
+ * Le site peut s'envoyer UNE sorte de notification à lui-même : « objectif
+ * atteint » (calculé par le site). Elle est marquée lue tout de suite si
+ * l'animation a déjà été vue sur l'appareil (seen = vrai).
+ */
+create or replace function public.notify_goal(goal uuid, period text, title text, body text, seen boolean default true) returns void
+  language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not exists (select 1 from public.goals g where g.id = goal and g.user_id = auth.uid()) then return; end if;
+  if public.notify(auth.uid(), 'goals', 'reached:' || goal || ':' || left(period, 20), title, body, '#/objectifs') and seen then
+    update public.notifications set read_at = now(), pushed_at = now()
+    where user_id = auth.uid() and kind = 'goals' and ref = 'reached:' || goal || ':' || left(period, 20);
+  end if;
+end $$;
+revoke all on function public.notify_goal(uuid, text, text, text, boolean) from public, anon;
+grant execute on function public.notify_goal(uuid, text, text, text, boolean) to authenticated;
+
+/** Pseudo d'un utilisateur (pour les textes des notifications). */
+create or replace function public.pseudo_of(uid uuid) returns text
+  language sql stable security definer set search_path = '' as $$
+  select coalesce((select pseudo from public.profiles where user_id = uid), 'Quelqu’un')
+$$;
+revoke all on function public.pseudo_of(uuid) from public, anon, authenticated;
+
+-- Amis : demande reçue, demande acceptée (jamais pour ma propre action).
+create or replace function public.notify_friendship() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' and new.status = 'pending' then
+    perform public.notify(new.addressee, 'friends', 'demande:' || new.requester || ':' || to_char(new.created_at, 'YYYYMMDDHH24MISS'),
+      'Nouvelle demande d’ami', public.pseudo_of(new.requester) || ' veut devenir ton ami.', '#/amis');
+  elsif tg_op = 'UPDATE' and old.status = 'pending' and new.status = 'accepted' then
+    perform public.notify(new.requester, 'friends', 'acceptee:' || new.addressee || ':' || to_char(now(), 'YYYYMMDD'),
+      'Demande acceptée', public.pseudo_of(new.addressee) || ' a accepté ta demande d’ami.', '#/profil/' || new.addressee);
+    -- la demande reçue est réglée : plus besoin de la signaler
+    update public.notifications set read_at = coalesce(read_at, now())
+    where user_id = new.addressee and kind = 'friends' and ref like 'demande:' || new.requester || ':%';
+  end if;
+  return new;
+end $$;
+drop trigger if exists friendships_notify on public.friendships;
+create trigger friendships_notify after insert or update on public.friendships for each row execute function public.notify_friendship();
+
+-- Fil : un ami a terminé une série ou noté une œuvre que j'ai aussi (liste à voir ou collection).
+create or replace function public.notify_activity() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare f record; who text;
+begin
+  if new.kind not in ('finished', 'rated') or new.source is null then return new; end if;
+  who := public.pseudo_of(new.user_id);
+  for f in
+    select distinct i.user_id as id, exists (select 1 from public.watchlist w where w.item_id = i.id) as wanted
+    from public.items i
+    where i.source = new.source and i.source_id = new.source_id and i.user_id <> new.user_id
+      and public.can_see(new.user_id, i.user_id, 'activity')
+      and (exists (select 1 from public.watchlist w where w.item_id = i.id) or exists (select 1 from public.ratings r where r.item_id = i.id))
+  loop
+    perform public.notify(f.id, 'friends', 'activite:' || new.id,
+      case when new.kind = 'finished' then who || ' a terminé ' || new.title
+           else who || ' a noté ' || new.title || case when new.rating is not null and public.can_see(new.user_id, f.id, 'notes') then ' ' || new.rating || '★' else '' end end,
+      case when f.wanted then 'C’est dans ta liste à voir.' else 'Tu l’as aussi dans ta collection.' end,
+      '#/profil/' || new.user_id || '/oeuvre/' || new.source || '/' || new.source_id);
+  end loop;
+  return new;
+end $$;
+drop trigger if exists activity_notify on public.activity;
+create trigger activity_notify after insert on public.activity for each row execute function public.notify_activity();
+
+-- Commentaire sur mon activité.
+create or replace function public.notify_comment() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare owner uuid; what text;
+begin
+  select a.user_id, a.title into owner, what from public.activity a where a.id = new.activity_id;
+  if owner is null or owner = new.user_id then return new; end if;
+  perform public.notify(owner, 'friends', 'commentaire:' || new.id, public.pseudo_of(new.user_id) || ' a commenté',
+    '« ' || left(new.body, 120) || ' »' || case when what is not null then ' (' || what || ')' else '' end, '#/amis?activite=' || new.activity_id);
+  return new;
+end $$;
+drop trigger if exists activity_comments_notify on public.activity_comments;
+create trigger activity_comments_notify after insert on public.activity_comments for each row execute function public.notify_comment();
+
+-- Invitation à un défi.
+create or replace function public.notify_challenge() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+declare c public.challenges;
+begin
+  select * into c from public.challenges where id = new.challenge_id;
+  if new.status = 'invited' and new.user_id <> c.owner then
+    perform public.notify(new.user_id, 'friends', 'defi:' || new.challenge_id, 'Nouveau défi',
+      public.pseudo_of(c.owner) || ' te défie : « ' || c.title || ' ».', '#/objectifs');
+  end if;
+  return new;
+end $$;
+drop trigger if exists challenge_members_notify on public.challenge_members;
+create trigger challenge_members_notify after insert on public.challenge_members for each row execute function public.notify_challenge();
+
+-- Reprise des anciens réglages (V4) : types cochés et heure choisie.
+insert into public.notification_prefs (user_id, digest_hour, types)
+select s.user_id,
+  least(23, greatest(0, coalesce((s.prefs -> 'notify' ->> 'hour')::int, 18))),
+  jsonb_build_object(
+    'series',   jsonb_build_object('on', coalesce((s.prefs -> 'notify' ->> 'episodes')::boolean, false)),
+    'releases', jsonb_build_object('on', coalesce((s.prefs -> 'notify' ->> 'cinema')::boolean, false)),
+    'recaps',   jsonb_build_object('on', coalesce((s.prefs -> 'notify' ->> 'recap')::boolean, false)))
+from public.user_settings s
+where jsonb_typeof(s.prefs -> 'notify') = 'object'
+on conflict (user_id) do nothing;
+
+-- Historique : les notifications déjà envoyées par la V4 apparaissent dans le centre.
+insert into public.notifications (user_id, kind, ref, title, body, url, created_at, pushed_at, read_at)
+select ns.user_id,
+  case ns.kind when 'episode' then 'series' when 'cinema' then 'releases' else 'recaps' end,
+  ns.ref, case ns.kind when 'episode' then 'Nouvel épisode' when 'cinema' then 'Sortie au cinéma' else 'Ton récap est prêt' end,
+  '', case ns.kind when 'recap' then '#/recaps' else '#/' end, ns.sent_at, ns.sent_at, ns.sent_at
+from public.notifications_sent ns
+where ns.kind in ('episode', 'cinema', 'recap') and ns.sent_at > now() - interval '30 days'
+on conflict (user_id, kind, ref) do nothing;
+
+/** Ménage quotidien : centre de notifications limité à 30 jours. */
+create or replace function public.purge_notifications() returns void
+  language sql security definer set search_path = '' as $$
+  delete from public.notifications where created_at < now() - interval '30 days';
+  delete from public.push_log where sent_at < now() - interval '60 days';
+  delete from public.rate_limits where window_start < now() - interval '1 day';
+$$;
+revoke all on function public.purge_notifications() from public, anon, authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 9. Temps réel : centre de notifications et fil des amis
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'notifications') then
+      alter publication supabase_realtime add table public.notifications;
+    end if;
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'activity') then
+      alter publication supabase_realtime add table public.activity;
+    end if;
+  end if;
+end $$;
+
+
+-- ----------------------------------------------------------------------------
+-- 10. Tâches planifiées : ménage quotidien, notifications toutes les 15 minutes
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobid) from cron.job where jobname = 'macinetheque-menage-notifs';
+    perform cron.schedule('macinetheque-menage-notifs', '40 3 * * *', 'select public.purge_notifications()');
+    -- la tâche d'envoi existe déjà (supabase/cron_setup.sql) : elle passe à 4 fois par heure
+    perform cron.alter_job(jobid, schedule := '2,17,32,47 * * * *') from cron.job where jobname = 'macinetheque-notifications';
+  end if;
+end $$;
+
+-- Prévient l'API de Supabase que la structure a changé (prise en compte immédiate).
+notify pgrst, 'reload schema';
+
+-- Fin du script. Résultat attendu dans Supabase : « Success. No rows returned ».

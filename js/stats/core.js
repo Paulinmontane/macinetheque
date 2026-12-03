@@ -537,3 +537,233 @@ export function computeRecap(data, ratings, items, cast, period, today) {
     actor,
   };
 }
+
+// ---------------------------------------------------------------------------
+//  V5 : fin d'une saison / d'une série (écran de célébration, fil d'activité)
+// ---------------------------------------------------------------------------
+/** Lignes de notes d'une œuvre (accepte toutes les notes ou seulement les siennes). */
+const rowsOfItem = (item, ratings) => (ratings || []).filter((row) => row.item_id === item.id);
+
+/**
+ * Avancement d'une série d'après items.seasons_meta (saisons > 0 seulement :
+ * les épisodes spéciaux ne comptent jamais pour « terminé »). Même règle que
+ * buildViewings : une saison notée / marquée vue compte pour tous ses épisodes.
+ * Renvoie { seasons: Map(saison → { total, seen, complete }), complete, started, total, seen }.
+ *   started  : au moins un épisode (ou une saison) vu, spéciaux compris
+ *   complete : toutes les saisons connues (> 0) sont entièrement vues
+ */
+export function seriesCompletion(item, ratings) {
+  const rows = rowsOfItem(item, ratings);
+  const episodeRows = new Set(rows.filter((r) => r.season != null && r.episode != null).map((r) => `${r.season}:${r.episode}`));
+  const seasonRows = new Set(rows.filter((r) => r.season != null && r.episode == null).map((r) => r.season));
+  const meta = item?.seasons_meta && typeof item.seasons_meta === 'object' ? item.seasons_meta : {};
+  const seasons = new Map();
+  let total = 0;
+  let seen = 0;
+  for (const [key, list] of Object.entries(meta)) {
+    const season = Number(key);
+    if (!(season > 0) || !Array.isArray(list) || !list.length) continue;
+    const count = seasonRows.has(season) ? list.length : list.filter(([n]) => episodeRows.has(`${season}:${n}`)).length;
+    seasons.set(season, { total: list.length, seen: count, complete: count === list.length });
+    total += list.length;
+    seen += count;
+  }
+  return {
+    seasons,
+    complete: seasons.size > 0 && [...seasons.values()].every((s) => s.complete),
+    started: rows.some((r) => r.season != null),
+    total,
+    seen,
+  };
+}
+
+/**
+ * Ce qui vient de changer entre deux états des notes d'une même œuvre.
+ *   before / after : lignes de notes de l'œuvre avant et après l'écriture
+ * Renvoie { film, rated, started, seasons: [n…], series, any }
+ *   film    : un film vu (ou noté) pour la première fois
+ *   rated   : nouvelle note de l'œuvre entière (nombre) si elle a changé, sinon null
+ *   started : premier épisode d'une série
+ *   seasons : saisons passées de « pas finie » à « finie »
+ *   series  : la série entière vient d'être terminée
+ */
+export function finishTransitions(item, before, after) {
+  const mainOf = (rows) => rows.find((r) => r.season == null && r.episode == null) || null;
+  const prevMain = mainOf(before);
+  const nextMain = mainOf(after);
+  const rated = nextMain?.rating != null && nextMain.rating !== (prevMain?.rating ?? null) ? nextMain.rating : null;
+  const out = { film: false, rated, started: false, seasons: [], series: false, any: false };
+  if (item.type === 'film') {
+    out.film = !prevMain && !!nextMain;
+  } else {
+    const a = seriesCompletion(item, before);
+    const b = seriesCompletion(item, after);
+    out.started = !a.started && b.started;
+    for (const [season, state] of b.seasons) if (state.complete && !a.seasons.get(season)?.complete) out.seasons.push(season);
+    out.seasons.sort((x, y) => x - y);
+    out.series = b.complete && !a.complete;
+  }
+  out.any = out.film || out.rated != null || out.started || out.seasons.length > 0 || out.series;
+  return out;
+}
+
+/**
+ * Totaux d'une œuvre (ou d'une de ses saisons) avec les règles de durée de
+ * buildViewings : { minutes, estimated, episodes, rating, average, rated }
+ *   rating  : note de l'œuvre (ou de la saison) elle-même, ou null
+ *   average : moyenne de mes notes d'épisodes (à défaut, de saisons), ou null
+ *   rated   : nombre de notes qui ont servi à la moyenne
+ */
+export function workTotals(item, ratings, { season = null } = {}) {
+  const rows = rowsOfItem(item, ratings).filter((r) => season == null || r.season === season);
+  const { viewings } = buildViewings(new Map([[item.id, item]]), rows);
+  const own = rows.find((r) => r.episode == null && (season == null ? r.season == null : r.season === season));
+  const episodes = rows.filter((r) => r.episode != null && r.rating != null).map((r) => r.rating);
+  const seasons = season == null ? rows.filter((r) => r.season != null && r.episode == null && r.rating != null).map((r) => r.rating) : [];
+  const notes = episodes.length ? episodes : seasons;
+  return {
+    minutes: viewings.reduce((sum, v) => sum + v.minutes, 0),
+    estimated: viewings.some((v) => v.estimated),
+    episodes: viewings.filter((v) => v.kind === 'episode').length,
+    rating: own?.rating ?? null,
+    average: mean(notes),
+    rated: notes.length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  V5 : objectifs personnalisés et défis entre amis
+// ---------------------------------------------------------------------------
+//  Un objectif : { kind, genre, period, target, created_at }
+//    kind   : films (vus), series (terminées), episodes (vus), minutes, genre
+//             (œuvres différentes de ce genre vues ; « Anime » reconnaît les animes)
+//    period : day, week (du lundi au dimanche), month, year
+//  Mêmes règles que les statistiques : chaque film / épisode compte à SA date
+//  de visionnage ; une date inconnue ne compte dans aucune période.
+//  Une série est « terminée » le jour où son dernier épisode manquant est vu.
+
+/** Période (au sens de periodStats) qui contient une date, pour un type de période. */
+export function periodOf(kind, date) {
+  if (kind === 'day') return { kind, key: date };
+  if (kind === 'week') return { kind, key: weekStart(date) };
+  if (kind === 'month') return { kind, key: date.slice(0, 7) };
+  return { kind: 'year', key: date.slice(0, 4) };
+}
+
+/** Premier et dernier jour d'une période. */
+export function periodBounds(period) {
+  if (period.kind === 'day') return { from: period.key, to: period.key };
+  if (period.kind === 'week') return { from: period.key, to: addDays(period.key, 6) };
+  if (period.kind === 'month') return { from: `${period.key}-01`, to: `${period.key}-${String(daysInMonth(period.key)).padStart(2, '0')}` };
+  return { from: `${period.key}-01-01`, to: `${period.key}-12-31` };
+}
+
+/** Vrai si l'œuvre est du genre demandé (« Anime » : tous les animes, js/anime.js). */
+export function matchesGenre(item, genre) {
+  const wanted = String(genre || '').trim().toLowerCase();
+  if (!item || !wanted) return false;
+  if (wanted === 'anime' || wanted === 'animes') return isAnime(item);
+  return (item.genres || []).some((g) => String(g).toLowerCase() === wanted);
+}
+
+/** Séries entièrement terminées (toutes leurs saisons > 0), avec le jour de fin (ou null). */
+export function finishedSeries(data) {
+  const bySeries = new Map();
+  for (const s of data.seasons) {
+    if (!bySeries.has(s.itemId)) bySeries.set(s.itemId, []);
+    bySeries.get(s.itemId).push(s);
+  }
+  const list = [];
+  for (const [itemId, seasons] of bySeries) {
+    const item = seasons[0].item;
+    const known = Object.entries(item.seasons_meta && typeof item.seasons_meta === 'object' ? item.seasons_meta : {})
+      .filter(([key, eps]) => Number(key) > 0 && Array.isArray(eps) && eps.length).map(([key]) => Number(key));
+    if (!known.length || !known.every((n) => seasons.some((s) => s.season === n))) continue;
+    const dates = seasons.filter((s) => known.includes(s.season)).map((s) => s.date);
+    list.push({ itemId, item, date: dates.includes(null) ? null : dates.sort().at(-1) });
+  }
+  return list;
+}
+
+/**
+ * Ce qui compte pour un type d'objectif : [{ date, itemId, value }].
+ * (Pour « genre », une même œuvre ne compte qu'une fois par période.)
+ */
+function goalContributions(data, kind, genre) {
+  if (kind === 'series') return finishedSeries(data).map((s) => ({ date: s.date, itemId: s.itemId, value: 1 }));
+  const views = data.viewings.filter((v) => (kind === 'films' ? v.kind === 'film' : kind === 'episodes' ? v.kind === 'episode' : kind === 'genre' ? matchesGenre(v.item, genre) : true));
+  return views.map((v) => ({ date: v.date, itemId: v.itemId, value: kind === 'minutes' ? v.minutes : 1 }));
+}
+
+/** Total d'un objectif ou d'un défi entre deux dates incluses (AAAA-MM-JJ). */
+export function goalCount(data, { kind, genre = null }, from, to) {
+  const list = goalContributions(data, kind, genre).filter((c) => c.date && c.date >= from && c.date <= to);
+  if (kind === 'genre') return new Set(list.map((c) => c.itemId)).size;
+  return Math.round(list.reduce((sum, c) => sum + c.value, 0));
+}
+
+/** Totaux par période : Map(clé de période → valeur), en un seul passage. */
+function goalTally(data, goal) {
+  const sums = new Map();
+  for (const c of goalContributions(data, goal.kind, goal.genre)) {
+    if (!c.date) continue;
+    const key = periodOf(goal.period, c.date).key;
+    if (goal.kind === 'genre') {
+      if (!sums.has(key)) sums.set(key, new Set());
+      sums.get(key).add(c.itemId);
+    } else sums.set(key, (sums.get(key) || 0) + c.value);
+  }
+  return new Map([...sums].map(([key, value]) => [key, value instanceof Set ? value.size : Math.round(value)]));
+}
+
+/** Nombre de périodes passées montrées dans l'historique. */
+export const GOAL_HISTORY = { day: 14, week: 12, month: 12, year: 5 };
+
+/**
+ * État d'un objectif à la date `today` :
+ *   { period, label, done, target, percent, reached, remaining, ends, daysLeft,
+ *     streak, history: [{ key, label, done, reached }] (du plus récent au plus ancien) }
+ *   streak  : périodes réussies d'affilée, jusqu'à la période en cours comprise si
+ *             elle est déjà réussie (une période en cours pas encore réussie ne
+ *             casse pas la série) ; on ne remonte pas avant la création de l'objectif
+ *   history : périodes terminées depuis la création de l'objectif (réussie / manquée)
+ */
+export function goalStatus(goal, data, today) {
+  const tally = goalTally(data, goal);
+  const target = Math.max(1, Number(goal.target) || 1);
+  const period = periodOf(goal.period, today);
+  const created = String(goal.created_at || today).slice(0, 10);
+  const first = periodOf(goal.period, created < today ? created : today).key;
+  const done = tally.get(period.key) || 0;
+  const reached = done >= target;
+  const { to } = periodBounds(period);
+
+  let streak = reached ? 1 : 0;
+  for (let p = shiftPeriod(period, -1); p.key >= first && (tally.get(p.key) || 0) >= target; p = shiftPeriod(p, -1)) streak += 1;
+
+  const history = [];
+  for (let p = shiftPeriod(period, -1); p.key >= first && history.length < (GOAL_HISTORY[goal.period] || 12); p = shiftPeriod(p, -1)) {
+    const value = tally.get(p.key) || 0;
+    history.push({ key: p.key, label: periodLabel(p), done: value, reached: value >= target });
+  }
+  return {
+    period,
+    label: periodLabel(period),
+    done,
+    target,
+    percent: Math.min(100, Math.round((done / target) * 100)),
+    reached,
+    remaining: Math.max(0, target - done),
+    ends: to,
+    daysLeft: Math.round((Date.parse(to) - Date.parse(today)) / 86400000),
+    streak,
+    history,
+  };
+}
+
+/** Score d'un défi : total entre son début et sa fin (ou aujourd'hui s'il n'est pas fini). */
+export function challengeScore(data, challenge, today) {
+  const to = challenge.ends_on < today ? challenge.ends_on : today;
+  if (to < challenge.starts_on) return 0;
+  return goalCount(data, challenge, challenge.starts_on, to);
+}

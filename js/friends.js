@@ -128,3 +128,141 @@ export function compatibility(mine, theirNotes) {
   const disagree = common.filter((c) => c.gap >= 2).sort((a, b) => b.gap - a.gap).slice(0, 3);
   return { score, count: common.length, agree, disagree };
 }
+
+// ---------------------------------------------------------------------------
+//  V5 « social » : 9 catégories de partage, choix par ami, profil, recherche,
+//  fil d'activité. Toutes les règles de visibilité sont vérifiées par la base
+//  (supabase/migration_v5_social.sql) : le site ne fait que les afficher.
+// ---------------------------------------------------------------------------
+/** Les 9 catégories (clé dans la base, colonne du réglage commun, icône, textes). */
+export const CATEGORIES = [
+  { key: 'notes', column: 'share_notes', emoji: '⭐', label: 'Mes notes', text: 'Les étoiles que je mets aux films et aux séries.' },
+  { key: 'comments', column: 'share_comments', emoji: '💬', label: 'Mes commentaires', text: 'Ce que j’écris sous mes notes (seulement si mes notes sont visibles).' },
+  { key: 'watchlist', column: 'share_watchlist', emoji: '🔖', label: 'Ma liste « à voir »', text: 'Les films et séries que je veux voir.' },
+  { key: 'stats', column: 'share_stats', emoji: '📊', label: 'Mes statistiques', text: 'Nombre de films, séries, épisodes, note moyenne et badges récents.' },
+  { key: 'progress', column: 'share_progress', emoji: '▶️', label: 'Mes séries en cours', text: 'Où j’en suis dans les séries que je regarde (ex. S03 · 7/10).' },
+  { key: 'recent', column: 'share_recent', emoji: '🕒', label: 'Mes derniers visionnages', text: 'Les derniers films vus et les séries terminées.' },
+  { key: 'goals', column: 'share_goals', emoji: '🎯', label: 'Mes objectifs', text: 'Les objectifs que j’ai rendus visibles et leur progression.' },
+  { key: 'lists', column: 'share_lists', emoji: '📋', label: 'Mes listes', text: 'Mes listes partagées par lien.' },
+  { key: 'activity', column: 'share_activity', emoji: '📰', label: 'Mon activité dans le fil', text: '« a terminé Dark », « a noté Dune 5★ »… dans le fil de mes amis.' },
+];
+export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key);
+/** Préréglages des boutons rapides. */
+export const PRESETS = {
+  none: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, false])),
+  all: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, true])),
+  recommended: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, k === 'notes' || k === 'recent'])), // notes + séries terminées
+};
+/** Le réglage commun (colonnes share_* de mon profil) sous forme { notes: true, … }. */
+export function defaultShares(profile = state.profile) {
+  return Object.fromEntries(CATEGORIES.map((c) => [c.key, !!profile?.[c.column]]));
+}
+/** Nombre de catégories partagées. */
+export const sharedCount = (shares) => CATEGORY_KEYS.filter((k) => shares?.[k]).length;
+/** Mêmes choix ? */
+export const sameShares = (a, b) => CATEGORY_KEYS.every((k) => !!a?.[k] === !!b?.[k]);
+
+/** Enregistre le réglage commun (pour tous les amis qui n'ont pas d'exception). */
+export async function saveDefaultShares(shares) {
+  return saveProfile(Object.fromEntries(CATEGORIES.map((c) => [c.column, !!shares[c.key]])));
+}
+
+/** Mes choix par ami : Map(id de l'ami → { shares (null = réglage commun), chosen_at }). */
+export async function loadFriendShares() {
+  const rows = check(await sb.from('friend_shares').select('friend, shares, chosen_at').eq('owner', state.user.id));
+  return new Map(rows.map((r) => [r.friend, r]));
+}
+/**
+ * Choix pour un ami : `shares` complet, ou null pour « comme le réglage
+ * commun ». S'il est identique au réglage commun, on garde null (il suivra
+ * les changements du réglage commun).
+ */
+export async function saveFriendShares(friendId, shares) {
+  const value = shares && !sameShares(shares, defaultShares()) ? Object.fromEntries(CATEGORY_KEYS.map((k) => [k, !!shares[k]])) : null;
+  check(await sb.from('friend_shares').upsert({ owner: state.user.id, friend: friendId, shares: value, chosen_at: new Date().toISOString() }, { onConflict: 'owner,friend' }));
+  return value;
+}
+/** Amis acceptés pour qui je n'ai pas encore choisi ce qu'ils voient. */
+export async function pendingPrivacy() {
+  return check(await sb.rpc('my_pending_privacy')) || [];
+}
+
+/** Suggestions de pseudos (amis d'amis d'abord) : [{ user_id, pseudo, mutual, state }]. */
+export async function searchPseudos(text) {
+  return check(await sb.rpc('search_pseudos', { q: text })) || [];
+}
+
+/** Profil tel que je peux le voir (null = rien de visible). asViewer : aperçu de MON profil. */
+export async function profileView(userId, asViewer = null) {
+  return check(await sb.rpc('profile_view', asViewer ? { target: userId, as_viewer: asViewer } : { target: userId }));
+}
+export const DEFAULT_VIEWER = '00000000-0000-0000-0000-000000000000';
+
+/** Ce qu'un ami a fait d'une œuvre (vue détaillée), ou null. */
+export async function friendWork(friendId, source, id) {
+  return check(await sb.rpc('friend_work', { target: friendId, work_source: source, work_id: String(id) }));
+}
+
+/** Bloquer quelqu'un (coupe l'amitié, les demandes et les abonnements). */
+export async function blockUser(otherId) {
+  check(await sb.from('blocks').insert({ blocker: state.user.id, blocked: otherId }));
+}
+export async function unblockUser(otherId) {
+  check(await sb.from('blocks').delete().eq('blocker', state.user.id).eq('blocked', otherId));
+}
+export async function loadBlocks() {
+  const rows = check(await sb.from('blocks').select('blocked, created_at').eq('blocker', state.user.id));
+  const ids = rows.map((r) => r.blocked);
+  return ids;
+}
+
+/** Suivre / ne plus suivre. */
+export async function follow(otherId) {
+  check(await sb.from('follows').insert({ follower: state.user.id, followee: otherId }));
+}
+export async function unfollow(otherId) {
+  check(await sb.from('follows').delete().eq('follower', state.user.id).eq('followee', otherId));
+}
+/** Personnes que je suis : [{ id, pseudo }] (le pseudo vient du fil ou du profil). */
+export async function loadFollowing() {
+  const rows = check(await sb.from('follows').select('followee, created_at').eq('follower', state.user.id));
+  const out = [];
+  for (const row of rows) {
+    const view = await profileView(row.followee).catch(() => null);
+    out.push({ id: row.followee, pseudo: view?.pseudo || 'Profil', since: row.created_at });
+  }
+  return out;
+}
+
+/** Fil des amis (et des personnes suivies). */
+export async function friendsFeed(before = null) {
+  return check(await sb.rpc('friends_feed', before ? { before } : {})) || [];
+}
+/** Ma réaction (emoji) à une activité ; null la retire. */
+export async function react(activityId, emoji) {
+  if (!emoji) { check(await sb.from('activity_reactions').delete().eq('activity_id', activityId).eq('user_id', state.user.id)); return; }
+  check(await sb.from('activity_reactions').upsert({ activity_id: activityId, user_id: state.user.id, emoji }, { onConflict: 'activity_id,user_id' }));
+}
+export const REACTIONS = ['❤️', '🔥', '😂', '😮', '👏', '🍿'];
+export async function activityThread(activityId) {
+  return check(await sb.rpc('activity_thread', { aid: activityId })) || [];
+}
+export async function addComment(activityId, body) {
+  check(await sb.from('activity_comments').insert({ activity_id: activityId, user_id: state.user.id, body: body.trim() }));
+}
+export async function deleteComment(commentId) {
+  check(await sb.from('activity_comments').delete().eq('id', commentId));
+}
+
+/** Phrase d'une activité : « a terminé Dark ». */
+export function activityText(a) {
+  const level = a.season != null ? ` (saison ${a.season})` : '';
+  switch (a.kind) {
+    case 'rated': return ['a noté ', a.title || 'une œuvre'];
+    case 'started': return ['a commencé ', a.title || 'une série'];
+    case 'season': return [`a terminé la saison ${a.season ?? ''} de `, a.title || 'une série'];
+    case 'finished': return ['a terminé ', a.title || 'une œuvre'];
+    case 'goal': return ['a atteint son objectif', a.detail ? ` : ${a.detail}` : ''];
+    default: return [`${a.kind}${level} `, a.title || ''];
+  }
+}

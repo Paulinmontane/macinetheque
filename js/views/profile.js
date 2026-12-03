@@ -1,0 +1,427 @@
+// ============================================================================
+//  Profil (V5) : le mien (#/profil), celui d'un ami ou d'une personne suivie
+//  (#/profil/<id>) et la vue détaillée d'une œuvre chez un ami
+//  (#/profil/<id>/oeuvre/<source>/<id>).
+//
+//  Tout ce qui est affiché vient de la base (profile_view, friend_work), qui
+//  n'envoie que ce que la personne a choisi de partager avec moi : une
+//  section absente n'est simplement pas affichée, sans message d'erreur.
+// ============================================================================
+import { h, icon, toast, formatNumber, formatDate } from '../utils.js';
+import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection } from '../store.js';
+import { onPageRefresh } from '../live.js';
+import { poster, itemUrl, typeLabel, emptyState } from '../ui/cards.js';
+import { starDisplay } from '../ui/stars.js';
+import { openQuickRate } from '../ui/quickrate.js';
+import { showSaved } from '../ui/confirm.js';
+import { addToListButton } from './lists.js';
+import { friendsRatingsBlock } from './friends.js';
+import { BADGES } from '../badges.js';
+import {
+  profileView, friendWork, DEFAULT_VIEWER, loadFriendShares, defaultShares, friendRequest, friendAccept,
+  follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS,
+} from '../friends.js';
+import { privacyBadge, chooseForFriend, sharesSummary, initialsOf, socialMigrationBanner } from './privacy.js';
+
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const sinceLabel = (iso) => (iso ? `Membre depuis ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : '');
+const pad = (n) => String(n).padStart(2, '0');
+
+// Profils déjà chargés (retour instantané depuis une vue détaillée) et position de défilement
+const cache = new Map(); // clé → { at, view }
+const scrollOf = new Map(); // adresse → position
+const CACHE_MS = 60 * 1000;
+
+/** Adresse d'une œuvre depuis le profil : vue détaillée chez un ami, fiche normale chez moi. */
+function workHref(view, work) {
+  if (view.relation === 'self' || !work?.source) return itemUrl(work);
+  return `#/profil/${view.user_id}/oeuvre/${encodeURIComponent(work.source)}/${encodeURIComponent(work.source_id)}`;
+}
+
+/** Avancement d'une série : { label: 'S03 · 7/10', percent } d'après seasons = { "3": [10, 7] }. */
+export function progressOf(series) {
+  const season = series.last_season;
+  const [total, seen] = series.seasons?.[String(season)] || [0, 0];
+  if (!season) return { label: '', percent: 0 };
+  return { label: total ? `S${pad(season)} · ${seen}/${total}` : `S${pad(season)} · ${seen} vu${seen > 1 ? 's' : ''}`, percent: total ? Math.min(100, Math.round((seen / total) * 100)) : 0 };
+}
+
+/** Petite carte cliquable (affiche + titre + ligne). */
+function miniCard(href, work, line = '', badge = null) {
+  return h('article', { class: 'card' },
+    h('a', { class: 'card__link', href, 'aria-label': work.title },
+      h('div', { class: 'card__poster' }, poster(work), ...(badge ? [h('span', { class: 'card__badge' }, badge)] : []), h('span', { class: 'card__type' }, typeLabel(work))),
+      h('h2', { class: 'card__title' }, work.title),
+      h('p', { class: 'card__meta' }, line || String(work.year || ' '))));
+}
+
+const section = (title, ...content) => h('section', { class: 'panel profile__section' }, h('h2', { class: 'panel__title' }, title), ...content);
+
+// ---------------------------------------------------------------------------
+//  Page profil
+// ---------------------------------------------------------------------------
+/**
+ * target : 'moi' (ou vide) ou l'id d'un utilisateur.
+ * query  : « apercu=tous » (comme un ami, réglage commun) ou « apercu=<id d'un ami> ».
+ */
+export function renderProfile(root, target = '', query = '') {
+  const mine = !target || target === 'moi' || target === state.user?.id;
+  const userId = mine ? state.user.id : target;
+  const params = new URLSearchParams(query);
+  const preview = mine ? params.get('apercu') : null;
+  const asViewer = preview ? (preview === 'tous' ? DEFAULT_VIEWER : preview) : null;
+  const key = `${userId}|${asViewer || ''}`;
+  const hash = location.hash;
+
+  const back = mine && !preview ? [] : [h('a', { class: 'back', href: preview ? '#/confidentialite' : '#/amis' }, icon('back', 18), preview ? 'Ce que mes amis voient' : 'Mes amis')];
+  if (!state.social) {
+    root.replaceChildren(...back, h('h1', { class: 'page-title' }, 'Profil'), socialMigrationBanner(),
+      ...(mine ? [] : [h('p', {}, h('a', { class: 'btn', href: `#/ami/${userId}` }, 'Voir l’ancienne page de cet ami'))]));
+    return () => {};
+  }
+  let alive = true;
+  const body = h('div', { class: 'profile' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement du profil…'));
+  root.replaceChildren(...back, body);
+
+  async function load({ fresh = false } = {}) {
+    const hit = cache.get(key);
+    if (hit && !fresh && Date.now() - hit.at < CACHE_MS) return hit.view;
+    const view = await profileView(userId, asViewer);
+    cache.set(key, { at: Date.now(), view });
+    return view;
+  }
+
+  async function draw({ fresh = false } = {}) {
+    let view;
+    let choice = null;
+    try {
+      view = await load({ fresh });
+      if (view?.relation === 'friend' && !preview) choice = (await loadFriendShares()).get(userId) || null;
+    } catch (error) {
+      if (!alive) return;
+      body.replaceChildren(emptyState({ iconName: 'user', title: 'Profil indisponible', text: `Impossible de charger ce profil : ${error.message}`,
+        action: h('button', { class: 'btn', type: 'button', onClick: () => draw({ fresh: true }) }, 'Réessayer') }));
+      return;
+    }
+    if (!alive) return;
+    if (!view) {
+      body.replaceChildren(emptyState({ iconName: 'user', title: 'Profil introuvable', text: 'Ce profil est privé, ou cette personne n’est pas (ou plus) dans tes amis.',
+        action: h('a', { class: 'btn', href: '#/amis' }, 'Retour à mes amis') }));
+      return;
+    }
+    body.replaceChildren(...build(view, { mine: mine && !preview, preview, choice, redraw: () => draw({ fresh: true }) }));
+    // retour depuis une vue détaillée : on retrouve la même position
+    const y = scrollOf.get(hash);
+    if (y) requestAnimationFrame(() => window.scrollTo(0, y));
+  }
+  draw();
+  onPageRefresh(() => draw({ fresh: true }));
+  const onPrivacy = () => { cache.clear(); if (alive) draw({ fresh: true }); };
+  window.addEventListener('mc:privacy', onPrivacy);
+  return () => { alive = false; scrollOf.set(hash, window.scrollY); window.removeEventListener('mc:privacy', onPrivacy); };
+}
+
+/** Construit les blocs du profil (tableau d'éléments, jamais de null). */
+function build(view, { mine, preview, choice, redraw }) {
+  const sh = view.shares || {};
+  const out = [];
+  const others = view.relation !== 'self' || preview;
+
+  // ---- aperçu « comme un ami »
+  if (preview) {
+    out.push(h('div', { class: 'banner profile__preview' },
+      h('p', {}, h('strong', {}, preview === 'tous' ? 'Aperçu : ton profil vu par un ami' : 'Aperçu : ton profil vu par cet ami')),
+      h('p', {}, CATEGORY_KEYS.some((k) => sh[k]) ? 'Voici exactement ce qu’il voit avec tes réglages actuels.' : 'Avec tes réglages actuels, il ne voit que ton pseudo.'),
+      h('a', { class: 'btn btn--small', href: '#/confidentialite' }, 'Changer mes réglages')));
+  }
+
+  // ---- en-tête
+  const actions = [];
+  if (mine) {
+    actions.push(h('a', { class: 'btn btn--primary profile__privacy-btn', href: '#/confidentialite', 'data-testid': 'privacy-button' }, '🔒 Ce que mes amis voient'));
+  } else if (view.relation === 'friend' && !preview) {
+    const current = !choice ? null : (choice.shares || defaultShares());
+    const edit = h('button', { class: 'btn btn--small', type: 'button' }, choice ? 'Modifier' : 'Choisir');
+    edit.addEventListener('click', async () => { if (await chooseForFriend({ id: view.user_id, pseudo: view.pseudo }, { current: current || undefined, editing: true })) { window.dispatchEvent(new CustomEvent('mc:privacy')); } });
+    actions.push(h('p', { class: 'profile__sees' }, !choice ? 'Tu n’as pas encore choisi ce que cette personne voit de toi : elle ne voit rien.' : `Ce que ${view.pseudo} voit de toi : ${sharesSummary(current)}.`, ' ', edit));
+  } else if (!preview) {
+    if (view.request === 'envoyee') actions.push(h('span', { class: 'muted' }, 'Demande d’ami envoyée'));
+    else if (view.request === 'recue') actions.push(actionButton('Accepter sa demande d’ami', async () => { await friendAccept(view.user_id); toast(`${view.pseudo} est maintenant ton ami`); redraw(); }, 'btn btn--primary btn--small'));
+    else if (view.pseudo) actions.push(actionButton('Demander en ami', async () => { const r = await friendRequest(view.pseudo); toast(r === 'envoyee' ? 'Demande envoyée' : r === 'acceptee' ? 'Vous êtes maintenant amis' : 'Demande impossible'); redraw(); }, 'btn btn--primary btn--small'));
+    if (view.relation === 'follower') actions.push(actionButton('Ne plus suivre', async () => { await unfollow(view.user_id); toast('Tu ne suis plus ce profil'); redraw(); }, 'btn btn--small btn--ghost'));
+    else if (view.can_follow) actions.push(actionButton('Suivre', async () => { await follow(view.user_id); toast(`Tu suis ${view.pseudo}`); redraw(); }, 'btn btn--small'));
+  }
+  const rel = { self: '', friend: 'Ami', follower: 'Tu suis ce profil', none: '' }[view.relation] || '';
+  out.push(h('header', { class: 'profile__head' },
+    h('div', { class: 'profile__avatar', 'aria-hidden': 'true' }, initialsOf(view.pseudo)),
+    h('div', { class: 'profile__who' },
+      h('h1', { class: 'page-title' }, view.pseudo || (mine ? 'Mon profil' : 'Profil')),
+      h('p', { class: 'page-sub' }, [sinceLabel(view.since), preview ? '' : rel].filter(Boolean).join(' · ') || ' '),
+      ...(mine ? [privacyBadge(0)] : []))));
+  if (mine && !view.pseudo) out.push(h('div', { class: 'banner' }, h('p', {}, 'Choisis d’abord ton pseudo dans la page Amis pour que tes amis te trouvent.'), h('a', { class: 'btn btn--small', href: '#/amis' }, 'Choisir mon pseudo')));
+  if (actions.length) out.push(h('div', { class: 'profile__actions' }, actions));
+
+  // ---- favoris épinglés
+  const favs = [['fav_film', 'Film préféré'], ['fav_serie', 'Série préférée']].map(([field, label]) => {
+    const work = view[field];
+    if (!work && !mine) return null;
+    return h('div', { class: 'profile__fav' },
+      h('p', { class: 'field__label' }, `📌 ${label}`),
+      work ? miniCard(workHref(view, work), work, work.year ? String(work.year) : '') : h('p', { class: 'muted' }, 'Rien d’épinglé.'),
+      ...(mine ? [h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: () => pickFavorite(field, redraw) }, work ? 'Changer' : 'Épingler')] : []));
+  }).filter(Boolean);
+  if (favs.length) out.push(h('section', { class: 'profile__favs' }, favs));
+
+  // ---- compatibilité (ami qui partage ses notes)
+  if (others && view.relation !== 'self' && sh.notes && Array.isArray(view.notes)) {
+    const comp = compatibility(myWorkRatings(), view.notes);
+    if (comp) out.push(section('Compatibilité', h('p', { class: 'compat__score' }, h('span', { class: 'compat__value', 'data-testid': 'score' }, `${comp.score} %`), h('span', { class: 'muted' }, `sur ${comp.count} œuvre${comp.count > 1 ? 's' : ''} en commun`)),
+      h('div', { class: 'compat__bar', role: 'img', 'aria-label': `Compatibilité ${comp.score} pour cent` }, h('span', { style: { width: `${comp.score}%` } }))));
+  }
+
+  // ---- en cours
+  const series = Array.isArray(view.series) ? view.series : [];
+  const running = series.filter((s) => !s.finished && s.status !== 'abandoned');
+  if (sh.progress && running.length) {
+    out.push(section('En cours', h('ul', { class: 'progress-list' }, running.slice(0, 12).map((s) => {
+      const p = progressOf(s);
+      return h('li', {}, h('a', { class: 'progress-row', href: workHref(view, s) },
+        h('span', { class: 'progress-row__poster', 'aria-hidden': 'true' }, poster(s)),
+        h('span', { class: 'progress-row__text' },
+          h('strong', {}, s.title),
+          h('span', { class: 'progress-row__label' }, p.label),
+          h('span', { class: 'pbar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': p.percent, 'aria-label': `${s.title} : ${p.label}` }, h('span', { class: 'pbar__fill', style: { width: `${p.percent}%` } })))));
+    }))));
+  } else if (sh.progress && mine) out.push(section('En cours', h('p', { class: 'muted' }, 'Aucune série en cours.')));
+
+  // ---- terminés
+  const films = Array.isArray(view.recent_films) ? view.recent_films : [];
+  const done = series.filter((s) => s.finished);
+  if (sh.recent && (films.length || done.length)) {
+    const cards = [
+      ...films.map((f) => ({ when: f.watched_on || '', node: miniCard(workHref(view, f), f, f.watched_on ? formatDate(f.watched_on, { short: true }) : String(f.year || ''), f.rating ? `★ ${f.rating}` : null) })),
+      ...done.map((s) => ({ when: s.touched || '', node: miniCard(workHref(view, s), s, 'Série terminée', s.rating ? `★ ${s.rating}` : null) })),
+    ].sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0)).slice(0, 12).map((c) => c.node);
+    out.push(section('Terminés', h('div', { class: 'grid' }, cards)));
+  }
+
+  // ---- chiffres clés et badges
+  if (sh.stats && view.stats) {
+    const st = view.stats;
+    const badges = (st.badges || []).map((b) => BADGES.find((x) => x.id === b.badge)).filter(Boolean);
+    out.push(section('Chiffres clés',
+      h('div', { class: 'friend__tiles' },
+        [[st.films, 'films'], [st.series, 'séries'], [st.episodes, 'épisodes'], [st.average != null ? formatNumber(Number(st.average), 1) : '—', 'note moyenne']]
+          .map(([value, label]) => h('div', { class: 'friend__tile' }, h('strong', {}, String(value ?? 0)), h('span', {}, label)))),
+      ...(badges.length ? [h('p', { class: 'field__label social__who' }, 'Badges récents'), h('ul', { class: 'profile__badges' }, badges.map((b) => h('li', { title: b.text }, `🏅 ${b.name}`)))] : [])));
+  }
+
+  // ---- objectifs (instantané calculé par le site de la personne)
+  const goals = Array.isArray(view.goals) ? view.goals : [];
+  if (sh.goals && goals.length) {
+    out.push(section('Objectifs en cours', h('ul', { class: 'progress-list' }, goals.map((g) => {
+      const pr = g.progress || {};
+      const doneN = Number(pr.done) || 0;
+      const percent = Math.min(100, Math.round((doneN / g.target) * 100));
+      return h('li', { class: 'progress-row progress-row--goal' },
+        h('span', { class: 'progress-row__text' },
+          h('strong', {}, g.title || goalLabel(g)),
+          h('span', { class: 'progress-row__label' }, `${doneN} / ${g.target}${pr.streak > 1 ? ` · ${pr.streak} d’affilée` : ''}`),
+          h('span', { class: `pbar${doneN >= g.target ? ' is-done' : ''}`, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': g.target, 'aria-valuenow': Math.min(doneN, g.target), 'aria-label': `${g.title || goalLabel(g)} : ${doneN} sur ${g.target}` }, h('span', { class: 'pbar__fill', style: { width: `${percent}%` } }))));
+    })), ...(mine ? [h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')] : [])));
+  } else if (mine) out.push(section('Objectifs', h('p', { class: 'muted' }, 'Fixe-toi des objectifs (1 film par soirée, 3 films par semaine…).'), h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')));
+
+  // ---- listes publiques
+  const lists = Array.isArray(view.lists) ? view.lists : [];
+  if (sh.lists && lists.length) {
+    out.push(section(mine ? 'Mes listes partagées' : 'Ses listes', h('ul', { class: 'profile__lists' }, lists.map((l) => h('li', {},
+      h('a', { class: 'profile__list', href: mine ? `#/liste/${l.id}` : `#/l/${l.token}` },
+        h('span', { class: 'profile__list-emoji', 'aria-hidden': 'true' }, l.emoji || '📋'),
+        h('span', {}, h('strong', {}, l.name), h('span', { class: 'muted' }, ` · ${l.count} œuvre${l.count > 1 ? 's' : ''}`))))))));
+  }
+
+  // ---- notes (ami) : dernières notes avec commentaire
+  if (others && sh.notes && Array.isArray(view.notes) && view.notes.length) {
+    out.push(section('Dernières notes', h('div', { class: 'grid' }, view.notes.slice(0, 12).map((n) =>
+      miniCard(workHref(view, n), n, n.comment ? `« ${n.comment.slice(0, 60)} »` : (n.watched_on ? formatDate(n.watched_on, { short: true }) : String(n.year || '')), `★ ${n.rating}`)))));
+  }
+  if (others && sh.watchlist && Array.isArray(view.watchlist) && view.watchlist.length) {
+    out.push(section('Sa liste à voir', h('div', { class: 'grid' }, view.watchlist.slice(0, 12).map((w) => miniCard(workHref(view, w), w)))));
+  }
+
+  // ---- activité
+  const activity = Array.isArray(view.activity) ? view.activity : [];
+  if (sh.activity && activity.length) {
+    out.push(section(mine ? 'Mon activité' : 'Activité', h('ul', { class: 'activity' }, activity.slice(0, 10).map((a) => {
+      const [verb, what] = activityText(a);
+      const href = a.source ? workHref(view, a) : null;
+      return h('li', { class: 'activity__row' },
+        ...(a.source ? [h('a', { class: 'activity__poster', href, 'aria-hidden': 'true', tabindex: '-1' }, poster(a))] : []),
+        h('div', { class: 'activity__text' }, verb, href ? h('a', { href }, what) : what,
+          h('span', { class: 'muted activity__when' }, ` · ${formatDate(a.created_at.slice(0, 10), { short: true })}`)),
+        ...(a.rating ? [starDisplay(a.rating)] : []));
+    }))));
+  }
+
+  if (others && !preview && view.relation !== 'self' && !CATEGORY_KEYS.some((k) => sh[k])) {
+    out.push(h('div', { class: 'banner' }, h('p', {}, h('strong', {}, `${view.pseudo || 'Cette personne'} ne partage rien avec toi pour le moment.`)),
+      h('p', {}, 'Chacun choisit ce que ses amis voient, dans sa page « Ce que mes amis voient ».')));
+  }
+  return out;
+}
+
+const PERIOD = { day: 'par jour', week: 'par semaine', month: 'ce mois-ci', year: 'cette année' };
+const KIND = { films: 'films', series: 'séries terminées', episodes: 'épisodes', minutes: 'minutes', genre: 'œuvres' };
+function goalLabel(g) { return `${g.target} ${g.kind === 'genre' ? `${g.genre}` : KIND[g.kind] || ''} ${PERIOD[g.period] || ''}`.trim(); }
+
+function actionButton(label, fn, cls) {
+  const button = h('button', { class: cls, type: 'button' }, label);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await fn(); } catch (error) { toast(`Action impossible : ${error.message}`, 'error'); button.disabled = false; }
+  });
+  return button;
+}
+
+/** Choisir le film / la série épinglé(e) parmi mes œuvres les mieux notées. */
+function pickFavorite(field, redraw) {
+  const type = field === 'fav_film' ? 'film' : 'serie';
+  const works = collection().filter((e) => e.item.type === type)
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || String(a.item.title).localeCompare(b.item.title))
+    .slice(0, 60);
+  const select = h('select', { class: 'select', 'aria-label': type === 'film' ? 'Film préféré' : 'Série préférée' },
+    h('option', { value: '' }, '— Aucun —'),
+    works.map((e, i) => h('option', { value: String(i) }, `${e.item.title}${e.item.year ? ` (${e.item.year})` : ''}`)));
+  const save = h('button', { class: 'btn btn--primary', type: 'button' }, 'Épingler');
+  const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
+  const panel = h('div', { class: 'modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Épingler un favori' },
+    h('h2', { class: 'modal__title' }, type === 'film' ? 'Mon film préféré' : 'Ma série préférée'),
+    h('p', { class: 'modal__sub' }, 'Choisis parmi ta collection (les mieux notés en premier).'), select,
+    h('div', { class: 'modal__foot' }, cancel, save));
+  const modal = h('div', { class: 'modal' }, panel);
+  const close = () => { modal.classList.remove('is-visible'); setTimeout(() => modal.remove(), 220); };
+  cancel.addEventListener('click', close);
+  modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
+  save.addEventListener('click', async () => {
+    const entry = select.value === '' ? null : works[Number(select.value)];
+    const it = entry?.item;
+    save.disabled = true;
+    try {
+      await saveProfile({ [field]: it ? { source: it.source, source_id: String(it.source_id), type: it.type, title: it.title, year: it.year || null, poster_url: it.poster_url || null } : null });
+      cache.clear();
+      toast(it ? `« ${it.title} » épinglé` : 'Favori retiré');
+      close();
+      redraw();
+    } catch (error) { toast(error.message, 'error'); save.disabled = false; }
+  });
+  document.body.append(modal);
+  requestAnimationFrame(() => requestAnimationFrame(() => { modal.classList.add('is-visible'); select.focus(); }));
+}
+
+// ---------------------------------------------------------------------------
+//  Vue détaillée d'une œuvre chez un ami
+// ---------------------------------------------------------------------------
+export function renderFriendWork(root, friendId, source, id) {
+  const backHref = `#/profil/${friendId}`;
+  const back = h('a', { class: 'back', href: backHref }, icon('back', 18), 'Retour au profil');
+  // (le profil se réaffiche tout de suite depuis sa mémoire, à la même position)
+  if (!state.social) { root.replaceChildren(back, socialMigrationBanner()); return () => {}; }
+  let alive = true;
+  const body = h('div', { class: 'friendwork' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
+  root.replaceChildren(back, body);
+
+  async function draw() {
+    let data;
+    try { data = await friendWork(friendId, source, id); } catch (error) {
+      if (!alive) return;
+      body.replaceChildren(emptyState({ iconName: 'user', title: 'Indisponible', text: error.message, action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') }));
+      return;
+    }
+    if (!alive) return;
+    if (!data) {
+      // rien de partagé sur cette œuvre : on propose seulement la fiche normale
+      body.replaceChildren(emptyState({ iconName: 'grid', title: 'Rien à afficher', text: 'Cette personne ne partage pas ce détail avec toi.',
+        action: h('a', { class: 'btn', href: itemUrl({ source, source_id: id }) }, 'Voir la fiche de l’œuvre') }));
+      return;
+    }
+    const it = data.item;
+    const sh = data.shares || {};
+    const rows = Array.isArray(data.ratings) ? data.ratings : [];
+    const work = rows.find((r) => r.season == null && r.episode == null);
+    const summary = it.summary_fr || it.summary_original || '';
+    const facts = [it.year, (it.countries || []).slice(0, 2).join(', '), (it.genres || []).slice(0, 3).join(', '), it.type === 'film' && it.runtime ? `${it.runtime} min` : '']
+      .filter(Boolean).join(' · ');
+
+    // ---- ce que l'ami en a fait
+    const theirs = [];
+    if (work?.rating) theirs.push(h('div', { class: 'friendwork__note' }, starDisplay(work.rating, 'md'), h('span', {}, `${work.rating}/5`)));
+    if (work?.comment) theirs.push(h('p', { class: 'friendwork__comment' }, `« ${work.comment} »`));
+    if (work?.watched_on) theirs.push(h('p', { class: 'muted' }, `Vu le ${formatDate(work.watched_on)}`));
+    if (it.type === 'serie') {
+      const bySeason = new Map();
+      for (const r of rows) {
+        if (r.season == null) continue;
+        if (!bySeason.has(r.season)) bySeason.set(r.season, { season: null, episodes: [] });
+        if (r.episode == null) bySeason.get(r.season).season = r; else bySeason.get(r.season).episodes.push(r);
+      }
+      const meta = it.seasons_meta && typeof it.seasons_meta === 'object' ? it.seasons_meta : {};
+      const seasons = [...new Set([...bySeason.keys(), ...Object.keys(meta).map(Number).filter((n) => n > 0)])].sort((a, b) => a - b);
+      const seasonBlocks = seasons.filter((n) => bySeason.has(n)).map((n) => {
+        const entry = bySeason.get(n);
+        const total = Array.isArray(meta[String(n)]) ? meta[String(n)].length : 0;
+        const seen = entry.episodes.length;
+        return h('details', { class: 'friendwork__season', open: seasons.length <= 2 || null },
+          h('summary', {}, h('strong', {}, `Saison ${n}`), h('span', { class: 'muted' }, ` · ${total ? `${seen}/${total}` : `${seen} épisode${seen > 1 ? 's' : ''} vu${seen > 1 ? 's' : ''}`}`),
+            ...(entry.season?.rating ? [' ', starDisplay(entry.season.rating)] : [])),
+          ...(entry.season?.comment ? [h('p', { class: 'friendwork__comment' }, `« ${entry.season.comment} »`)] : []),
+          h('ul', { class: 'friendwork__episodes' }, entry.episodes.sort((a, b) => a.episode - b.episode).map((ep) => h('li', {},
+            h('span', { class: 'friendwork__ep' }, `S${pad(n)}E${pad(ep.episode)}`),
+            ...(ep.rating ? [starDisplay(ep.rating)] : [h('span', { class: 'muted' }, 'vu')]),
+            ...(ep.watched_on ? [h('span', { class: 'muted' }, formatDate(ep.watched_on, { short: true }))] : []),
+            ...(ep.comment ? [h('span', { class: 'friendwork__comment' }, `« ${ep.comment} »`)] : [])))));
+      });
+      if (seasonBlocks.length) theirs.push(h('div', { class: 'friendwork__seasons' }, seasonBlocks));
+    }
+    if (data.in_watchlist) theirs.push(h('p', { class: 'muted' }, '🔖 Dans sa liste à voir'));
+    if (!theirs.length) theirs.push(h('p', { class: 'muted' }, 'Pas de note partagée pour cette œuvre.'));
+
+    // ---- moi
+    const mineItem = findItem(it.source, it.source_id);
+    const myRating = mineItem ? getRating(mineItem.id) : null;
+    const myAvg = mineItem && it.type === 'serie' ? seriesAverage(mineItem.id) : null;
+    const myLine = myRating?.rating ? [starDisplay(myRating.rating, 'md'), h('span', {}, `${myRating.rating}/5`)]
+      : myAvg ? [h('span', {}, `Ta moyenne : ${formatNumber(myAvg.value, 1)}★`)]
+        : mineItem && (myRating || state.ratings.some((r) => r.item_id === mineItem.id)) ? [h('span', { class: 'muted' }, 'Vu, pas encore noté')]
+          : [h('span', { class: 'muted' }, 'Pas encore vu')];
+    const itemData = { ...it, source_id: String(it.source_id) };
+    const watchBtn = h('button', { class: 'btn btn--small', type: 'button', disabled: (mineItem && isInWatchlist(mineItem.id)) || null }, mineItem && isInWatchlist(mineItem.id) ? '🔖 Dans ta liste à voir' : 'Ajouter à ma liste à voir');
+    watchBtn.addEventListener('click', async () => {
+      watchBtn.disabled = true;
+      try { await addToWatchlist(itemData); showSaved({ label: 'Ajouté à ta liste à voir', title: it.title, short: true }); watchBtn.textContent = '🔖 Dans ta liste à voir'; } catch (error) { toast(error.message, 'error'); watchBtn.disabled = false; }
+    });
+    const rateBtn = h('button', { class: 'btn btn--primary btn--small', type: 'button' }, myRating?.rating ? 'Modifier ma note' : 'Je l’ai vu → noter');
+    rateBtn.addEventListener('click', () => openQuickRate(itemData, { onSaved: () => { if (alive) draw(); } }));
+
+    const friendsBlock = h('div', {});
+    friendsRatingsBlock(it.source, it.source_id).then((node) => { if (node && alive) friendsBlock.replaceChildren(node); }).catch(() => {});
+
+    body.replaceChildren(
+      h('header', { class: 'friendwork__head' },
+        h('div', { class: 'friendwork__poster' }, poster(it, { size: 'full', lazy: false })),
+        h('div', { class: 'friendwork__info' },
+          h('p', { class: 'muted' }, typeLabel(it)),
+          h('h1', { class: 'page-title' }, it.title),
+          ...(facts ? [h('p', { class: 'muted' }, facts)] : []),
+          ...(summary ? [h('p', { class: 'friendwork__summary' }, summary.length > 600 ? `${summary.slice(0, 600)}…` : summary)] : []),
+          h('a', { class: 'btn btn--small btn--ghost', href: itemUrl(it) }, 'Fiche complète', icon('chevron', 14)))),
+      h('div', { class: 'friendwork__compare' },
+        h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, data.pseudo || 'Ton ami'), ...theirs),
+        h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Toi'),
+          h('div', { class: 'friendwork__note' }, ...myLine),
+          h('div', { class: 'friendwork__actions' }, rateBtn, watchBtn, ...[addToListButton(itemData)].filter(Boolean)))),
+      friendsBlock);
+    void sh;
+  }
+  draw();
+  return () => { alive = false; };
+}

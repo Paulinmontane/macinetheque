@@ -18,6 +18,17 @@ export function db(env) {
       if (!r.ok) throw new Error(`${name} : HTTP ${r.status}`);
       return r.json();
     },
+    /** Modifie des lignes (PATCH) et renvoie celles qui ont changé. */
+    async update(path, patch) {
+      const r = await fetch(`${base}/${path}`, { method: 'PATCH', headers: { ...headers, Prefer: 'return=representation' }, body: JSON.stringify(patch) });
+      if (!r.ok) throw new Error(`${path} : HTTP ${r.status} ${await r.text()}`);
+      return r.json();
+    },
+    /** Ajoute ou remplace des lignes (clé primaire). */
+    async upsert(table, rows) {
+      const r = await fetch(`${base}/${table}`, { method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+      if (!r.ok) throw new Error(`${table} : HTTP ${r.status} ${await r.text()}`);
+    },
     async remove(path) {
       const r = await fetch(`${base}/${path}`, { method: 'DELETE', headers });
       if (!r.ok) throw new Error(`${path} : HTTP ${r.status}`);

@@ -27,12 +27,13 @@
 
 /* personnes (amis, demandes, membres) */
 .people { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
-.person { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.person:last-child { border-bottom: 0; }
+/* (« .people » devant : la page acteur, css/person.css, a aussi une classe .person) */
+.people > .person { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.people > .person:last-child { border-bottom: 0; }
 .person__avatar { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-text); font-weight: 800; }
 .person__avatar--big { width: 56px; height: 56px; font-size: 1.4rem; }
-.person__name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-.person__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.people .person__name { flex: 1; min-width: 0; color: var(--text); font-size: 1rem; font-weight: 600; letter-spacing: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.people .person__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 /* fil d'activité */
 .activity { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
@@ -121,3 +122,122 @@
 /* petites affiches : le titre de remplacement doit tenir dans la vignette */
 .lrow__poster .poster, .activity__poster .poster { padding: 2px; }
 .lrow__poster .poster__title, .activity__poster .poster__title { font-size: 0.52rem; line-height: 1.15; }
+
+/* ============================================================================
+   V5 « social » : profil, confidentialité, suggestions de pseudos, fil.
+   ========================================================================== */
+/* ---------------------------------------------------------------- page Amis */
+.friends__top { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.friends__top .btn { flex: 1 1 200px; justify-content: center; }
+
+/* suggestions de pseudos (même style que la recherche de films) */
+.pseudo { align-items: flex-start; }
+.pseudo__field { position: relative; flex: 1 1 200px; min-width: 0; }
+.pseudo__field .input { width: 100%; }
+.pseudo__list { top: calc(100% + 6px); }
+.pseudo__row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
+.pseudo__row .person__avatar { width: 34px; height: 34px; font-size: 0.85rem; }
+.pseudo__row[aria-selected="true"], .pseudo__row:hover { background: var(--accent-soft); }
+
+/* fil d'activité avec réactions et commentaires */
+.feed { gap: 14px; }
+.feed__row { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.feed__row:last-child { border-bottom: 0; padding-bottom: 0; }
+.feed__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-left: 48px; }
+.feed__reactions { display: flex; flex-wrap: wrap; gap: 4px; }
+.feed__react { display: inline-flex; align-items: center; gap: 3px; min-width: 36px; min-height: 32px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: 0.95rem; cursor: pointer; }
+.feed__react.is-mine { border-color: var(--accent); background: var(--accent-soft); }
+.feed__react:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.feed__count { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.feed__toggle { gap: 4px; }
+.feed__thread { display: grid; gap: 8px; padding-left: 48px; }
+.feed__comments { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.feed__delete { margin-left: 6px; padding: 2px; border: 0; background: transparent; color: var(--muted); cursor: pointer; vertical-align: middle; }
+.activity__when { white-space: nowrap; }
+
+/* ---------------------------------------------------------------- confidentialité */
+.privacy__summary { margin: 0 0 12px; color: var(--title); font-weight: 700; }
+.privacy__quick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.privacy__preset { flex: 1 1 140px; justify-content: center; }
+.privacy__list { gap: 0; margin-top: 6px; }
+.privacy__row { align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.privacy__row:last-child { border-bottom: 0; }
+.privacy__emoji { flex: none; width: 30px; font-size: 1.35rem; line-height: 1.3; text-align: center; }
+.privacy__text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.privacy__text strong { color: var(--title); }
+.privacy__text .muted { font-size: 0.86rem; }
+.privacy__state { justify-self: start; margin-top: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 0.78rem; font-weight: 700; }
+.privacy__state.is-on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
+.privacy__row .switch__track { margin-top: 4px; }
+.privacy__preview { margin-top: 14px; width: 100%; justify-content: center; }
+.privacy__friend-state { display: block; color: var(--muted); font-size: 0.82rem; font-weight: 500; }
+.privacy__friend-state.is-pending { color: var(--warn, var(--accent-text)); font-weight: 700; }
+
+/* badge « Profil privé / Partagé » */
+.privacy-badge { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--title); font-size: 0.86rem; font-weight: 700; text-decoration: none; }
+.privacy-badge.is-shared { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
+.privacy-badge__more { font-weight: 500; }
+
+/* écran plein écran « Qu'est-ce que ton ami pourra voir ? » */
+.fullsheet { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; padding: max(16px, var(--safe-top, 0px)) 16px max(16px, var(--safe-bottom, 0px)); background: var(--scrim); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; transition: opacity 0.22s var(--ease); overflow-y: auto; overscroll-behavior: contain; }
+.fullsheet.is-visible { opacity: 1; }
+.fullsheet__box { display: grid; gap: 12px; justify-items: center; width: min(100%, 520px); max-height: 100%; padding: 26px 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); box-shadow: var(--shadow); text-align: center; transform: translateY(10px); transition: transform 0.22s var(--ease); overflow-y: auto; }
+.fullsheet.is-visible .fullsheet__box { transform: none; }
+.fullsheet__avatar { width: 64px; height: 64px; font-size: 1.5rem; }
+.fullsheet__title { color: var(--title); font-size: clamp(1.3rem, 5vw, 1.7rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
+.fullsheet__sub { color: var(--muted); text-wrap: pretty; }
+.fullsheet__actions { display: grid; gap: 10px; width: 100%; }
+.fullsheet__big { justify-content: center; gap: 10px; min-height: 56px; font-size: 1.05rem; font-weight: 700; }
+.fullsheet__custom { width: 100%; text-align: left; }
+.fullsheet__foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+html.has-fullsheet { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .fullsheet, .fullsheet__box { transition: none; } }
+
+/* ---------------------------------------------------------------- profil */
+.profile { display: grid; gap: 4px; }
+.profile__head { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.profile__avatar { flex: none; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; }
+.profile__who { min-width: 0; }
+.profile__who .page-title { overflow-wrap: anywhere; }
+.profile__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.profile__privacy-btn { flex: 1 1 260px; justify-content: center; min-height: 50px; font-size: 1.02rem; }
+.profile__sees { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.profile__preview { margin-bottom: 12px; }
+.profile__favs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.profile__fav { display: grid; gap: 6px; align-content: start; }
+.profile__fav .card { max-width: 170px; }
+.profile__badges { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.profile__badges li { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font-size: 0.85rem; }
+.profile__lists { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.profile__list { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); text-decoration: none; }
+.profile__list-emoji { font-size: 1.3rem; }
+
+/* séries en cours / objectifs : une ligne par élément avec barre */
+.progress-list { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.progress-row { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; }
+.progress-row__poster { flex: none; width: 44px; }
+.progress-row__poster .poster { border-radius: 6px; box-shadow: none; }
+.progress-row__text { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.progress-row__text strong { color: var(--title); overflow-wrap: anywhere; }
+.progress-row__label { color: var(--accent-text); font-size: 0.85rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.progress-row .pbar { height: 8px; }
+
+/* ---------------------------------------------------------------- œuvre chez un ami */
+.friendwork__head { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 14px; }
+.friendwork__poster .poster { border-radius: 10px; }
+.friendwork__info { display: grid; gap: 6px; justify-items: start; }
+.friendwork__summary { color: var(--text); font-size: 0.92rem; text-wrap: pretty; }
+.friendwork__compare { display: grid; gap: 12px; }
+.friendwork__note { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-weight: 700; }
+.friendwork__comment { margin: 4px 0; color: var(--text); font-style: italic; overflow-wrap: anywhere; }
+.friendwork__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.friendwork__seasons { display: grid; gap: 6px; margin-top: 8px; }
+.friendwork__season { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.friendwork__season summary { cursor: pointer; }
+.friendwork__episodes { list-style: none; display: grid; gap: 4px; margin: 8px 0 0; padding: 0; font-size: 0.88rem; }
+.friendwork__episodes li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.friendwork__ep { min-width: 62px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (min-width: 720px) {
+  .friendwork__compare { grid-template-columns: 1fr 1fr; }
+  .friendwork__head { grid-template-columns: 180px minmax(0, 1fr); }
+}

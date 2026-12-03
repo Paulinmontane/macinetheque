@@ -1,0 +1,143 @@
+// Tests dans le navigateur : suggestions de pseudos, écran de choix à chaque nouvel ami,
+// confidentialité, profil, vue détaillée, fil (réactions, commentaires), iPhone, mode clair.
+import { user, rest, rpc, check, done } from './lib.mjs';
+import { browser, open, login, badText, SITE } from './ui.lib.mjs';
+import fs from 'node:fs';
+const run = Date.now().toString(36).slice(-5);
+const mk = async (name) => { const u = await user(`${name}-${run}@test.local`); u.pseudo = `${name}_${run}`; await rest(u, 'profiles', { method: 'POST', body: { user_id: u.id, pseudo: u.pseudo } }); return u; };
+const A = await mk('jorys'), B = await mk('romain'), C = await mk('lea');
+// données d'A : un film noté et commenté, une série en cours (S01 vue, S02E01)
+const film = (await rest(A, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'wikidata', source_id: `Q${run}`, type: 'film', title: 'Dune', year: 2021, genres: ['Science-fiction'] } })).data[0];
+const serie = (await rest(A, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'tvmaze', source_id: '17861', type: 'serie', title: 'Dark', seasons_meta: { 1: [[1, 50], [2, 50], [3, 50]], 2: [[1, 50], [2, 50], [3, 50]] } } })).data[0];
+await rest(A, 'ratings', { method: 'POST', body: { item_id: film.id, rating: 5, comment: 'Chef-d’œuvre', watched_on: '2026-11-20' } });
+for (const ep of [1, 2, 3]) await rest(A, 'ratings', { method: 'POST', body: { item_id: serie.id, season: 1, episode: ep, rating: 4, watched_on: `2026-11-2${ep}` } });
+await rest(A, 'ratings', { method: 'POST', body: { item_id: serie.id, season: 2, episode: 1, watched_on: '2026-11-25' } });
+// C est amie de B (pour « amis en commun »)
+await rpc(B, 'friend_request', { target_pseudo: C.pseudo }); await rpc(C, 'friend_accept', { other: B.id });
+await rest(B, 'friend_shares', { method: 'POST', body: { owner: B.id, friend: C.id, shares: null } });
+await rest(C, 'friend_shares', { method: 'POST', body: { owner: C.id, friend: B.id, shares: null } });
+
+const b = await browser();
+const shots = process.env.SHOTS_DIR || '/tmp/macinetheque-shots'; fs.mkdirSync(shots, { recursive: true });
+// ---- C cherche « jor » : A proposé, sans email
+const pc = await open(b);
+await login(pc, C);
+await pc.goto(`${SITE}#/amis`);
+await pc.fill('input[aria-label="Pseudo de ton ami"]', 'jorys_');
+await pc.waitForSelector('.pseudo__row', { timeout: 8000 });
+const sugg = await pc.locator('.pseudo__list').innerText();
+check('suggestions de pseudos pendant la frappe', sugg.includes(A.pseudo), sugg);
+check('jamais d’email dans les suggestions', !sugg.includes('@'));
+// ---- A cherche « rom » : B proposé ; un tap envoie la demande
+const pa = await open(b);
+await login(pa, A);
+await pa.goto(`${SITE}#/amis`);
+await pa.fill('input[aria-label="Pseudo de ton ami"]', B.pseudo);
+await pa.waitForSelector('.pseudo__row', { timeout: 8000 });
+await pa.keyboard.press('ArrowDown');
+await pa.keyboard.press('Enter');
+await pa.waitForTimeout(800);
+check('un tap envoie la demande', (await rest(B, 'notifications?kind=eq.friends')).data.some((n) => /veut devenir/.test(n.body)));
+// ---- B accepte : écran plein écran « Qu'est-ce que … pourra voir ? »
+const pb = await open(b, { phone: true });
+await login(pb, B);
+await pb.goto(`${SITE}#/amis`);
+await pb.getByRole('button', { name: 'Accepter', exact: true }).click();
+await pb.waitForSelector('.fullsheet.is-visible', { timeout: 8000 });
+check('écran « Qu’est-ce que … pourra voir ? » après acceptation', (await pb.locator('.fullsheet__title').innerText()).includes(A.pseudo));
+await pb.screenshot({ path: `${shots}/choix-ami-iphone.png` });
+await pb.getByRole('button', { name: /Tout partager avec cette personne/ }).click();
+await pb.waitForTimeout(600);
+const bShares = (await rest(B, `friend_shares?friend=eq.${A.id}`)).data[0];
+check('« Tout partager » en un tap', bShares && (bShares.shares === null ? false : Object.values(bShares.shares).every(Boolean)), JSON.stringify(bShares));
+// ---- A : à l'ouverture, l'écran apparaît aussi (A n'a pas encore choisi) → « Choisir moi-même » → notes seulement
+await pa.reload();
+await pa.waitForSelector('.fullsheet.is-visible', { timeout: 10000 });
+check('l’écran s’affiche aussi chez celui qui a demandé', (await pa.locator('.fullsheet__title').innerText()).includes(B.pseudo));
+await pa.getByRole('button', { name: /Choisir moi-même/ }).click();
+await pa.locator('.fullsheet label[for$="-notes"]').click();
+await pa.locator('.fullsheet label[for$="-comments"]').click();
+await pa.getByRole('button', { name: 'Confirmer' }).click();
+await pa.waitForTimeout(600);
+const aShares = (await rest(A, `friend_shares?friend=eq.${B.id}`)).data[0]?.shares;
+check('« Choisir moi-même » : notes + commentaires seulement', aShares?.notes && aShares?.comments && !aShares.progress && !aShares.stats, JSON.stringify(aShares));
+
+// ---- B ouvre le profil d'A : notes visibles, séries en cours non
+await pb.goto(`${SITE}#/profil/${A.id}`);
+await pb.waitForSelector('.profile__head', { timeout: 8000 });
+let txt = await pb.locator('#view').innerText();
+check('profil d’ami : dernières notes visibles', txt.includes('Dernières notes') && txt.includes('Dune'));
+check('profil d’ami : séries en cours masquées (non partagées)', !txt.includes('En cours'));
+check('profil d’ami : rappel de ce qu’il voit de moi', /voit de toi/.test(txt));
+await pb.evaluate(() => window.scrollTo(0, 300));
+const y0 = await pb.evaluate(() => window.scrollY);
+await pb.locator('.profile__section .card__link', { hasText: 'Dune' }).first().click();
+await pb.waitForSelector('.friendwork__compare', { timeout: 8000 });
+txt = await pb.locator('#view').innerText();
+check('vue détaillée : note de l’ami et son commentaire', txt.includes('5/5') && txt.includes('Chef-d’œuvre'));
+check('vue détaillée : ma colonne « Pas encore vu » + boutons', txt.includes('Pas encore vu') && txt.includes('Ajouter à ma liste à voir') && /noter/.test(txt));
+await pb.screenshot({ path: `${shots}/oeuvre-ami-iphone.png`, fullPage: true });
+await pb.locator('.back').click();
+await pb.waitForSelector('.profile__head', { timeout: 8000 });
+await pb.waitForTimeout(300);
+const y1 = await pb.evaluate(() => window.scrollY);
+check('retour : même position sur le profil', Math.abs(y1 - y0) < 40, `${y0} → ${y1}`);
+// adresse directe d'une œuvre non partagée (séries en cours) : rien
+await pb.goto(`${SITE}#/profil/${A.id}/oeuvre/tvmaze/17861`);
+await pb.waitForTimeout(1500);
+txt = await pb.locator('#view').innerText();
+check('adresse directe : épisodes notés visibles (notes partagées), épisode vu non noté masqué (en cours non partagé)', txt.includes('S01E01') && !txt.includes('S02E01'));
+
+// ---- A ouvre son profil : bouton confidentialité + badge, séries en cours
+await pa.goto(`${SITE}#/profil`);
+await pa.waitForSelector('.profile__head', { timeout: 8000 });
+txt = await pa.locator('#view').innerText();
+check('mon profil : gros bouton « Ce que mes amis voient »', txt.includes('Ce que mes amis voient'));
+check('mon profil : badge 🔒 / 👥 visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
+check('mon profil : séries en cours « S02 · 1/3 »', txt.includes('S02 · 1/3'));
+// ---- page Confidentialité : « Tout partager », puis aperçu comme un ami
+await pa.goto(`${SITE}#/confidentialite`);
+await pa.waitForSelector('.privacy__preset');
+check('9 interrupteurs', (await pa.locator('.privacy__list .privacy__row').count()) === 9);
+await pa.getByRole('button', { name: '⭐ Recommandé' }).click();
+await pa.waitForTimeout(500);
+const prof = (await rest(A, `profiles?user_id=eq.${A.id}`)).data[0];
+check('« Recommandé » = notes + derniers visionnages', prof.share_notes && prof.share_recent && !prof.share_stats && !prof.share_comments);
+check('exception de Romain affichée', (await pa.locator('.privacy__friends').innerText()).includes('Exception'));
+await pa.click('[data-testid=preview]');
+await pa.waitForSelector('.profile__preview');
+txt = await pa.locator('#view').innerText();
+check('aperçu « comme un ami » fidèle (Terminés visible, pas les stats)', txt.includes('Terminés') && !txt.includes('Chiffres clés'));
+await pa.screenshot({ path: `${shots}/apercu-ordi.png`, fullPage: true });
+
+// ---- fil : A publie une activité, B la voit, réagit et commente
+await rest(A, `friend_shares?owner=eq.${A.id}&friend=eq.${B.id}`, { method: 'PATCH', body: { shares: { notes: true, comments: true, activity: true } } });
+await rest(A, 'activity', { method: 'POST', body: { user_id: A.id, kind: 'finished', source: 'tvmaze', source_id: '17861', type: 'serie', title: 'Dark' } });
+await pb.goto(`${SITE}#/amis`);
+await pb.waitForSelector('.feed__row', { timeout: 8000 });
+check('fil : « a terminé Dark »', (await pb.locator('.feed').innerText()).includes('a terminé Dark'));
+await pb.locator('.feed__react').first().click();
+await pb.waitForTimeout(500);
+check('réaction enregistrée', (await rest(B, 'activity_reactions')).data.length === 1);
+await pb.locator('.feed__toggle').first().click();
+await pb.fill('.feed__thread input', 'Trop bien la fin !');
+await pb.locator('.feed__thread button[type=submit]').click();
+await pb.waitForTimeout(800);
+check('commentaire publié et affiché', (await pb.locator('.feed__comments').innerText()).includes('Trop bien la fin'));
+await pb.screenshot({ path: `${shots}/fil-iphone.png`, fullPage: true });
+
+// ---- mode clair + iPhone : pages principales sans erreur ni « null »
+const pl = await open(b, { phone: true, light: true });
+await login(pl, A);
+for (const hash of ['#/profil', '#/confidentialite', '#/amis', `#/profil/${B.id}`]) {
+  await pl.goto(`${SITE}${hash}`);
+  await pl.waitForTimeout(1500);
+  const bad = await badText(pl);
+  const overflow = await pl.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  check(`clair iPhone ${hash} : pas de texte cassé ni de défilement horizontal`, !bad.length && !overflow, `${bad.join(',')} overflow=${overflow}`);
+}
+await pl.goto(`${SITE}#/confidentialite`); await pl.waitForTimeout(1200);
+await pl.screenshot({ path: `${shots}/confidentialite-clair-iphone.png`, fullPage: true });
+for (const [name, p] of [['C', pc], ['A', pa], ['B', pb], ['clair', pl]]) check(`aucune erreur JavaScript (${name})`, !p.errors.length, p.errors.join(' | '));
+await b.close();
+done();
