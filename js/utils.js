@@ -148,6 +148,61 @@ export async function fetchJson(url, { signal, timeout = 12000, headers } = {}) 
   }
 }
 
+// ---------------------------------------------------------------------------
+//  Mémoire durable (dans le navigateur) des réponses des sources qui changent
+//  très peu (Wikidata, TVMaze). Ce sont des données publiques, les mêmes pour
+//  tout le monde : rien de personnel n'est gardé ici.
+// ---------------------------------------------------------------------------
+const KEEP = 'macinetheque:memoire:';
+const KEEP_DAY = 86400000;
+const KEEP_BIG = new Set(['wikidata:fiches']); // tri à part (voir getFilmsFacts)
+
+/** Réponse gardée sous `key` : { at, value } ou null. */
+export function keepRead(key) {
+  try { return JSON.parse(localStorage.getItem(KEEP + key) || 'null'); } catch { return null; }
+}
+
+/** Garde une réponse (sans erreur si le stockage est plein ou indisponible). */
+export function keepWrite(key, value) {
+  const text = JSON.stringify({ at: Date.now(), value });
+  try {
+    localStorage.setItem(KEEP + key, text);
+  } catch {
+    // stockage plein : on efface les anciennes réponses et on réessaie une fois
+    try { forgetKept(0); localStorage.setItem(KEEP + key, text); } catch { /* tant pis : on fera sans */ }
+  }
+}
+
+/** Efface les réponses gardées depuis plus de `days` jours. */
+function forgetKept(days) {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(KEEP) || KEEP_BIG.has(key.slice(KEEP.length))) continue;
+      const at = JSON.parse(localStorage.getItem(key) || 'null')?.at || 0;
+      if (Date.now() - at > days * KEEP_DAY) localStorage.removeItem(key);
+    }
+  } catch { /* rien */ }
+}
+
+let keptCleaned = false;
+/**
+ * Réponse gardée de moins de `days` jours, sinon `load()` (gardée à son tour).
+ * Si la source ne répond pas, l'ancienne réponse sert quand même.
+ */
+export async function remembered(key, days, load) {
+  if (!keptCleaned) { keptCleaned = true; forgetKept(30); } // ménage une fois par visite
+  const kept = keepRead(key);
+  if (kept && Date.now() - kept.at < days * KEEP_DAY) return kept.value;
+  try {
+    const value = await load();
+    keepWrite(key, value);
+    return value;
+  } catch (error) {
+    if (kept && !isAbort(error)) return kept.value; // source en panne : on se sert de l'ancienne réponse
+    throw error;
+  }
+}
+
 /** Vrai si l'erreur vient d'une annulation volontaire (nouvelle frappe, etc.). */
 export function isAbort(error) {
   return error?.name === 'AbortError';

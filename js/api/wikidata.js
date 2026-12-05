@@ -14,7 +14,7 @@
 //  On utilise le point d'accès SPARQL de Wikidata (query.wikidata.org) et
 //  l'API REST de Wikipédia : les deux autorisent les appels depuis un site web.
 // ============================================================================
-import { fetchJson, normalize, capitalize } from '../utils.js';
+import { fetchJson, normalize, capitalize, isAbort, remembered, keepRead, keepWrite } from '../utils.js';
 
 const SPARQL = 'https://query.wikidata.org/sparql';
 
@@ -40,8 +40,42 @@ export const LABELS = 'SERVICE wikibase:label { bd:serviceParam wikibase:languag
 export const qidOf = (uri) => String(uri).split('/').pop();
 const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
-/** Exécute une requête SPARQL et renvoie des lignes { variable: valeur }. */
-export async function sparql(query, signal, timeout = 12000) {
+// Wikidata n'accepte que 5 requêtes à la fois par visiteur : au-delà, il répond
+// « trop de demandes » et tout ralentit (pauses, nouvelles tentatives). Les
+// grosses requêtes des suggestions passent donc par une file : 4 au plus en même
+// temps (la 5e place reste libre pour la barre de recherche, jamais retardée).
+const MAX_AT_ONCE = 4;
+let inQueue = 0;
+const queue = [];
+async function takeTurn() {
+  if (inQueue < MAX_AT_ONCE) { inQueue += 1; return; }
+  await new Promise((resolve) => queue.push(resolve)); // la place est passée directement (voir endTurn)
+}
+function endTurn() {
+  const next = queue.shift();
+  if (next) next(); else inQueue -= 1;
+}
+
+// Les réponses qui changent très peu (films les plus connus d'un genre, d'un
+// réalisateur, d'un acteur, séries les plus connues, fiches de films) sont
+// gardées dans le navigateur : voir remembered() dans utils.js.
+const DAY = 86400000;
+
+/**
+ * Exécute une requête SPARQL et renvoie des lignes { variable: valeur }.
+ * `queued` : passe par la file d'attente (grosses requêtes des suggestions).
+ */
+export async function sparql(query, signal, timeout = 12000, { queued = false } = {}) {
+  if (!queued) return ask(query, signal, timeout);
+  await takeTurn();
+  try {
+    return await ask(query, signal, timeout);
+  } finally {
+    endTurn();
+  }
+}
+async function ask(query, signal, timeout) {
+  if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
   const url = `${SPARQL}?format=json&query=${encodeURIComponent(query)}`;
   let data;
   // « trop de demandes » (429) ou surcharge passagère (503) : on patiente puis on réessaie
@@ -461,23 +495,66 @@ export async function filmsBySeeds(kind, seedIds, signal, { minLinks = 15, limit
   const property = { director: 'P57', actor: 'P161', genre: 'P136' }[kind];
   const ids = seedIds.filter((q) => /^Q\d+$/.test(q));
   if (!property || !ids.length) return [];
-  const rows = await sparql(`SELECT ?film ?seed (MAX(?sl) AS ?links) WHERE {
+  // les films les plus connus d'un genre, d'un réalisateur ou d'un acteur changent
+  // très peu : la réponse est gardée une semaine (le bouton « Rafraîchir » est instantané)
+  const key = `wikidata:films:${kind}:${[...ids].sort().join(',')}:${Number(minLinks)}:${Number(limit)}`;
+  return remembered(key, 7, async () => (await sparql(`SELECT ?film ?seed (MAX(?sl) AS ?links) WHERE {
     VALUES ?seed { ${ids.map((q) => `wd:${q}`).join(' ')} }
     ?film wdt:${property} ?seed; wikibase:sitelinks ?sl.
     FILTER(?sl >= ${Number(minLinks)})
     FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { wd:Q11424 wd:Q202866 wd:Q29168811 wd:Q24869 } }
     FILTER NOT EXISTS { ?film wdt:P136 wd:Q185529 }
-  } GROUP BY ?film ?seed ORDER BY DESC(?links) LIMIT ${Number(limit)}`, signal, 20000);
-  return rows.map((row) => ({ qid: qidOf(row.film), seed: qidOf(row.seed), links: Number(row.links) || 0 }));
+  } GROUP BY ?film ?seed ORDER BY DESC(?links) LIMIT ${Number(limit)}`, signal, 20000, { queued: true }))
+    .map((row) => ({ qid: qidOf(row.film), seed: qidOf(row.seed), links: Number(row.links) || 0 })));
 }
 
 /**
  * Fiche résumée de plusieurs films en une fois (titre, année, pays, genres,
  * réalisateurs, durée, pages Wikipédia). Renvoie Map(identifiant → faits).
  */
-export async function getFilmsFacts(qids, signal) {
+const FACTS_DAYS = 14; // une fiche de film gardée deux semaines
+const FACTS_MAX = 600; // au plus 600 fiches gardées (environ 300 Ko)
+export async function getFilmsFacts(qids, signal, { keep = false } = {}) {
+  const wanted = [...new Set(qids.filter((q) => /^Q\d+$/.test(q)))];
+  // `keep` (suggestions) : fiches gardées dans le navigateur ; sinon toujours fraîches
+  if (!keep) return loadFilmsFacts(wanted, signal);
+  const kept = keepRead('wikidata:fiches')?.value || {}; // { Q123: { at, fact } }
+  const result = new Map();
+  const missing = [];
+  for (const qid of wanted) {
+    const entry = kept[qid];
+    if (entry && Date.now() - entry.at < FACTS_DAYS * DAY) result.set(qid, entry.fact);
+    else missing.push(qid);
+  }
+  if (!missing.length) return result;
+  let fresh;
+  try {
+    fresh = await loadFilmsFacts(missing, signal, true);
+  } catch (error) {
+    // Wikidata en panne : les fiches gardées (même anciennes) servent quand même
+    if (isAbort(error)) throw error;
+    missing.forEach((qid) => kept[qid] && result.set(qid, kept[qid].fact));
+    if (!result.size) throw error;
+    return result;
+  }
+  const now = Date.now();
+  for (const [qid, fact] of fresh) { result.set(qid, fact); kept[qid] = { at: now, fact }; }
+  // on ne garde que les fiches les plus récentes
+  const newest = Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, FACTS_MAX);
+  keepWrite('wikidata:fiches', Object.fromEntries(newest));
+  return result;
+}
+
+async function loadFilmsFacts(qids, signal, queued = false) {
   const facts = new Map();
-  for (const part of chunks(qids.filter((q) => /^Q\d+$/.test(q)), 30)) {
+  // Avec la file d'attente (`queued`), les morceaux partent en même temps : la file
+  // évite de surcharger Wikidata. Sans elle, un morceau après l'autre (comme avant).
+  const parts = chunks(qids, 30);
+  const each = async (fn) => {
+    if (queued) await Promise.all(parts.map(fn));
+    else for (const part of parts) await fn(part);
+  };
+  await each(async (part) => {
     const values = part.map((q) => `wd:${q}`).join(' ');
     const [scalars, facets] = await Promise.all([
       sparql(`SELECT ?film ?filmLabel (MIN(?date) AS ?d) (MAX(?sl) AS ?links) (MIN(?dur) AS ?duration)
@@ -491,14 +568,14 @@ export async function getFilmsFacts(qids, signal) {
         OPTIONAL { ?enPage schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>; schema:name ?enName }
         OPTIONAL { ?frPage schema:about ?film; schema:isPartOf <https://fr.wikipedia.org/>; schema:name ?frName }
         ${LABELS}
-      } GROUP BY ?film ?filmLabel`, signal, 20000),
+      } GROUP BY ?film ?filmLabel`, signal, 20000, { queued }),
       sparql(`SELECT ?film ?p ?v ?vLabel WHERE {
         hint:Query hint:optimizer "None".
         VALUES ?film { ${values} }
         VALUES (?prop ?p) { (wdt:P136 "g") (wdt:P495 "c") (wdt:P57 "d") }
         ?film ?prop ?v.
         ${LABELS}
-      }`, signal, 20000),
+      }`, signal, 20000, { queued }),
     ]);
     for (const row of scalars) {
       const year = row.d ? Number(row.d.slice(0, 4)) : null;
@@ -521,7 +598,7 @@ export async function getFilmsFacts(qids, signal) {
       else if (row.p === 'c') film.countries.push(capitalize(row.vLabel));
       else if (!film.directors.some((d) => d.id === qidOf(row.v))) film.directors.push({ id: qidOf(row.v), name: row.vLabel });
     }
-  }
+  });
   for (const film of facts.values()) {
     film.genres = cleanGenres(film.genreLabels);
     film.countries = [...new Set(film.countries)];
@@ -554,7 +631,8 @@ export function cleanSerieGenre(label) {
  * existent aussi sur TVMaze. Renvoie [{ tvmazeId, title, year, links, genres }].
  */
 export async function popularSeries(signal, limit = 140) {
-  const rows = await sparql(`SELECT ?s ?sLabel ?tvmaze ?links (MIN(?date) AS ?d) (GROUP_CONCAT(DISTINCT ?gl; separator="|") AS ?genres) WHERE {
+  // la liste est la même pour tout le monde et bouge peu : gardée une semaine
+  const rows = await remembered(`wikidata:series-connues:${Number(limit)}`, 7, () => sparql(`SELECT ?s ?sLabel ?tvmaze ?links (MIN(?date) AS ?d) (GROUP_CONCAT(DISTINCT ?gl; separator="|") AS ?genres) WHERE {
     hint:Query hint:optimizer "None".
     { SELECT ?s (SAMPLE(?tv) AS ?tvmaze) (MAX(?sl) AS ?links) WHERE {
         ?s wdt:P8600 ?tv; wikibase:sitelinks ?sl. FILTER(?sl >= 38)
@@ -563,7 +641,7 @@ export async function popularSeries(signal, limit = 140) {
     OPTIONAL { ?s wdt:P580 ?date }
     OPTIONAL { ?s wdt:P136 ?g. ?g rdfs:label ?gl. FILTER(LANG(?gl) = "fr") }
     ${LABELS}
-  } GROUP BY ?s ?sLabel ?tvmaze ?links ORDER BY DESC(?links)`, signal, 25000);
+  } GROUP BY ?s ?sLabel ?tvmaze ?links ORDER BY DESC(?links)`, signal, 40000, { queued: true }));
   return rows
     .filter((row) => /^\d+$/.test(row.tvmaze || '') && row.sLabel && !/^Q\d+$/.test(row.sLabel))
     .map((row) => {

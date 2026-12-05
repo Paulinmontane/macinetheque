@@ -20,7 +20,7 @@
 // ============================================================================
 import * as wikidata from '../api/wikidata.js';
 import * as tvmaze from '../api/tvmaze.js';
-import { normalize, isAbort } from '../utils.js';
+import { normalize, isAbort, remembered } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, collection, updateItem, readSuggestionsCache, writeSuggestionsCache } from '../store.js';
 import { buildProfile, seedsOf, scoreCandidate, diversify } from './profile.js';
@@ -189,7 +189,7 @@ async function fetchFilms(profile, seeds, signal) {
     .sort((a, b) => b.rough - a.rough)
     .slice(0, FILM_POOL);
 
-  const facts = await wikidata.getFilmsFacts(shortlist.map((film) => film.qid), signal);
+  const facts = await wikidata.getFilmsFacts(shortlist.map((film) => film.qid), signal, { keep: true });
   const films = [];
   for (const film of shortlist) {
     const fact = facts.get(film.qid);
@@ -227,10 +227,17 @@ async function fetchSeries(profile, seeds, signal) {
     });
   };
 
+  // Les fiches TVMaze bougent peu : elles sont gardées 3 jours dans le navigateur
+  // (« Rafraîchir » ne redemande rien). On ne patiente entre deux demandes que
+  // si TVMaze a vraiment été appelé.
+  let asked = false;
+  const fromTvmaze = (key, load) => remembered(`tvmaze:${key}`, 3, () => { asked = true; return load(); });
+  const politeWait = async (ms) => { if (asked) await wait(ms); asked = false; };
+
   // a) les autres séries des acteurs de mes séries préférées
   for (const actorId of seeds.tvActors) {
     try {
-      const shows = await tvmaze.castCredits(actorId, signal);
+      const shows = await fromTvmaze(`acteur:${actorId}`, () => tvmaze.castCredits(actorId, signal));
       for (const show of shows) {
         if ((show.audienceRating || 0) < 6.5) continue; // « bien notées » seulement
         keep(show, { actors: [{ id: actorId, name: profile.actors.get(actorId)?.name || '' }] });
@@ -241,7 +248,7 @@ async function fetchSeries(profile, seeds, signal) {
       if (isAbort(error)) throw error;
       failures += 1;
     }
-    await wait(120);
+    await politeWait(120);
   }
 
   // b) les séries les plus connues, triées d'abord selon mes genres préférés
@@ -256,12 +263,12 @@ async function fetchSeries(profile, seeds, signal) {
     for (const { serie } of rough) {
       if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
       try {
-        keep(await tvmaze.getShowLight(serie.tvmazeId, signal), { links: serie.links });
+        keep(await fromTvmaze(`serie:${serie.tvmazeId}`, () => tvmaze.getShowLight(serie.tvmazeId, signal)), { links: serie.links });
       } catch (error) {
         if (isAbort(error)) throw error;
         failures += 1;
       }
-      await wait(160); // TVMaze accepte ~20 requêtes par 10 secondes
+      await politeWait(160); // TVMaze accepte ~20 requêtes par 10 secondes
     }
   } catch (error) {
     if (isAbort(error)) throw error;
