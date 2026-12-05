@@ -14,7 +14,7 @@
 //  On utilise le point d'accès SPARQL de Wikidata (query.wikidata.org) et
 //  l'API REST de Wikipédia : les deux autorisent les appels depuis un site web.
 // ============================================================================
-import { fetchJson, normalize, capitalize, isAbort, remembered, keepRead, keepWrite } from '../utils.js';
+import { fetchJson, normalize, capitalize, remembered, rememberedEach } from '../utils.js';
 
 const SPARQL = 'https://query.wikidata.org/sparql';
 
@@ -59,7 +59,6 @@ function endTurn() {
 // Les réponses qui changent très peu (films les plus connus d'un genre, d'un
 // réalisateur, d'un acteur, séries les plus connues, fiches de films) sont
 // gardées dans le navigateur : voir remembered() dans utils.js.
-const DAY = 86400000;
 
 /**
  * Exécute une requête SPARQL et renvoie des lignes { variable: valeur }.
@@ -452,9 +451,17 @@ export async function findFilmFacts(title, year, signal) {
  * « Acteurs principaux » = les plus connus de la distribution (ceux dont
  * parlent le plus de Wikipédias), faute d'ordre d'affiche dans Wikidata.
  */
-export async function getCredits(qids, signal) {
+export async function getCredits(qids, signal, { keep = false } = {}) {
+  const wanted = [...new Set(qids.filter((q) => /^Q\d+$/.test(q)))];
+  if (!keep) return loadCredits(wanted, signal);
+  // `keep` : réalisateurs et acteurs gardés deux semaines dans le navigateur
+  return rememberedEach('wikidata:equipes', wanted, 14, (missing) => loadCredits(missing, signal));
+}
+
+/** Demande les réalisateurs et acteurs à Wikidata : paquets de 25, en même temps (file d'attente). */
+async function loadCredits(qids, signal) {
   const result = new Map();
-  for (const part of chunks(qids.filter((q) => /^Q\d+$/.test(q)), 25)) {
+  await Promise.all(chunks(qids, 25).map(async (part) => {
     const rows = await sparql(`SELECT ?film ?p ?person ?personLabel ?psl WHERE {
       hint:Query hint:optimizer "None".
       VALUES ?film { ${part.map((q) => `wd:${q}`).join(' ')} }
@@ -462,7 +469,7 @@ export async function getCredits(qids, signal) {
       ?film ?prop ?person.
       ?person wikibase:sitelinks ?psl.
       ${LABELS}
-    }`, signal, 20000);
+    }`, signal, 20000, { queued: true });
     for (const qid of part) result.set(qid, { directors: [], actors: [] });
     const byFilm = new Map();
     for (const row of rows) {
@@ -480,7 +487,7 @@ export async function getCredits(qids, signal) {
       };
       result.set(film, { directors: pick('d', 3), actors: pick('a', 6) });
     }
-  }
+  }));
   return result;
 }
 
@@ -498,6 +505,7 @@ export async function filmsBySeeds(kind, seedIds, signal, { minLinks = 15, limit
   // les films les plus connus d'un genre, d'un réalisateur ou d'un acteur changent
   // très peu : la réponse est gardée une semaine (le bouton « Rafraîchir » est instantané)
   const key = `wikidata:films:${kind}:${[...ids].sort().join(',')}:${Number(minLinks)}:${Number(limit)}`;
+  // une requête trop lourde pour Wikidata (ex. genre « Drame ») n'est pas retentée avant 6 h
   return remembered(key, 7, async () => (await sparql(`SELECT ?film ?seed (MAX(?sl) AS ?links) WHERE {
     VALUES ?seed { ${ids.map((q) => `wd:${q}`).join(' ')} }
     ?film wdt:${property} ?seed; wikibase:sitelinks ?sl.
@@ -505,46 +513,22 @@ export async function filmsBySeeds(kind, seedIds, signal, { minLinks = 15, limit
     FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { wd:Q11424 wd:Q202866 wd:Q29168811 wd:Q24869 } }
     FILTER NOT EXISTS { ?film wdt:P136 wd:Q185529 }
   } GROUP BY ?film ?seed ORDER BY DESC(?links) LIMIT ${Number(limit)}`, signal, 20000, { queued: true }))
-    .map((row) => ({ qid: qidOf(row.film), seed: qidOf(row.seed), links: Number(row.links) || 0 })));
+    .map((row) => ({ qid: qidOf(row.film), seed: qidOf(row.seed), links: Number(row.links) || 0 })), { failHours: 6 });
 }
 
 /**
  * Fiche résumée de plusieurs films en une fois (titre, année, pays, genres,
- * réalisateurs, durée, pages Wikipédia). Renvoie Map(identifiant → faits).
+ * réalisateurs, durée, pages Wikipédia). Renvoie Map(identifiant → faits). `keep` : fiches gardées
+ * deux semaines dans le navigateur (suggestions, Prochainement, Stats) ; sinon
+ * toujours fraîches.
  */
-const FACTS_DAYS = 14; // une fiche de film gardée deux semaines
-const FACTS_MAX = 600; // au plus 600 fiches gardées (environ 300 Ko)
 export async function getFilmsFacts(qids, signal, { keep = false } = {}) {
   const wanted = [...new Set(qids.filter((q) => /^Q\d+$/.test(q)))];
-  // `keep` (suggestions) : fiches gardées dans le navigateur ; sinon toujours fraîches
   if (!keep) return loadFilmsFacts(wanted, signal);
-  const kept = keepRead('wikidata:fiches')?.value || {}; // { Q123: { at, fact } }
-  const result = new Map();
-  const missing = [];
-  for (const qid of wanted) {
-    const entry = kept[qid];
-    if (entry && Date.now() - entry.at < FACTS_DAYS * DAY) result.set(qid, entry.fact);
-    else missing.push(qid);
-  }
-  if (!missing.length) return result;
-  let fresh;
-  try {
-    fresh = await loadFilmsFacts(missing, signal, true);
-  } catch (error) {
-    // Wikidata en panne : les fiches gardées (même anciennes) servent quand même
-    if (isAbort(error)) throw error;
-    missing.forEach((qid) => kept[qid] && result.set(qid, kept[qid].fact));
-    if (!result.size) throw error;
-    return result;
-  }
-  const now = Date.now();
-  for (const [qid, fact] of fresh) { result.set(qid, fact); kept[qid] = { at: now, fact }; }
-  // on ne garde que les fiches les plus récentes
-  const newest = Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, FACTS_MAX);
-  keepWrite('wikidata:fiches', Object.fromEntries(newest));
-  return result;
+  return rememberedEach('wikidata:fiches', wanted, 14, (missing) => loadFilmsFacts(missing, signal, true));
 }
 
+/** Demande les fiches à Wikidata, par paquets de 30. */
 async function loadFilmsFacts(qids, signal, queued = false) {
   const facts = new Map();
   // Avec la file d'attente (`queued`), les morceaux partent en même temps : la file
@@ -641,7 +625,7 @@ export async function popularSeries(signal, limit = 140) {
     OPTIONAL { ?s wdt:P580 ?date }
     OPTIONAL { ?s wdt:P136 ?g. ?g rdfs:label ?gl. FILTER(LANG(?gl) = "fr") }
     ${LABELS}
-  } GROUP BY ?s ?sLabel ?tvmaze ?links ORDER BY DESC(?links)`, signal, 40000, { queued: true }));
+  } GROUP BY ?s ?sLabel ?tvmaze ?links ORDER BY DESC(?links)`, signal, 40000, { queued: true }), { failHours: 6 });
   return rows
     .filter((row) => /^\d+$/.test(row.tvmaze || '') && row.sLabel && !/^Q\d+$/.test(row.sLabel))
     .map((row) => {
@@ -675,7 +659,8 @@ export async function findFilmId(title, year, signal) {
  */
 export async function getCastWithPhotos(qids, signal, max = 10) {
   const result = new Map();
-  for (const part of chunks(qids.filter((q) => /^Q\d+$/.test(q)), 20)) {
+  // paquets de 20 films, envoyés en même temps (la file d'attente évite de surcharger Wikidata)
+  await Promise.all(chunks(qids.filter((q) => /^Q\d+$/.test(q)), 20).map(async (part) => {
     const rows = await sparql(`SELECT ?film ?person ?personLabel ?psl (SAMPLE(?img) AS ?photo) WHERE {
       hint:Query hint:optimizer "None".
       VALUES ?film { ${part.map((q) => `wd:${q}`).join(' ')} }
@@ -683,21 +668,21 @@ export async function getCastWithPhotos(qids, signal, max = 10) {
       ?person wikibase:sitelinks ?psl.
       OPTIONAL { ?person wdt:P18 ?img }
       ${LABELS}
-    } GROUP BY ?film ?person ?personLabel ?psl`, signal, 25000);
-    for (const qid of part) result.set(qid, []);
+    } GROUP BY ?film ?person ?personLabel ?psl`, signal, 25000, { queued: true });
+    const found = new Map(part.map((qid) => [qid, []])); // films de ce paquet seulement
     for (const row of rows) {
       if (!row.personLabel || /^Q\d+$/.test(row.personLabel)) continue;
-      result.get(qidOf(row.film))?.push({
+      found.get(qidOf(row.film))?.push({
         id: qidOf(row.person), name: row.personLabel, fame: Number(row.psl) || 0,
         photo: row.photo ? `${row.photo.replace(/^http:/, 'https:')}?width=240` : null,
       });
     }
-    for (const [qid, list] of result) {
+    for (const [qid, list] of found) {
       const seen = new Set();
       result.set(qid, list.filter((p) => !seen.has(p.id) && seen.add(p.id)).sort((a, b) => b.fame - a.fame).slice(0, max)
         .map(({ id, name, photo }) => ({ id, name, photo })));
     }
-  }
+  }));
   return result;
 }
 

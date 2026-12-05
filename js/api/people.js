@@ -9,7 +9,7 @@
 //  Si une source est en panne, l'appelant reçoit une erreur et affiche un
 //  message : rien ne casse ailleurs sur le site.
 // ============================================================================
-import { fetchJson, normalize } from '../utils.js';
+import { fetchJson, normalize, remembered, keepRead, keepWrite, isAbort } from '../utils.js';
 import { sparql, qidOf, LABELS, FILM_TYPES, SERIE_TYPES } from './wikidata.js';
 import * as tvmaze from './tvmaze.js';
 
@@ -116,6 +116,11 @@ export async function searchPeople(query, signal, max = 2) {
  * de même nom (si elle est sûre) pour avoir une biographie.
  */
 export async function getPerson(id, signal) {
+  // fiche gardée une semaine dans le navigateur (la page s'ouvre tout de suite la fois suivante)
+  return remembered(`personne:${id}`, 7, () => loadPerson(id, signal));
+}
+
+async function loadPerson(id, signal) {
   if (/^tm\d+$/.test(id)) {
     const data = await fetchJson(`https://api.tvmaze.com/people/${id.slice(2)}`, { signal });
     const person = {
@@ -184,6 +189,22 @@ async function withRetry(task) {
  * TVMaze (« tm… ») : séries où la personne joue (castcredits).
  */
 export async function getFilmography(id, signal) {
+  // filmographie complète gardée 3 jours dans le navigateur ; une filmographie
+  // incomplète (une requête a échoué) n'est pas gardée, pour réessayer la prochaine fois
+  const key = `filmographie:${id}`;
+  const kept = keepRead(key);
+  if (kept && Date.now() - kept.at < 3 * 86400000) return kept.value;
+  try {
+    const works = await loadFilmography(id, signal);
+    if (!works.partial) keepWrite(key, works);
+    return works;
+  } catch (error) {
+    if (kept && !isAbort(error)) return kept.value; // source en panne : l'ancienne version sert
+    throw error;
+  }
+}
+
+async function loadFilmography(id, signal) {
   if (/^tm\d+$/.test(id)) {
     const shows = await tvmaze.castCredits(id, signal);
     const seen = new Set();

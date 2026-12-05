@@ -65,7 +65,8 @@ async function ensureDurations(signal, onProgress) {
   }
   if (byQid.size) {
     try {
-      const facts = await wikidata.getFilmsFacts([...new Set(byQid.values())], signal);
+      // fiches gardées dans le navigateur : si l'enregistrement est interrompu, rien n'est redemandé
+      const facts = await wikidata.getFilmsFacts([...new Set(byQid.values())], signal, { keep: true });
       for (const item of films) {
         const runtime = facts.get(byQid.get(item.id))?.runtime || null;
         await updateItem(item.id, { ...(runtime ? { runtime } : {}), meta_at: stamp() }).catch(() => {});

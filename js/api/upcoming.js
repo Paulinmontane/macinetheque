@@ -57,8 +57,10 @@ export async function upcomingFilms(signal, days = 120, { force = false } = {}) 
   const firsts = new Map(rows.map((row) => [qidOf(row.film), day(row.first)]));
   const films = [];
   const qids = [...firsts.keys()];
-  for (let i = 0; i < qids.length; i += 120) {
-    const part = qids.slice(i, i + 120);
+  const parts = [];
+  for (let i = 0; i < qids.length; i += 120) parts.push(qids.slice(i, i + 120));
+  // les paquets partent en même temps (file d'attente : jamais trop de requêtes à la fois)
+  await Promise.all(parts.map(async (part) => {
     const details = await sparql(`SELECT ?film ?filmLabel (MAX(?sl) AS ?links) (MIN(?dFr) AS ?fr)
         (SAMPLE(?en0) AS ?en) (SAMPLE(?frn0) AS ?frn) WHERE {
       VALUES ?film { ${part.map((q) => `wd:${q}`).join(' ')} }
@@ -68,7 +70,7 @@ export async function upcomingFilms(signal, days = 120, { force = false } = {}) 
       OPTIONAL { ?enPage schema:about ?film; schema:isPartOf <https://en.wikipedia.org/>; schema:name ?en0 }
       OPTIONAL { ?frPage schema:about ?film; schema:isPartOf <https://fr.wikipedia.org/>; schema:name ?frn0 }
       SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,mul,en". }
-    } GROUP BY ?film ?filmLabel`, signal, 20000);
+    } GROUP BY ?film ?filmLabel`, signal, 20000, { queued: true });
     for (const row of details) {
       const qid = qidOf(row.film);
       if (!row.filmLabel || /^Q\d+$/.test(row.filmLabel)) continue;
@@ -79,7 +81,7 @@ export async function upcomingFilms(signal, days = 120, { force = false } = {}) 
         wiki: { en: row.en || null, fr: row.frn || null }, fromWikidata: true,
       });
     }
-  }
+  }));
   films.sort((a, b) => a.date.localeCompare(b.date) || b.links - a.links);
   filmsCache = { key, time: Date.now(), films };
   return films;
@@ -101,19 +103,20 @@ export async function releaseDates(qids, signal) {
     if (cache[qid] && cache[qid].t > fresh) { if (cache[qid].d) result.set(qid, cache[qid].d); } else todo.push(qid);
   }
   try {
-    for (let i = 0; i < todo.length; i += 60) {
-      const part = todo.slice(i, i + 60);
+    const parts = [];
+    for (let i = 0; i < todo.length; i += 60) parts.push(todo.slice(i, i + 60));
+    await Promise.all(parts.map(async (part) => {
       const rows = await sparql(`SELECT ?film (MIN(?d) AS ?first) (MIN(?dFr) AS ?fr) WHERE {
         VALUES ?film { ${part.map((q) => `wd:${q}`).join(' ')} }
         ?film p:P577 ?st. ?st ps:P577 ?d.
         OPTIONAL { ?st pq:P291 wd:Q142. BIND(?d AS ?dFr) }
-      } GROUP BY ?film`, signal, 20000);
+      } GROUP BY ?film`, signal, 20000, { queued: true });
       const found = new Map(rows.map((row) => [qidOf(row.film), day(row.fr) || day(row.first)]));
       for (const qid of part) {
         cache[qid] = { d: found.get(qid) || null, t: Date.now() };
         if (found.get(qid)) result.set(qid, found.get(qid));
       }
-    }
+    }));
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     // source en panne : on garde ce qu'on a

@@ -206,22 +206,25 @@ export function renderUpcoming(root) {
   async function loadFilms({ force = false } = {}) {
     data.filmsError = null;
     if (!force && data.films && isRecent(kept('films'), FRESH.films)) {
-      await loadAvailable().catch(() => {});
-      if (!signal.aborted) { draw(); computeForYou(); }
+      computeForYou();
+      await loadAvailable().catch(() => {}); // dates des films de ma liste, sans bloquer le reste
+      if (!signal.aborted) draw();
       return;
     }
     if (!data.films) draw();
     try {
       data.films = await upcomingFilms(signal, 120, { force });
       keep('films', data.films);
-      await loadAvailable();
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       if (!data.films) data.filmsError = error.message; // on garde l'ancienne liste si on en a une
     }
     if (signal.aborted) return;
-    draw();
+    draw(); // les sorties s'affichent sans attendre la suite
     computeForYou({ force });
+    // ensuite : dates de sortie des films de ma liste « à voir » (jamais bloquant)
+    try { await loadAvailable(); } catch (error) { if (isAbort(error) || signal.aborted) return; }
+    if (!signal.aborted) draw();
   }
 
   /** Films de ma liste « à voir » : sortis depuis que je les ai ajoutés, ou à venir hors liste connue. */
@@ -297,7 +300,9 @@ export function renderUpcoming(root) {
   /** « Pour toi » : sorties proches de mes goûts (même profil que la page Pour toi). */
   let forYouRun = 0;
   async function computeForYou({ force = false } = {}) {
-    if (data.films === null || data.premieres === null) return; // on attend les deux sources
+    // on attend les deux sources ; une source en panne compte comme une liste vide
+    // (sinon la section « Pour toi » chercherait sans fin)
+    if ((data.films === null && !data.filmsError) || data.premieres === null) return;
     if (!force && data.forYouState === 'ok' && isRecent(kept(`foryou:${me}`), FRESH.foryou)) return; // sélection récente gardée
     const run = ++forYouRun;
     const profile = currentProfile();
@@ -306,7 +311,11 @@ export function renderUpcoming(root) {
       const films = (data.films || []).filter((f) => f.source === 'wikidata' && !ratingsOf(findItem('wikidata', f.source_id)?.id).length)
         .sort((a, b) => b.links - a.links).slice(0, 60);
       const qids = films.map((f) => f.source_id);
-      const [facts, credits] = await Promise.all([getFilmsFacts(qids, signal), getCredits(qids, signal).catch(() => new Map())]);
+      // fiches et équipes gardées deux semaines dans le navigateur : instantané la fois suivante
+      const [facts, credits] = await Promise.all([
+        qids.length ? getFilmsFacts(qids, signal, { keep: true }) : new Map(),
+        qids.length ? getCredits(qids, signal, { keep: true }).catch(() => new Map()) : new Map(),
+      ]);
       if (run !== forYouRun || signal.aborted) return;
       const scored = [];
       for (const film of films) {

@@ -155,7 +155,7 @@ export async function fetchJson(url, { signal, timeout = 12000, headers } = {}) 
 // ---------------------------------------------------------------------------
 const KEEP = 'macinetheque:memoire:';
 const KEEP_DAY = 86400000;
-const KEEP_BIG = new Set(['wikidata:fiches']); // tri à part (voir getFilmsFacts)
+const KEEP_BIG = new Set(['wikidata:fiches', 'wikidata:equipes']); // mémoires « œuvre par œuvre » (triées à part, voir rememberedEach)
 
 /** Réponse gardée sous `key` : { at, value } ou null. */
 export function keepRead(key) {
@@ -188,19 +188,59 @@ let keptCleaned = false;
 /**
  * Réponse gardée de moins de `days` jours, sinon `load()` (gardée à son tour).
  * Si la source ne répond pas, l'ancienne réponse sert quand même.
+ * `failHours` : une demande qui a échoué (sans ancienne réponse) n'est pas
+ * retentée pendant ce nombre d'heures (inutile d'attendre 20 s à chaque fois
+ * une requête que la source n'arrive pas à traiter).
  */
-export async function remembered(key, days, load) {
+export async function remembered(key, days, load, { failHours = 0 } = {}) {
   if (!keptCleaned) { keptCleaned = true; forgetKept(30); } // ménage une fois par visite
   const kept = keepRead(key);
   if (kept && Date.now() - kept.at < days * KEEP_DAY) return kept.value;
+  const failed = failHours ? keepRead(`${key}#echec`) : null;
+  if (!kept && failed && Date.now() - failed.at < failHours * 3600000) throw new Error('Source indisponible (nouvel essai plus tard)');
   try {
     const value = await load();
     keepWrite(key, value);
     return value;
   } catch (error) {
-    if (kept && !isAbort(error)) return kept.value; // source en panne : on se sert de l'ancienne réponse
+    if (isAbort(error)) throw error;
+    if (kept) return kept.value; // source en panne : on se sert de l'ancienne réponse
+    if (failHours) keepWrite(`${key}#echec`, true);
     throw error;
   }
+}
+
+/**
+ * Mémoire « œuvre par œuvre » : renvoie Map(identifiant → valeur) pour `ids`.
+ * Les valeurs gardées depuis moins de `days` jours servent directement ; les
+ * autres sont demandées en une fois à `loadMissing(ids manquants)` (qui renvoie
+ * une Map). Au plus `max` valeurs gardées sous `key` (les plus récentes).
+ * Source en panne : les anciennes valeurs servent quand même.
+ */
+export async function rememberedEach(key, ids, days, loadMissing, { max = 600 } = {}) {
+  const kept = keepRead(key)?.value || {}; // { id: { at, v } }
+  const result = new Map();
+  const missing = [];
+  for (const id of new Set(ids)) {
+    const entry = kept[id];
+    if (entry && 'v' in entry && Date.now() - entry.at < days * KEEP_DAY) result.set(id, entry.v);
+    else missing.push(id);
+  }
+  if (!missing.length) return result;
+  let fresh;
+  try {
+    fresh = await loadMissing(missing);
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    missing.forEach((id) => kept[id] && 'v' in kept[id] && result.set(id, kept[id].v));
+    if (!result.size) throw error;
+    return result;
+  }
+  const now = Date.now();
+  for (const [id, value] of fresh) { result.set(id, value); kept[id] = { at: now, v: value }; }
+  const entries = Object.entries(kept).filter(([, entry]) => entry && 'v' in entry); // (ancien format ignoré)
+  keepWrite(key, Object.fromEntries(entries.sort((a, b) => b[1].at - a[1].at).slice(0, max)));
+  return result;
 }
 
 /** Vrai si l'erreur vient d'une annulation volontaire (nouvelle frappe, etc.). */
