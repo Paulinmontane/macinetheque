@@ -1,0 +1,64 @@
+/* ============================================================================
+   V6 — « Pour toi » : raisons, « Pourquoi ? », réactions, annulation,
+   « Mes amis ont aimé », « Mes refus ». Couleurs : variables du thème uniquement.
+   ============================================================================ */
+.reco-bar__refused { margin-left: auto; color: var(--accent-text); font-size: 0.84rem; font-weight: 600; padding: 6px 4px; }
+.reco-bar__refused:hover { text-decoration: underline; }
+.reco-bar__refused + .reco-bar__refresh { margin-left: 0; }
+
+.reco__whybtn { display: inline; padding: 0; margin-left: 2px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 0.8rem; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.reco__whybtn:hover, .reco__whybtn[aria-expanded="true"] { color: var(--accent-text); }
+.reco__cons { color: var(--muted); font-size: 0.82rem; }
+.badge--discovery { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-soft); }
+
+.reco__explain { display: grid; gap: 8px; margin: 2px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 0.84rem; color: var(--text); }
+.reco__explain[hidden] { display: none; }
+.reco__explain .muted { color: var(--muted); font-size: 0.8rem; }
+.explain { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; }
+.explain__row { display: grid; grid-template-columns: 92px 1fr 40px; align-items: center; gap: 10px; }
+.explain__label { color: var(--title); font-weight: 600; }
+.explain__bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.explain__fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.explain__share { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* menu « Réagir » */
+.react { position: relative; flex: 0 1 auto; }
+.react__toggle { display: inline-flex; align-items: center; gap: 4px; }
+.react__menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); min-width: 250px; max-width: min(86vw, 320px); list-style: none; margin: 0; padding: 6px; display: grid; gap: 2px; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
+.react__menu[hidden] { display: none; }
+.react__item { display: grid; gap: 1px; width: 100%; padding: 8px 10px; text-align: left; background: none; border: 0; border-radius: 8px; color: var(--text); font: inherit; cursor: pointer; }
+.react__item strong { color: var(--title); font-size: 0.9rem; }
+.react__item small { color: var(--muted); font-size: 0.78rem; }
+.react__item:hover, .react__item:focus-visible { background: var(--accent-soft); }
+
+/* barre d'annulation (8 secondes) */
+.undo-bar { position: fixed; z-index: 61; left: 50%; bottom: calc(var(--tabbar) + var(--safe-bottom) + 14px); transform: translate(-50%, 12px); display: flex; align-items: center; gap: 14px; max-width: min(94vw, 480px); padding: 10px 12px 10px 16px; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); font-size: 0.88rem; opacity: 0; transition: opacity 0.25s var(--ease), transform 0.25s var(--ease); }
+.undo-bar.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.undo-bar__text { min-width: 0; overflow-wrap: anywhere; }
+.undo-bar__btn { flex: none; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent-text); font: inherit; font-weight: 700; cursor: pointer; }
+.undo-bar__btn:hover { background: var(--accent); color: var(--accent-ink); }
+
+/* « Mes amis ont aimé » */
+.friends-page__level { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 6px; }
+.friends-page__label { color: var(--muted); font-size: 0.86rem; font-weight: 600; }
+.friends-page__note { color: var(--muted); font-size: 0.82rem; margin-bottom: 14px; text-wrap: pretty; }
+.friend-fans { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.friend-fans__avatars { display: inline-flex; flex: none; }
+.friend-fans__avatars .person__avatar--small { margin-left: -8px; border: 2px solid var(--surface); }
+.friend-fans__avatars .person__avatar--small:first-child { margin-left: 0; }
+.person__avatar--small { width: 26px; height: 26px; font-size: 0.68rem; }
+.friend-fans__line { margin: 0; }
+
+/* « Mes refus » */
+.refused { list-style: none; display: grid; gap: 10px; margin: 14px 0 0; padding: 0; }
+.refused__row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.refused__poster { flex: none; width: 44px; border-radius: 6px; overflow: hidden; }
+.refused__what { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.refused__title { color: var(--title); font-weight: 700; overflow-wrap: anywhere; }
+.refused__row .btn { flex: none; }
+
+@media (max-width: 520px) {
+  .explain__row { grid-template-columns: 78px 1fr 36px; gap: 8px; }
+  .react__menu { right: auto; left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .undo-bar { transition: none; } }

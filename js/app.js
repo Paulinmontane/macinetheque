@@ -12,6 +12,8 @@ import { renderItem } from './views/item.js';
 import { renderResults } from './views/results.js';
 import { renderAccount } from './views/account.js';
 import { renderForYou } from './views/foryou.js';
+import { renderFriendsLoved } from './views/friendsloved.js';
+import { renderDismissed } from './views/dismissed.js';
 import { renderRecaps } from './views/recaps.js';
 import { renderSettings, applyRemoteTheme } from './views/settings.js';
 import { renderImport } from './views/import.js';
@@ -42,7 +44,7 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
-  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'a-voir', 'prochainement'] },
+  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
   { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil', 'confidentialite'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
 ];
@@ -50,10 +52,12 @@ const NAV = [
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
 const GROUPS = [
-  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
+  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
   { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
 ];
 const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page)) || null;
+// « Mes amis ont aimé » demande les fonctions « amis » : sinon l'onglet n'apparaît pas
+const visibleTabs = (group) => group.tabs.filter(([id]) => id !== 'amis-ont-aime' || state.social);
 
 // ---------------------------------------------------------------------------
 //  Écrans « hors connexion au compte »
@@ -128,7 +132,7 @@ function showShell() {
 //    #/                     → collection        #/a-voir → liste à voir
 //    #/pour-toi             → suggestions       #/compte → compte
 //    #/stats, #/recaps      → onglet Stats       #/importer → import Netflix / Prime Video
-//    #/pour-toi, #/a-voir, #/prochainement → onglet Pour toi   #/amis → amis
+//    #/pour-toi, #/amis-ont-aime, #/a-voir, #/prochainement → onglet Pour toi   #/refus → mes refus   #/amis → amis
 //    #/recherche/<texte>    → résultats
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
@@ -154,12 +158,14 @@ function route({ keepScroll = false } = {}) {
     root = h('div', { class: 'subview' });
     view.replaceChildren(
       h('nav', { class: 'segmented subnav', 'aria-label': group.label },
-        group.tabs.map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === page ? 'page' : null }, label))),
+        visibleTabs(group).map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === page ? 'page' : null }, label))),
       root);
   }
 
   if (page === 'a-voir') renderWatchlist(root);
   else if (page === 'pour-toi') leaveView = renderForYou(root);
+  else if (page === 'amis-ont-aime') leaveView = renderFriendsLoved(root);
+  else if (page === 'refus') leaveView = renderDismissed(view);
   else if (page === 'recaps') leaveView = renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') });
   else if (page === 'reglages') leaveView = renderSettings(view);
   else if (page === 'badges') leaveView = renderBadges(view);

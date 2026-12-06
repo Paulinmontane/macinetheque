@@ -164,30 +164,6 @@
 .challenge-new { margin-top: 14px; }
 .challenge-form__friends { display: grid; gap: 8px; }
 
-/* ---------------------------------------------------------------- « Tes amis ont adoré » (Pour toi) */
-.friends-loved { margin: 0 0 20px; min-width: 0; }
-.friends-loved[hidden] { display: none; }
-.friends-loved__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 10px; }
-.friends-loved__title { color: var(--title); font-size: 1.05rem; font-weight: 800; letter-spacing: -0.01em; }
-.friends-loved__weight { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
-.friends-loved__weight .segmented__btn { min-height: 32px; padding: 4px 10px; font-size: 0.8rem; }
-.friends-loved__row {
-  display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
-  padding: 2px var(--gutter) 10px; margin: 0 calc(var(--gutter) * -1); scroll-padding-inline: var(--gutter); scrollbar-width: thin;
-}
-@media (min-width: 700px) { .friends-loved__row { padding-inline: 2px; margin-inline: 0; scroll-padding-inline: 2px; } }
-.friends-loved__card {
-  flex: none; width: 156px; scroll-snap-align: start; display: grid; gap: 6px; align-content: start; padding: 8px;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text);
-  transition: border-color 0.2s var(--ease), transform 0.15s var(--ease);
-}
-.friends-loved__card:hover { border-color: var(--line-strong); }
-.friends-loved__card:active { transform: scale(0.98); }
-.friends-loved__card .poster { border-radius: 8px; }
-.friends-loved__name { font-weight: 700; font-size: 0.88rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.friends-loved__why { color: var(--accent-text); font-size: 0.76rem; font-weight: 600; line-height: 1.35; }
-.friends-loved__note { color: var(--muted); font-size: 0.84rem; }
-
 /* ---------------------------------------------------------------- moins d'animations */
 @media (prefers-reduced-motion: reduce) {
   .celebrate__box, .goal-pop__box { transform: none !important; transition: none !important; }

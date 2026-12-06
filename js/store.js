@@ -11,6 +11,7 @@ import { sb } from './supabase.js';
 import { setRemoteCache } from './api/translate.js';
 import { todayISO } from './utils.js';
 import { summarizeRatings, finishTransitions } from './stats/core.js';
+import { makeIndex } from './identity.js';
 
 export { summarizeRatings }; // (le calcul est centralisé dans js/stats/core.js)
 
@@ -31,6 +32,9 @@ export const state = {
   v5: false,
   // Migration V5 « social » (supabase/migration_v5_social.sql) : profil, confidentialité par ami, objectifs, notifications.
   social: false,
+  // Migration V6 (supabase/migration_v6_suggestions.sql) : types de refus (« pas mon genre », « plus comme ça »…),
+  // amis v2. Sans elle, « Pour toi » garde le comportement d'avant (un seul bouton « Pas intéressé »).
+  v6: false,
   goals: [], // mes objectifs (table goals)
   notifyPrefs: null, // mes réglages de notifications (table notification_prefs), null = valeurs par défaut
   isAdmin: false,
@@ -97,7 +101,7 @@ async function fetchAll(table, orderColumn) {
 
 /** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */
 async function readAll(user) {
-  const [items, ratings, watchlist, probe, probe3, probe4, probe5, probeS] = await Promise.all([
+  const [items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6] = await Promise.all([
     fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'),
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
@@ -126,12 +130,14 @@ async function readAll(user) {
       sb.from('goals').select('*').order('created_at'),
       sb.from('notification_prefs').select('*').maybeSingle(),
     ]),
+    // … et celles de la V6 (migration_v6_suggestions.sql : type de refus) ?
+    sb.from('dismissed_suggestions').select('kind').limit(1),
   ]);
-  return { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS };
+  return { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6 };
 }
 
 /** Range dans `state` ce que readAll a lu. */
-function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS }) {
+function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6 }) {
   state.items = new Map(items.map((item) => [item.id, item]));
   state.ratings = ratings;
   state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
@@ -149,6 +155,7 @@ function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5,
   state.social = state.v4 && probeS.every((result) => !result.error);
   state.goals = state.social ? probeS[0].data || [] : [];
   state.notifyPrefs = state.social ? probeS[1].data : null;
+  state.v6 = state.v2 && !probe6.error;
   state.syncedAt = Date.now();
 }
 
@@ -206,6 +213,7 @@ export function reset() {
   state.v4 = false;
   state.v5 = false;
   state.social = false;
+  state.v6 = false;
   state.goals = [];
   state.notifyPrefs = null;
   state.dataVersion = null;
@@ -221,7 +229,37 @@ export function findItem(source, sourceId) {
   for (const item of state.items.values()) {
     if (item.source === source && item.source_id === String(sourceId)) return item;
   }
+  // même film enregistré par une autre source (iTunes) mais dont l'identifiant Wikidata est connu
+  if (source === 'wikidata') {
+    for (const item of state.items.values()) if (item.wikidata_id && item.wikidata_id === String(sourceId)) return item;
+  }
   return null;
+}
+
+// Index « même œuvre » (js/identity.js), reconstruit seulement quand les œuvres ont changé.
+let workIndex = { items: null, size: -1, rev: -1, index: null };
+function worksIndex() {
+  if (workIndex.items !== state.items || workIndex.size !== state.items.size || workIndex.rev !== state.rev) {
+    workIndex = { items: state.items, size: state.items.size, rev: state.rev, index: makeIndex(state.items.values()) };
+  }
+  return workIndex.index;
+}
+
+/**
+ * L'œuvre déjà enregistrée qui correspond à `data`, même si elle vient d'une autre
+ * source (iTunes / Wikidata) : identifiant commun, sinon même titre ET même année.
+ * Sert aux imports, pour ne jamais créer de doublon. Renvoie null si rien ne correspond.
+ */
+export function findSameWork(data) {
+  if (!data) return null;
+  if (data.id && state.items.has(data.id)) return state.items.get(data.id);
+  return findItem(data.source, data.source_id) || worksIndex().find(data);
+}
+
+/** `data` avec l'identifiant de l'œuvre déjà enregistrée (s'il y en a une) : écrire dessus évite un doublon. */
+export function withKnownId(data) {
+  const known = findSameWork(data);
+  return known ? { ...data, id: known.id } : data;
 }
 
 // Index des notes, reconstruit seulement quand la liste change (chaque écriture
@@ -526,11 +564,18 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
   const before = celebrate ? beforeFinish(item) : null;
   const fresh = [];
   const toDate = [];
+  const seenNow = new Set(); // deux lignes pour le même épisode dans le lot : une seule est ajoutée
   for (const r of rows) {
     if (r.watched_on && r.watched_on > todayISO()) continue;
-    const current = getRating(item.id, r.season ?? null, r.episode ?? null);
+    const season = r.season ?? null;
+    const episode = r.episode ?? null;
+    const current = getRating(item.id, season, episode);
     if (!current) {
-      fresh.push({ user_id: state.user.id, item_id: item.id, season: r.season ?? null, episode: r.episode ?? null, rating: null, comment: null, watched_on: r.watched_on || null, runtime: r.runtime ?? null });
+      const slot = `${season ?? ''}|${episode ?? ''}`;
+      if (seenNow.has(slot)) continue;
+      seenNow.add(slot);
+      // (les lignes d'une sauvegarde peuvent aussi porter une note et un commentaire)
+      fresh.push({ user_id: state.user.id, item_id: item.id, season, episode, rating: r.rating ?? null, comment: r.comment ?? null, watched_on: r.watched_on || null, runtime: r.runtime ?? null });
     } else if (!current.watched_on && r.watched_on) toDate.push([current, r.watched_on]);
   }
   for (let i = 0; i < fresh.length; i += 200) {
@@ -543,8 +588,8 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
     const saved = check(await sb.from('ratings').update({ watched_on: date }).eq('id', current.id).select().single());
     state.ratings = state.ratings.filter((row) => row.id !== saved.id).concat(saved);
   }
-  // un film vu sort de la liste « à voir »
-  if (item.type === 'film' && state.watchlist.has(item.id)) await removeFromWatchlistNow(item.id, { silent: true });
+  // un film vu sort de la liste « à voir » (une série aussi, si c'est la série entière qui est notée)
+  if (state.watchlist.has(item.id) && (item.type === 'film' || fresh.some((row) => row.season == null))) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
   afterFinish(item, before);
   return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: toDate.length };
@@ -582,23 +627,34 @@ async function cleanupItem(itemId) {
 //  Suggestions : refus (« pas intéressé ») et cache d'environ 24 h
 // ---------------------------------------------------------------------------
 
-/** Retient qu'une suggestion ne m'intéresse pas : elle ne sera plus proposée. */
-export const dismissSuggestion = serial(async (candidate) => {
+/** Types de refus (migration V6) : léger / « pas mon genre » / « plus comme ça » / « vu, je ne note pas ». */
+export const DISMISS_KINDS = ['skip', 'genre', 'more', 'seen'];
+
+/**
+ * Retient une réaction à une suggestion : elle ne sera plus proposée.
+ *   kind : 'skip' (pas intéressé, léger), 'genre' (pas mon genre : signal négatif sur ses genres),
+ *          'more' (plus comme ça : signal positif), 'seen' (déjà vu mais je ne note pas : aucun effet sur mes goûts).
+ * Sans la migration V6, seul le refus léger existe (le type n'est pas enregistré).
+ */
+export const dismissSuggestion = serial(async (candidate, kind = 'skip') => {
   const row = {
     user_id: state.user.id,
     source: candidate.source,
     source_id: String(candidate.source_id),
     type: candidate.type,
     title: candidate.title,
-    // ce qui caractérise l'œuvre refusée : sert de léger signal négatif
+    // ce qui caractérise l'œuvre refusée : sert de signal sur mes goûts
     facets: {
       genres: candidate.genres || [],
       countries: candidate.countries || [],
       year: candidate.year || null,
       directors: candidate.directors || [],
       actors: candidate.actors || [],
+      runtime: candidate.runtime || null,
+      poster_url: candidate.thumb_url || candidate.poster_url || null,
     },
   };
+  if (state.v6) row.kind = DISMISS_KINDS.includes(kind) ? kind : 'skip';
   // simple ajout : si la suggestion avait déjà été refusée, on n'y touche pas
   const rows = check(await sb.from('dismissed_suggestions')
     .upsert(row, { onConflict: 'user_id,source,source_id', ignoreDuplicates: true }).select());
@@ -606,6 +662,13 @@ export const dismissSuggestion = serial(async (candidate) => {
   state.dismissed.set(`${saved.source}:${saved.source_id}`, saved);
   emit();
   return saved;
+});
+
+/** Annule un refus (bouton « Annuler » juste après, ou page « Mes refus ») : l'œuvre peut être reproposée. */
+export const undoDismiss = serial(async (source, sourceId) => {
+  check(await sb.from('dismissed_suggestions').delete().eq('user_id', state.user.id).eq('source', source).eq('source_id', String(sourceId)).select());
+  state.dismissed.delete(`${source}:${sourceId}`);
+  emit();
 });
 
 /** Lit les suggestions gardées en cache (ou null). */

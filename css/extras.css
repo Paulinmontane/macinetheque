@@ -76,6 +76,17 @@
 .verify__label { color: var(--title); font-weight: 700; }
 .verify__value { color: var(--muted); font-size: 0.9rem; text-wrap: pretty; }
 .verify__progress.is-done { color: var(--success); }
+.verify__rule { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; margin: 12px 0 0; }
+.verify__rule legend { padding: 0 6px; color: var(--title); font-weight: 700; font-size: 0.92rem; }
+.verify__option { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.verify__option input { margin-top: 4px; accent-color: var(--accent); }
+.verify__option span { display: grid; gap: 1px; }
+.verify__option small { color: var(--muted); }
+.verify__diff { margin: 10px 0 0; font-size: 0.9rem; }
+.verify__diff summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.verify__diff ul { list-style: none; display: grid; gap: 6px; margin: 8px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+.verify__diff li { color: var(--muted); }
+.verify__diff li strong { color: var(--title); }
 .backups { list-style: none; display: grid; gap: 8px; }
 .backups__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .backups__what { display: grid; gap: 2px; min-width: 0; }

@@ -4,13 +4,18 @@
 //  - export JSON complet : même format que la fonction SQL export_user
 //    { format: 'macinetheque', version: 4, oeuvres, notes, a_voir, listes, reglages, badges }
 //  - export CSV lisible dans Excel (séparateur « ; », BOM UTF-8, dates JJ/MM/AAAA)
-//  - réimport (ou restauration d'une sauvegarde) SANS DOUBLON : on vérifie d'abord
-//    ce que la sauvegarde contient (analyseBackup), puis on importe (applyBackup).
-//  Rien n'est jamais écrasé : une note déjà présente n'est pas modifiée.
+//  - réimport (ou restauration d'une sauvegarde) SANS DOUBLON NI PERTE : on vérifie
+//    d'abord ce que la sauvegarde contient (planBackup : « X nouvelles, Y déjà
+//    présentes, Z différentes »), puis on importe (applyBackup). Une œuvre est
+//    reconnue par ses identifiants (jamais par le seul titre : les remakes ne
+//    sont pas confondus, voir js/identity.js). Une note différente est réglée par
+//    une règle claire (la plus récente par défaut) après une sauvegarde de sécurité.
 // ============================================================================
 import { sb } from './supabase.js';
-import { state, findItem, getRating, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings } from './store.js';
+import { state, findSameWork, withKnownId, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings } from './store.js';
 import { todayISO } from './utils.js';
+import { makeIndex } from './identity.js';
+import { ORIGINAL } from './numbering.js';
 
 export const FORMAT = 'macinetheque';
 export const VERSION = 4;
@@ -117,69 +122,208 @@ export function parseBackup(text) {
   return normalizeBackup(data);
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+const asInt = (value) => (value !== null && value !== '' && Number.isInteger(Number(value)) ? Number(value) : NaN);
+/** Date d'un enregistrement en millisecondes (0 si inconnue) : sert à savoir lequel est le plus récent. */
+const stamped = (row) => { const t = Date.parse(row?.updated_at || row?.created_at || ''); return Number.isFinite(t) ? t : 0; };
+
+/**
+ * Une note d'une sauvegarde, vérifiée : saison / épisode entiers, note de 1 à 5, commentaire
+ * de 5 000 caractères au plus, date valide (jamais dans le futur). Renvoie null si la ligne est inutilisable.
+ */
+function cleanNote(n, today) {
+  if (!n || typeof n !== 'object') return null;
+  const season = n.season == null ? null : asInt(n.season);
+  const episode = n.episode == null ? null : asInt(n.episode);
+  if (season !== null && !(season >= 0)) return null;
+  if (episode !== null && !(episode >= 0)) return null;
+  if (episode !== null && season === null) return null; // un épisode appartient à une saison
+  let rating = null;
+  if (n.rating != null) { rating = asInt(n.rating); if (!(rating >= 1 && rating <= 5)) return null; }
+  let comment = typeof n.comment === 'string' ? n.comment.trim() : null;
+  if (!comment) comment = null; else if (comment.length > 5000) comment = comment.slice(0, 5000);
+  let watched = typeof n.watched_on === 'string' && DATE_RE.test(n.watched_on) ? n.watched_on.slice(0, 10) : null;
+  if (watched && watched > today) watched = today;
+  const runtime = Number.isInteger(n.runtime) && n.runtime > 0 && n.runtime < 100000 ? n.runtime : null;
+  return { ...n, season, episode, rating, comment, watched_on: watched, runtime };
+}
+
+/** Fusionne deux copies de la même note du fichier : la plus récente l'emporte, l'autre comble les vides. */
+function mergeDuplicate(a, b) {
+  const [win, lose] = stamped(b) > stamped(a) ? [b, a] : [a, b];
+  return { ...win, rating: win.rating ?? lose.rating, comment: win.comment ?? lose.comment, watched_on: win.watched_on ?? lose.watched_on, runtime: win.runtime ?? lose.runtime };
+}
+
 export function normalizeBackup(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Ce fichier n’est pas une sauvegarde MaCinéthèque.');
   if (data.format && data.format !== FORMAT) throw new Error('Ce fichier n’est pas une sauvegarde MaCinéthèque.');
   if (!Array.isArray(data.oeuvres) || !Array.isArray(data.notes)) throw new Error('Ce fichier n’est pas une sauvegarde MaCinéthèque (œuvres ou notes manquantes).');
   if (Number(data.version) > VERSION) throw new Error('Cette sauvegarde vient d’une version plus récente du site : mets le site à jour.');
   const ok = (row) => row && typeof row === 'object';
+  const today = todayISO();
+  const dupes = { works: 0, notes: 0, watch: 0, lists: 0, invalid: 0 };
+
+  // ---- œuvres : une seule fois chacune (même identifiant, ou même titre et même année)
+  const index = makeIndex();
+  const remap = new Map(); // ancien identifiant → identifiant retenu
+  const oeuvres = [];
+  data.oeuvres.filter((o) => ok(o) && o.source && o.source_id != null && o.title && ['film', 'serie'].includes(o.type)).forEach((raw, i) => {
+    const o = { ...raw, source_id: String(raw.source_id), id: raw.id ?? `~${i}` };
+    const same = index.find(o);
+    if (same) { dupes.works += 1; remap.set(o.id, same.id); return; }
+    index.add(o);
+    remap.set(o.id, o.id);
+    oeuvres.push(o);
+  });
+
+  // ---- notes : une seule par (œuvre, saison, épisode) ; les lignes invalides sont écartées
+  const byTarget = new Map();
+  for (const raw of data.notes) {
+    const note = cleanNote(raw, today);
+    if (!note) { if (ok(raw)) dupes.invalid += 1; continue; }
+    const itemId = remap.get(note.item_id);
+    if (itemId === undefined) continue; // note d'une œuvre absente du fichier
+    const row = { ...note, item_id: itemId };
+    const slot = `${itemId}|${row.season ?? ''}|${row.episode ?? ''}`;
+    if (byTarget.has(slot)) { dupes.notes += 1; byTarget.set(slot, mergeDuplicate(byTarget.get(slot), row)); } else byTarget.set(slot, row);
+  }
+
+  // ---- liste « à voir » : une seule fois chaque œuvre
+  const watch = new Map();
+  for (const w of (Array.isArray(data.a_voir) ? data.a_voir : Array.isArray(data.liste_a_voir) ? data.liste_a_voir : []).filter(ok)) {
+    const itemId = remap.get(w.item_id);
+    if (itemId === undefined) continue;
+    if (watch.has(itemId)) { dupes.watch += 1; continue; }
+    watch.set(itemId, { ...w, item_id: itemId });
+  }
+
+  // ---- listes : une seule par nom (leurs œuvres se complètent)
+  const lists = new Map();
+  for (const l of (Array.isArray(data.listes) ? data.listes : []).filter((x) => ok(x) && x.name)) {
+    if (!lists.has(l.name)) { lists.set(l.name, { ...l, items: [...(Array.isArray(l.items) ? l.items : [])] }); continue; }
+    dupes.lists += 1;
+    lists.get(l.name).items.push(...(Array.isArray(l.items) ? l.items : []));
+  }
+
   return {
     ...data,
-    oeuvres: data.oeuvres.filter((o) => ok(o) && o.source && o.source_id != null && o.title && ['film', 'serie'].includes(o.type)),
-    notes: data.notes.filter(ok),
-    a_voir: (Array.isArray(data.a_voir) ? data.a_voir : Array.isArray(data.liste_a_voir) ? data.liste_a_voir : []).filter(ok),
-    listes: (Array.isArray(data.listes) ? data.listes : []).filter((l) => ok(l) && l.name),
+    oeuvres,
+    notes: [...byTarget.values()],
+    a_voir: [...watch.values()],
+    listes: [...lists.values()],
     badges: (Array.isArray(data.badges) ? data.badges : []).filter((b) => ok(b) && b.badge),
     reglages: ok(data.reglages) ? data.reglages : null,
+    dupes,
   };
 }
 
 /** « source:id » : ce qui identifie une œuvre d'un compte à l'autre (les id internes changent). */
 const workKey = (item) => `${item.source}:${item.source_id}`;
-const levelKey = (n) => `${n.season ?? ''}:${n.episode ?? ''}`;
+const targetKey = (itemId, season, episode) => `${itemId}|${season ?? ''}|${episode ?? ''}`;
+
+/** Les trois façons de régler une différence (note, commentaire ou date qui n'est pas la même des deux côtés). */
+export const STRATEGIES = {
+  recent: { label: 'Garder la plus récente', hint: 'La dernière modification gagne (conseillé).' },
+  mine: { label: 'Garder la mienne', hint: 'Ton compte ne change pas ; seules les informations manquantes sont ajoutées.' },
+  file: { label: 'Prendre celle du fichier', hint: 'Le fichier remplace ce qui est différent.' },
+};
+const FIELDS = ['rating', 'comment', 'watched_on'];
+const same = (a, b) => (a ?? null) === (b ?? null);
 
 /**
- * Compare la sauvegarde avec ce qui est déjà dans le compte.
- * Renvoie les compteurs affichés à l'écran de vérification.
- *   current : { items: Map, ratings: [], watchlist: Map, listNames: Set, badges: Map } (par défaut : state)
+ * Compare ma ligne et celle du fichier, champ par champ (note, commentaire, date).
+ *   - un champ vide d'un côté est comblé par l'autre (rien ne se perd) ;
+ *   - un champ rempli des deux côtés mais différent est une DIFFÉRENCE, réglée par `strategy` :
+ *     « recent » : la ligne modifiée en dernier gagne (à égalité ou sans date : la mienne).
+ * Renvoie { merged, conflicts: [{ field, mine, theirs, take }], fills: [champs comblés], changed }.
  */
-export function analyseBackup(data, current = {}) {
+export function mergeNote(mine, theirs, strategy = 'recent') {
+  const fileWins = strategy === 'file' || (strategy === 'recent' && stamped(theirs) > stamped(mine));
+  const merged = {};
+  const conflicts = [];
+  const fills = [];
+  for (const field of FIELDS) {
+    const a = mine[field] ?? null;
+    const b = theirs[field] ?? null;
+    if (same(a, b)) { merged[field] = a; continue; }
+    if (a === null) { merged[field] = b; fills.push(field); continue; }
+    if (b === null) { merged[field] = a; continue; }
+    merged[field] = fileWins ? b : a;
+    conflicts.push({ field, mine: a, theirs: b, take: fileWins ? 'file' : 'mine' });
+  }
+  return { merged, conflicts, fills, changed: FIELDS.some((f) => !same(merged[f], mine[f] ?? null)) };
+}
+
+/**
+ * Compare la sauvegarde avec ce qui est déjà dans le compte et prépare l'import. Aucune écriture.
+ *   current : { items: Map, ratings: [], watchlist: Map, listNames: Set, badges: Map } (par défaut : state)
+ *   strategy : 'recent' | 'mine' | 'file' (voir STRATEGIES)
+ * Une œuvre est reconnue par ses identifiants (même source et même numéro, même identifiant Wikidata…) puis,
+ * entre deux sources différentes, par titre ET année : les remakes ne sont jamais confondus.
+ * Renvoie les compteurs de l'écran de vérification, la liste des différences et le plan détaillé.
+ */
+export function planBackup(data, current = {}, { strategy = 'recent' } = {}) {
   const items = current.items || state.items;
   const ratings = current.ratings || state.ratings;
   const watchlist = current.watchlist || state.watchlist;
   const badges = current.badges || state.badges;
   const listNames = current.listNames || new Set();
 
-  const mineByKey = new Map([...items.values()].map((item) => [workKey(item), item]));
-  const byOldId = new Map(data.oeuvres.map((o) => [o.id, o]));
-  const have = new Set(ratings.map((r) => `${items.get(r.item_id) ? workKey(items.get(r.item_id)) : ''}|${levelKey(r)}`));
+  const index = makeIndex(items.values());
+  const mineAt = new Map(ratings.map((r) => [targetKey(r.item_id, r.season, r.episode), r]));
+  const ratedItems = new Set(ratings.map((r) => r.item_id));
+  const numberingOf = (item) => item?.numbering || ORIGINAL;
 
-  const works = { total: data.oeuvres.length, fresh: 0, known: 0 };
-  for (const o of data.oeuvres) { if (mineByKey.has(workKey(o))) works.known += 1; else works.fresh += 1; }
+  const works = new Map(); // ancien identifiant → { o, local, rows: [] }
+  const counts = { total: data.oeuvres.length, fresh: 0, known: 0 };
+  for (const o of data.oeuvres) {
+    const local = index.find(o);
+    works.set(o.id, { o, local, rows: [] });
+    if (local) counts.known += 1; else counts.fresh += 1;
+  }
 
-  const notes = { total: 0, fresh: 0, known: 0 };
+  const notes = { total: 0, fresh: 0, known: 0, different: 0, replaced: 0, kept: 0, filled: 0, skippedNumbering: 0 };
+  const conflicts = [];
   for (const n of data.notes) {
-    const o = byOldId.get(n.item_id);
-    if (!o) continue;
+    const w = works.get(n.item_id);
+    if (!w) continue;
     notes.total += 1;
-    if (have.has(`${workKey(o)}|${levelKey(n)}`)) notes.known += 1; else notes.fresh += 1;
+    const { o, local } = w;
+    // une série numérotée autrement dans mon compte : les numéros de saison / épisode ne correspondent pas
+    if (local && o.type === 'serie' && n.season != null && numberingOf(local) !== numberingOf(o)) { notes.skippedNumbering += 1; continue; }
+    const mine = local ? mineAt.get(targetKey(local.id, n.season, n.episode)) : null;
+    if (!mine) { notes.fresh += 1; w.rows.push({ kind: 'fresh', n }); continue; }
+    const result = mergeNote(mine, n, strategy);
+    if (result.conflicts.length) {
+      notes.different += 1;
+      const taken = result.conflicts.some((c) => c.take === 'file');
+      if (taken) notes.replaced += 1; else notes.kept += 1;
+      conflicts.push({ title: o.title, season: n.season, episode: n.episode, changes: result.conflicts, take: taken ? 'file' : 'mine' });
+    } else notes.known += 1;
+    if (result.fills.length && !result.conflicts.length) notes.filled += 1;
+    if (result.changed) w.rows.push({ kind: 'update', n, mine, merged: result.merged });
   }
 
   const watch = { total: 0, fresh: 0, known: 0 };
-  for (const w of data.a_voir) {
-    const o = byOldId.get(w.item_id);
-    if (!o) continue;
+  const fileWorkHasNote = new Set(data.notes.map((n) => n.item_id));
+  for (const entry of data.a_voir) {
+    const w = works.get(entry.item_id);
+    if (!w) continue;
     watch.total += 1;
-    const mine = mineByKey.get(workKey(o));
-    if (mine && watchlist.has(mine.id)) watch.known += 1; else watch.fresh += 1;
+    const alreadySeen = w.o.type === 'film' && ((w.local && ratedItems.has(w.local.id)) || fileWorkHasNote.has(entry.item_id));
+    if (alreadySeen || (w.local && watchlist.has(w.local.id))) watch.known += 1;
+    else { watch.fresh += 1; w.watch = true; }
   }
 
-  const lists = { total: data.listes.length, fresh: data.listes.filter((l) => !listNames.has(l.name)).length };
-  lists.known = lists.total - lists.fresh;
+  const listInfo = { total: data.listes.length, fresh: data.listes.filter((l) => !listNames.has(l.name)).length };
+  listInfo.known = listInfo.total - listInfo.fresh;
   const badgeInfo = { total: data.badges.length, fresh: data.badges.filter((b) => !badges.has(b.badge)).length };
   badgeInfo.known = badgeInfo.total - badgeInfo.fresh;
-  return { works, notes, watch, lists, badges: badgeInfo, date: data.exporte_le || null };
+  return { works: counts, notes, watch, lists: listInfo, badges: badgeInfo, conflicts, dupes: data.dupes || {}, date: data.exporte_le || null, strategy, plan: [...works.values()] };
 }
+
+/** Compteurs de l'écran de vérification (voir planBackup). */
+export const analyseBackup = planBackup;
 
 /** Noms des listes déjà présentes dans le compte (pour détecter les doublons). */
 export async function currentListNames() {
@@ -199,63 +343,62 @@ function itemData(o) {
 }
 
 /**
- * Importe la sauvegarde dans le compte connecté. Ne modifie ni ne supprime rien :
- *  - « vus » sans note : importViewings (complète seulement une date inconnue) ;
- *  - notes / commentaires : saveRating, seulement s'il n'y a pas déjà une note à cet endroit ;
- *  - liste à voir, listes (si leur nom n'existe pas), badges, réglages manquants.
+ * Importe la sauvegarde dans le compte connecté. Rien n'est jamais supprimé, et jamais de doublon :
+ *  - une œuvre déjà dans le compte (même identifiant, ou même titre et même année) est réutilisée ;
+ *  - une note qui n'existe pas encore est ajoutée ; une note déjà identique est laissée telle quelle ;
+ *  - une note différente est réglée selon `strategy` (voir planBackup) ; avant de remplacer quoi que ce
+ *    soit, une sauvegarde de sécurité du compte est faite — si elle échoue, rien n'est remplacé ;
+ *  - liste « à voir » (sauf ce qui est déjà vu), listes (si leur nom n'existe pas), badges, réglages manquants.
+ * Importer deux fois le même fichier ne change donc rien la seconde fois.
  * `onProgress(fait, total)` est appelée régulièrement. Renvoie le bilan.
  */
-export async function applyBackup(data, onProgress = () => {}) {
-  const today = todayISO();
-  const result = { works: 0, viewings: 0, notes: 0, skipped: 0, watch: 0, lists: 0, badges: 0, errors: 0 };
-  const byOldId = new Map(data.oeuvres.map((o) => [o.id, o]));
-  const notesByItem = new Map();
-  for (const n of data.notes) {
-    if (!byOldId.has(n.item_id)) continue;
-    if (!notesByItem.has(n.item_id)) notesByItem.set(n.item_id, []);
-    notesByItem.get(n.item_id).push(n);
+export async function applyBackup(data, onProgress = () => {}, { strategy = 'recent' } = {}) {
+  const result = { works: 0, added: 0, updated: 0, kept: 0, unchanged: 0, skippedNumbering: 0, watch: 0, lists: 0, badges: 0, errors: 0, safety: false, safetyFailed: false, strategy };
+  const listNames = await currentListNames();
+  let info = planBackup(data, { listNames }, { strategy });
+  if (info.notes.replaced > 0) { // on va remplacer des notes : sauvegarde de sécurité d'abord
+    try {
+      if (!state.v4) throw new Error('sauvegardes indisponibles');
+      await backupNow();
+      result.safety = true;
+    } catch (error) {
+      console.warn('[Sauvegarde] sauvegarde de sécurité impossible, aucune note ne sera remplacée :', error.message);
+      result.safetyFailed = true;
+      result.strategy = 'mine';
+      info = planBackup(data, { listNames }, { strategy: 'mine' });
+    }
   }
-  const total = notesByItem.size + data.a_voir.length + data.listes.length;
+  result.skippedNumbering = info.notes.skippedNumbering;
+  result.unchanged = info.notes.known;
+  result.kept = info.notes.kept;
+
+  const todo = info.plan.filter((w) => w.rows.length || w.watch); // (une œuvre sans note ni « à voir » n'est pas créée)
+  const total = todo.length + data.listes.length;
   let done = 0;
   const tick = () => { done += 1; onProgress(done, total); };
 
-  for (const [oldId, rows] of notesByItem) {
-    const o = byOldId.get(oldId);
-    const data1 = itemData(o);
-    const before = findItem(o.source, o.source_id);
+  for (const w of todo) {
+    const base = itemData(w.o);
     try {
-      // 1) vus sans note ni commentaire
-      const seen = rows.filter((n) => n.rating == null && !n.comment)
-        .map((n) => ({ season: n.season ?? null, episode: n.episode ?? null, watched_on: n.watched_on || null, runtime: n.runtime ?? null }));
-      if (seen.length) result.viewings += (await importViewings(data1, seen)).added;
-      // 2) notes et commentaires : jamais par-dessus une note existante
-      for (const n of rows.filter((x) => x.rating != null || x.comment)) {
-        const item = findItem(o.source, o.source_id);
-        if (item && getRating(item.id, n.season ?? null, n.episode ?? null)) { result.skipped += 1; continue; }
-        const watched = n.watched_on && n.watched_on > today ? today : (n.watched_on || null);
-        await saveRating(data1, { season: n.season ?? null, episode: n.episode ?? null },
-          { rating: n.rating ?? null, comment: n.comment ?? null, watched_on: watched, runtime: n.runtime ?? null });
-        result.notes += 1;
+      const fresh = w.rows.filter((r) => r.kind === 'fresh').map(({ n }) => ({
+        season: n.season, episode: n.episode, watched_on: n.watched_on, runtime: n.runtime, rating: n.rating, comment: n.comment,
+      }));
+      if (fresh.length) result.added += (await importViewings(withKnownId(base), fresh)).added;
+      for (const { n, merged } of w.rows.filter((r) => r.kind === 'update')) {
+        await saveRating(withKnownId(base), { season: n.season, episode: n.episode }, { rating: merged.rating, comment: merged.comment, watched_on: merged.watched_on });
+        result.updated += 1;
       }
-      if (!before && findItem(o.source, o.source_id)) result.works += 1;
+      if (w.watch) { await addToWatchlist(withKnownId(base)); result.watch += 1; }
+      if (!w.local && findSameWork(w.o)) result.works += 1;
     } catch (error) {
-      console.warn('[Sauvegarde] œuvre non importée :', o.title, error.message);
+      console.warn('[Sauvegarde] œuvre non importée :', w.o.title, error.message);
       result.errors += 1;
     }
     tick();
   }
 
-  for (const w of data.a_voir) {
-    const o = byOldId.get(w.item_id);
-    try {
-      const mine = o && findItem(o.source, o.source_id);
-      if (o && !(mine && state.watchlist.has(mine.id))) { await addToWatchlist(itemData(o)); result.watch += 1; }
-    } catch (error) { console.warn('[Sauvegarde] « à voir » non importé :', error.message); result.errors += 1; }
-    tick();
-  }
-
   if (state.v4) {
-    const names = await currentListNames();
+    const names = listNames;
     for (const l of data.listes) {
       try {
         if (!names.has(l.name)) {
@@ -263,7 +406,9 @@ export async function applyBackup(data, onProgress = () => {}) {
             .insert({ user_id: state.user.id, name: l.name, description: l.description ?? null, emoji: l.emoji ?? null, visibility: l.visibility === 'link' ? 'link' : 'private' })
             .select('id').single();
           if (error) throw new Error(error.message);
+          const seen = new Set();
           const items = (l.items || []).filter((i) => i && i.source && i.source_id != null && i.title && ['film', 'serie'].includes(i.type))
+            .filter((i) => { const key = workKey(i); if (seen.has(key)) return false; seen.add(key); return true; })
             .map((i, k) => ({ list_id: created.id, source: i.source, source_id: String(i.source_id), type: i.type, title: i.title, year: i.year ?? null, poster_url: i.poster_url ?? null, position: i.position ?? k }));
           if (items.length) {
             const { error: itemsError } = await sb.from('list_items').upsert(items, { onConflict: 'list_id,source,source_id', ignoreDuplicates: true });
