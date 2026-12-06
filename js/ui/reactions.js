@@ -79,6 +79,7 @@ export function reactionControl({ onPick }) {
   const onKey = (event) => { if (event.key === 'Escape') { close(); toggle.focus(); } };
   function close() {
     menu.hidden = true;
+    menu.style.transform = '';
     toggle.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onKey);
@@ -86,6 +87,11 @@ export function reactionControl({ onPick }) {
   toggle.addEventListener('click', () => {
     if (!menu.hidden) { close(); return; }
     menu.hidden = false;
+    // le menu s'ouvre sous le bouton, aligné à droite ; sur un petit écran on le décale pour qu'il reste entièrement visible
+    const rect = menu.getBoundingClientRect();
+    const view = document.documentElement.clientWidth;
+    if (rect.left < 8) menu.style.transform = `translateX(${Math.round(8 - rect.left)}px)`;
+    else if (rect.right > view - 8) menu.style.transform = `translateX(${Math.round(view - 8 - rect.right)}px)`;
     toggle.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('keydown', onKey);

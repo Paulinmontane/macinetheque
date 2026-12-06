@@ -59,6 +59,5 @@
 
 @media (max-width: 520px) {
   .explain__row { grid-template-columns: 78px 1fr 36px; gap: 8px; }
-  .react__menu { right: auto; left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .undo-bar { transition: none; } }
