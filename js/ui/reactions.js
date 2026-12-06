@@ -80,6 +80,7 @@ export function reactionControl({ onPick }) {
   function close() {
     menu.hidden = true;
     menu.style.transform = '';
+    menu.classList.remove('react__menu--up');
     toggle.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onKey);
@@ -92,6 +93,10 @@ export function reactionControl({ onPick }) {
     const view = document.documentElement.clientWidth;
     if (rect.left < 8) menu.style.transform = `translateX(${Math.round(8 - rect.left)}px)`;
     else if (rect.right > view - 8) menu.style.transform = `translateX(${Math.round(view - 8 - rect.right)}px)`;
+    // pas assez de place sous le bouton (barre d'onglets du bas) : le menu s'ouvre vers le haut
+    const bar = document.querySelector('.nav--bottom');
+    const floor = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().top : window.innerHeight;
+    if (rect.bottom > floor - 8 && toggle.getBoundingClientRect().top - rect.height - 14 > 56) menu.classList.add('react__menu--up');
     toggle.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', onOutside, true);
     document.addEventListener('keydown', onKey);

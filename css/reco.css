@@ -26,6 +26,7 @@
 .react__toggle { display: inline-flex; align-items: center; gap: 4px; }
 .react__menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); min-width: 250px; max-width: min(86vw, 320px); list-style: none; margin: 0; padding: 6px; display: grid; gap: 2px; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
 .react__menu[hidden] { display: none; }
+.react__menu--up { top: auto; bottom: calc(100% + 6px); }
 .react__item { display: grid; gap: 1px; width: 100%; padding: 8px 10px; text-align: left; background: none; border: 0; border-radius: 8px; color: var(--text); font: inherit; cursor: pointer; }
 .react__item strong { color: var(--title); font-size: 0.9rem; }
 .react__item small { color: var(--muted); font-size: 0.78rem; }

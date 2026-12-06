@@ -359,6 +359,7 @@ if (want(4)) {
   const pp = await login2({ phone: true, light: true }, T);
   await pp.locator('input[type=file]').setInputFiles(fileOf(changed));
   await pp.waitForSelector('.modal__panel .verify');
+  await pp.waitForTimeout(600);
   check('iPhone clair : écran de vérification sans débordement horizontal', (await overflow(pp)) <= 1 && (await pp.locator('.modal__panel').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)));
   await pp.screenshot({ path: '/tmp/v6-import-iphone.png' });
   check('iPhone clair : aucun texte cassé ni erreur JavaScript', !(await badText(pp)).length && !pp.errors.length, (await badText(pp)).join(',') + pp.errors.join('|'));
@@ -378,6 +379,15 @@ if (want(5)) {
   const vp = p.viewportSize();
   check('iPhone clair : le menu Réagir reste dans l’écran', menu && menu.x >= 0 && menu.x + menu.width <= vp.width + 1, JSON.stringify(menu));
   await p.screenshot({ path: '/tmp/v6-pourtoi-iphone.png' });
+  await p.keyboard.press('Escape');
+  // un menu ouvert sur une carte du bas de l'écran ne passe pas sous la barre d'onglets
+  const low = p.locator('.reco').nth(5);
+  await low.scrollIntoViewIfNeeded();
+  await p.evaluate(() => { const el = document.querySelectorAll('.reco')[5]; window.scrollBy(0, el.getBoundingClientRect().bottom - (window.innerHeight - 150)); });
+  await low.locator('.react__toggle').click();
+  const bottom = await low.locator('.react__menu').boundingBox();
+  const tab = await p.locator('.nav--bottom').boundingBox();
+  check('iPhone clair : le menu Réagir ne passe pas sous la barre d’onglets du bas', bottom && tab && bottom.y + bottom.height <= tab.y + 1 && bottom.y >= 0, JSON.stringify({ bottom, tab }));
   await p.keyboard.press('Escape');
   await p.locator('.reco').first().locator('.reco__whybtn').click();
   check('iPhone clair : « Pourquoi ? » sans débordement', (await overflow(p)) <= 1);
