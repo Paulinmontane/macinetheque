@@ -458,10 +458,15 @@ export async function getCredits(qids, signal, { keep = false } = {}) {
   return rememberedEach('wikidata:equipes', wanted, 14, (missing) => loadCredits(missing, signal));
 }
 
-/** Demande les réalisateurs et acteurs à Wikidata : paquets de 25, en même temps (file d'attente). */
+/**
+ * Demande les réalisateurs et acteurs à Wikidata : paquets de 25, en même temps
+ * (file d'attente). Un paquet qui échoue n'empêche pas les autres : ses films
+ * sont simplement absents du résultat (on réessaiera plus tard). Erreur
+ * seulement si tous les paquets échouent.
+ */
 async function loadCredits(qids, signal) {
   const result = new Map();
-  await Promise.all(chunks(qids, 25).map(async (part) => {
+  const settled = await Promise.allSettled(chunks(qids, 25).map(async (part) => {
     const rows = await sparql(`SELECT ?film ?p ?person ?personLabel ?psl WHERE {
       hint:Query hint:optimizer "None".
       VALUES ?film { ${part.map((q) => `wd:${q}`).join(' ')} }
@@ -488,6 +493,10 @@ async function loadCredits(qids, signal) {
       result.set(film, { directors: pick('d', 3), actors: pick('a', 6) });
     }
   }));
+  const failed = settled.filter((r) => r.status === 'rejected').map((r) => r.reason);
+  const aborted = failed.find((error) => error?.name === 'AbortError');
+  if (aborted) throw aborted;
+  if (failed.length && failed.length === settled.length) throw failed[0];
   return result;
 }
 

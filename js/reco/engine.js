@@ -84,7 +84,8 @@ async function completeCredits(signal, onProgress) {
     try {
       const credits = await wikidata.getCredits([...new Set(ids.values())], signal);
       for (const [itemId, qid] of ids) {
-        const found = credits.get(qid) || { directors: [], actors: [] };
+        const found = credits.get(qid);
+        if (!found) { step(); continue; } // son paquet n'a pas répondu : on réessaiera une autre fois
         await updateItem(itemId, { wikidata_id: qid, directors: found.directors, actors: found.actors, credits_at: stamp() }).catch(() => {});
         step();
       }
@@ -325,6 +326,8 @@ export async function isCacheFresh(cached, signal) {
  *   onStep   : (texte) => … pour afficher où on en est
  *   onUpdate : ({ candidates }) => … appelé dès qu'une partie est prête
  */
+// champs complétés après coup sur les cartes (affiche, résumé, traduction)
+const DETAIL_FIELDS = ['poster_url', 'thumb_url', 'summary_fr', 'summary_original', 'blurb_fr', 'detailed'];
 let running = null; // calcul en cours : il continue même si on quitte la page
 const watchers = new Set(); // pages qui suivent le calcul en cours
 let last = { step: null, partial: null }; // où en est le calcul (pour une page qui le rejoint)
@@ -354,6 +357,18 @@ async function compute() {
   const onUpdate = (partial) => { last.partial = partial; watchers.forEach((w) => w.onUpdate(partial)); };
   const uid = state.user?.id;
   const signal = undefined; // pas d'annulation : le calcul va jusqu'au bout
+  // Affiches et résumés déjà récupérés pour les suggestions précédentes : ils sont
+  // repris tels quels (sinon chaque carte les redemanderait à Wikipédia et au
+  // traducteur après « Rafraîchir », ce qui prenait de longues secondes).
+  const previous = new Map((readLocal()?.payload?.candidates || []).map((c) => [keyOf(c), c]));
+  const withDetails = (list) => {
+    for (const candidate of list) {
+      const old = previous.get(keyOf(candidate));
+      if (!old) continue;
+      for (const field of DETAIL_FIELDS) if (candidate[field] == null && old[field] != null) candidate[field] = old[field];
+    }
+    return list;
+  };
   await ensureCredits(signal, (done, total) => step(`Analyse de ta collection… ${done}/${total}`));
   const onStep = step;
   const profile = currentProfile();
@@ -367,8 +382,8 @@ async function compute() {
     if (isAbort(error)) throw error;
     console.warn('[Suggestions] films indisponibles :', error.message);
     return { films: [], failures: 1 };
-  }).then((result) => { films = result.films; failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
-  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = result.series; failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
+  }).then((result) => { films = withDetails(result.films); failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
+  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = withDetails(result.series); failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
   await Promise.all([filmsJob, seriesJob]);
   const candidates = films.concat(series);
 

@@ -328,19 +328,25 @@ export function renderForYou(root) {
       if (!candidates.length) redraw(); // squelettes
       if (cached && await isCacheFresh(cached, signal)) return;
       if (signal.aborted) return;
-      const showing = candidates.length > 0 && !force;
-      if (!showing) candidates = [];
+      // Une liste est déjà affichée : elle reste visible pendant le calcul (pas de
+      // squelettes). Calcul automatique : un bandeau propose les nouvelles ;
+      // « Rafraîchir » : elles remplacent directement l'ancienne liste.
+      const visible = candidates.length > 0;
+      const showing = visible && !force;
+      if (visible && force) setNote('Recherche de nouvelles suggestions…', true);
+      if (!visible) candidates = [];
       const result = await loadSuggestions({
         signal,
-        onStep: (text) => { if (!showing) setNote(text, true); },
-        onUpdate: (partial) => { if (!showing && partial.candidates.length) { candidates = partial.candidates; redraw(); } },
+        onStep: (text) => { if (!visible) setNote(text, true); },
+        onUpdate: (partial) => { if (!visible && partial.candidates.length) { candidates = partial.candidates; redraw(); } },
       });
       if (signal.aborted) return;
-      if (showing && result.candidates.length) { waiting = result; fresh.hidden = false; } else apply(result);
+      if (showing && result.candidates.length) { waiting = result; fresh.hidden = false; } else if (result.candidates.length || !visible) apply(result);
+      else setNote('Les sources ne répondent pas pour le moment : voici les suggestions précédentes.');
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       console.error(error);
-      if (candidates.length) { toast('Impossible de renouveler les suggestions pour le moment.', 'error'); return; }
+      if (candidates.length) { setNote(''); toast('Impossible de renouveler les suggestions pour le moment.', 'error'); return; }
       setNote('');
       list.replaceChildren(emptyState({
         iconName: 'sparkles',
