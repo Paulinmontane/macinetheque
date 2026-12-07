@@ -13,17 +13,15 @@
 //  3. rank : classe les candidats avec le profil du moment (recalculé à
 //     chaque nouvelle note), en retirant ce que j'ai déjà vu, mis « à voir »
 //     ou refusé.
-//  4. (V5 « social ») avis des amis : les œuvres notées 4–5★ par mes amis
-//     (fonction friends_loved, pondérée par notre compatibilité) donnent un
-//     bonus aux candidats, et rejoignent la liste. Poids réglable :
-//     state.prefs.friendsWeight = 0 (coupé), 1 (faible), 2 (normal), 3 (fort).
+//  4. (V6) « Pour toi » ne se base QUE sur mes goûts. L'avis de mes amis a sa
+//     propre section (« Mes amis ont aimé », js/reco/friends.js) : il n'entre
+//     plus du tout dans le score ni dans le classement d'ici.
 // ============================================================================
 import * as wikidata from '../api/wikidata.js';
 import * as tvmaze from '../api/tvmaze.js';
 import { normalize, isAbort, remembered } from '../utils.js';
-import { sb } from '../supabase.js';
 import { state, collection, updateItem, readSuggestionsCache, writeSuggestionsCache } from '../store.js';
-import { buildProfile, seedsOf, scoreCandidate, diversify } from './profile.js';
+import { buildProfile, seedsOf, scoreCandidate, mmrOrder, withDiscoveries } from './profile.js';
 
 const CACHE_HOURS = 24;
 const FILM_POOL = 48; // nombre de films candidats dont on charge la fiche
@@ -409,110 +407,18 @@ export async function saveCache(seedsKey, candidates, generatedAt = new Date().t
 /**
  * Classe les candidats pour l'affichage.
  *   type  : 'all' | 'film' | 'serie'      genre : '' ou un genre
- * Renvoie { list: [{ candidate, score, reason }], profile, genres }.
+ * Renvoie { list: [{ candidate, score, reasons, reason, parts, discovery? }], profile, genres }.
+ * Le classement : score selon MES goûts, puis variété (MMR), puis une « découverte » sur 8.
+ * Les œuvres déjà vues, déjà dans « à voir » ou déjà refusées n'y sont jamais.
  */
 export function rank(candidates, { type = 'all', genre = '' } = {}) {
   const profile = currentProfile();
-  const friends = friendsSignal(candidates);
-  const available = candidates.concat(friends.extra).filter((candidate) => !isExcluded(candidate));
+  const available = candidates.filter((candidate) => !isExcluded(candidate));
   const genres = [...new Set(available.flatMap((candidate) => candidate.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
   const scored = available
     .filter((candidate) => (type === 'all' || candidate.type === type) && (!genre || (candidate.genres || []).includes(genre)))
-    .map((candidate) => friends.apply(candidate, scoreCandidate(candidate, profile)));
-  return { list: diversify(scored), profile, genres };
-}
-
-// ---------------------------------------------------------------------------
-//  4. Avis des amis (« Tes amis ont adoré »)
-// ---------------------------------------------------------------------------
-/** Poids de l'avis des amis selon le réglage 0 (coupé) à 3 (fort). */
-export const FRIENDS_WEIGHTS = [0, 0.6, 1.2, 2.2];
-export const FRIENDS_WEIGHT_LABELS = ['Coupé', 'Faible', 'Normal', 'Fort'];
-
-/** Réglage choisi (2 = normal par défaut). */
-export function friendsWeight() {
-  const value = Number(state.prefs?.friendsWeight);
-  return [0, 1, 2, 3].includes(value) ? value : 2;
-}
-
-let loved = { uid: null, at: 0, rows: [] };
-const LOVED_MINUTES = 10; // la liste des amis est relue au plus toutes les 10 minutes
-
-/**
- * Œuvres adorées par mes amis (fonction friends_loved de la base) :
- * [{ source, source_id, type, title, year, poster_url, genres, fans: [{ pseudo, rating, compat }], score }].
- * Liste vide sans la migration « social ». Lève une erreur si la base ne répond pas.
- */
-export async function loadFriendsLoved({ force = false } = {}) {
-  if (!state.social || !state.user) return [];
-  const uid = state.user.id;
-  if (!force && loved.uid === uid && Date.now() - loved.at < LOVED_MINUTES * 60000) return loved.rows;
-  const { data, error } = await sb.rpc('friends_loved');
-  if (error) throw new Error(error.message);
-  loved = { uid, at: Date.now(), rows: Array.isArray(data) ? data : [] };
-  return loved.rows;
-}
-
-/** Dernière liste lue (sans requête). */
-export function friendsLovedNow() {
-  return state.social && loved.uid === state.user?.id ? loved.rows : [];
-}
-
-/** « Jorys », « Jorys et Romain », « Jorys, Romain et 2 autres » */
-function names(list) {
-  if (list.length <= 2) return list.join(' et ');
-  if (list.length === 3) return `${list[0]}, ${list[1]} et ${list[2]}`;
-  return `${list[0]}, ${list[1]} et ${list.length - 2} autres`;
-}
-
-/** Raison affichée : « Noté 5★ par Jorys et Romain (85 % de compatibilité) ». */
-export function friendsReason(fans) {
-  const list = (Array.isArray(fans) ? fans : []).filter((f) => f?.rating != null);
-  if (!list.length) return 'Adoré par tes amis';
-  const top = Math.max(...list.map((f) => f.rating));
-  const group = list.filter((f) => f.rating === top);
-  const compat = Math.round(group.reduce((sum, f) => sum + (Number(f.compat) || 0), 0) / group.length);
-  return `Noté ${top}★ par ${names(group.map((f) => f.pseudo || 'un ami'))} (${compat} % de compatibilité)`;
-}
-
-/**
- * Le signal « amis » pour un classement : bonus des candidats adorés par mes
- * amis, et ces œuvres ajoutées aux candidats si elles n'y sont pas déjà.
- * Avec le poids 0 (ou sans la migration), rien ne change.
- */
-function friendsSignal(candidates) {
-  const weight = FRIENDS_WEIGHTS[friendsWeight()];
-  const rows = weight ? friendsLovedNow() : [];
-  if (!rows.length) return { extra: [], apply: (candidate, scored) => ({ candidate, ...scored }) };
-  // même œuvre : même source et identifiant, sinon même type, même titre, même année à un an près
-  const byKey = new Map(rows.map((row) => [keyOf(row), row]));
-  const byTitle = new Map(rows.map((row) => [`${row.type}|${normalize(row.title)}`, row]));
-  const find = (candidate) => {
-    const row = byKey.get(keyOf(candidate)) || byTitle.get(`${candidate.type}|${normalize(candidate.title)}`);
-    if (row && keyOf(row) !== keyOf(candidate) && row.year && candidate.year && Math.abs(row.year - candidate.year) > 1) return null;
-    return row || null;
-  };
-  const matched = new Set(candidates.map(find).filter(Boolean));
-  const extra = rows.filter((row) => !matched.has(row)).map((row) => ({
-    source: row.source, source_id: String(row.source_id), type: row.type, title: row.title, year: row.year || null,
-    poster_url: row.poster_url || null, thumb_url: row.poster_url || null, genres: row.genres || [], countries: [],
-    directors: [], actors: [], popularity: 0.5, detailed: true, summary_fr: null, summary_original: null, fromFriends: true,
-  }));
-  const apply = (candidate, scored) => {
-    const row = find(candidate);
-    if (!row) return { candidate, ...scored };
-    // score de la base : somme de (note − 3) × compatibilité ; une note 5★ à 85 % ≈ 1,7
-    const bonus = weight * (Math.min(Math.max(Number(row.score) || 0, 0), 3) / 1.5);
-    const strong = bonus >= 1 || scored.reasonKey === 'populaire' || candidate.fromFriends;
-    return {
-      candidate,
-      ...scored,
-      score: scored.score + bonus,
-      parts: { ...scored.parts, friends: bonus },
-      ...(strong ? { reason: { liked: null, text: friendsReason(row.fans) }, reasonKey: 'amis' } : {}),
-    };
-  };
-  return { extra, apply };
+    .map((candidate) => ({ candidate, ...scoreCandidate(candidate, profile) }));
+  return { list: withDiscoveries(mmrOrder(scored), profile), profile, genres };
 }
 
 // ---------------------------------------------------------------------------

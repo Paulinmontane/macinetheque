@@ -1,15 +1,18 @@
 // ============================================================================
-//  Page « Pour toi » : des films et des séries proposés d'après mes notes.
-//  Chaque suggestion dit pourquoi elle est là, et se traite sans quitter la
-//  page : « Déjà vu → noter », « À voir » ou « Pas intéressé ».
+//  Page « Pour toi » : des films et des séries proposés d'après MES goûts
+//  (jamais d'après mes amis : leur section est « Mes amis ont aimé »).
+//  Chaque suggestion dit pourquoi elle est là (jusqu'à deux raisons + un bouton
+//  « Pourquoi ? »), et se traite sans quitter la page : « Déjà vu → noter », « À voir »,
+//  ou « Réagir » (pas intéressé, pas mon genre, plus comme ça, vu sans noter) avec
+//  8 secondes pour annuler. Une suggestion sur 8 sort de ma zone de confort.
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
-import { state, addToWatchlist, dismissSuggestion, savePrefs } from '../store.js';
+import { state, addToWatchlist } from '../store.js';
 import {
-  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, isExcluded,
-  loadFriendsLoved, friendsLovedNow, friendsReason, friendsWeight, FRIENDS_WEIGHT_LABELS,
+  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache,
 } from '../reco/engine.js';
-import { MIN_RATED } from '../reco/profile.js';
+import { MIN_RATED, explainParts } from '../reco/profile.js';
+import { react, reactionControl } from '../ui/reactions.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
@@ -71,68 +74,22 @@ export function renderForYou(root) {
     } }, label));
   genreSelect.addEventListener('change', () => { filters.genre = genreSelect.value; redraw(); });
   refresh.addEventListener('click', () => load(true));
-
-  // « Tes amis ont adoré » (V5 « social ») : rangée à part + poids dans le classement
-  const loved = h('section', { class: 'friends-loved', hidden: true, 'aria-label': 'Tes amis ont adoré' });
+  const refused = h('a', { class: 'reco-bar__refused', href: '#/refus' });
+  const countRefused = () => { refused.textContent = state.dismissed.size ? `Mes refus (${state.dismissed.size})` : 'Mes refus'; };
+  countRefused();
 
   root.replaceChildren(
-    pageHeader('Pour toi', 'Des idées de films et de séries d’après tes notes.'),
-    loved,
+    pageHeader('Pour toi', 'Des idées de films et de séries d’après tes goûts.'),
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
-      genreSelect, refresh),
+      genreSelect, refused, refresh),
     cold, fresh, note, list, more);
-
-  // ------------------------------------------------------------------ « Tes amis ont adoré »
-  /** Dessine la rangée (cachée s'il n'y a rien : pas d'amis, ou amis qui ne partagent pas leurs notes). */
-  function drawLoved() {
-    const rows = friendsLovedNow().filter((row) => !isExcluded(row));
-    loved.hidden = !rows.length;
-    if (!rows.length) { loved.replaceChildren(); return; }
-    const weight = friendsWeight();
-    const weightButtons = FRIENDS_WEIGHT_LABELS.map((label, value) => h('button', {
-      class: 'segmented__btn', type: 'button', 'aria-pressed': String(value === weight),
-      onClick: async () => {
-        if (value === friendsWeight()) return;
-        try {
-          await savePrefs({ friendsWeight: value });
-        } catch (error) { toast('Réglage non enregistré. Vérifie ta connexion.', 'error'); return; }
-        drawLoved();
-        if (candidates.length) redraw();
-      },
-    }, label));
-    loved.replaceChildren(
-      h('div', { class: 'friends-loved__head' },
-        h('h2', { class: 'friends-loved__title' }, 'Tes amis ont adoré'),
-        h('div', { class: 'friends-loved__weight' },
-          h('span', {}, 'Avis des amis'),
-          h('div', { class: 'segmented', role: 'group', 'aria-label': 'Poids de l’avis de mes amis dans les suggestions' }, weightButtons))),
-      ...(weight === 0
-        ? [h('p', { class: 'friends-loved__note' }, 'Les avis de tes amis ne comptent plus dans tes suggestions. Choisis « Normal » pour les retrouver.')]
-        : [h('div', { class: 'friends-loved__row' }, rows.map((row) => {
-          const why = friendsReason(row.fans);
-          return h('a', { class: 'friends-loved__card', href: itemUrl(row), 'aria-label': `${row.title} : ${why}` },
-            poster({ ...row, thumb_url: row.poster_url }),
-            h('span', { class: 'friends-loved__name' }, row.title),
-            h('span', { class: 'friends-loved__why' }, why));
-        }))]));
-  }
-
-  /** Lit la liste chez Supabase (au plus toutes les 10 minutes, sauf `force`). Une panne ne gêne pas le reste. */
-  async function loadLoved(force = false) {
-    if (!state.social) return;
-    try { await loadFriendsLoved({ force }); } catch (error) { console.warn('[Pour toi] avis des amis indisponibles :', error.message); return; }
-    if (signal.aborted) return;
-    drawLoved();
-    if (candidates.length || !loading) redraw(); // le classement tient compte de l'avis des amis (même si les sources sont en panne)
-  }
-  drawLoved();
-  loadLoved();
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
 
-  function ranked() { return rank(candidates, filters); }
+  let lastProfile = null; // profil du dernier classement (pour « Pourquoi ? »)
+  function ranked() { const result = rank(candidates, filters); lastProfile = result.profile; return result; }
 
   /** Met à jour la liste des genres et le bandeau « note au moins 3 œuvres ». */
   function syncChrome({ profile, genres }) {
@@ -175,27 +132,66 @@ export function renderForYou(root) {
         h('div', { class: 'skeleton skeleton--line' }), h('div', { class: 'skeleton skeleton--line skeleton--short' }))));
   }
 
-  /** Une suggestion : affiche, titre, raison, résumé, trois actions. */
-  function card({ candidate, reason }) {
+  /** « Parce que tu as aimé Inception (même réalisateur : Nolan) · aussi avec Léo » : jusqu'à deux raisons, toutes vraies. */
+  function whyLine(entry) {
+    const [first, second] = entry.reasons || [];
+    if (!first) return [];
+    const via = first.liked?.via;
+    const lead = !first.liked ? [first.text]
+      : via === 'plus' ? ['Dans l’esprit de ', h('em', {}, first.liked.title), ` (tu voulais « plus comme ça » ; ${first.text})`]
+        : ['Parce que tu as aimé ', h('em', {}, first.liked.title), ` (${first.text})`];
+    return [...lead, ...(second ? [` · ${second.text}`] : [])];
+  }
+
+  /** Le panneau « Pourquoi ? » : la part de chaque critère dans le score, sans rien inventer. */
+  function explainPanel(entry) {
+    if (entry.discovery) {
+      return h('div', { class: 'reco__explain' },
+        h('p', {}, 'Cette suggestion sort volontairement de ta zone de confort (une sur huit) : elle est très appréciée du public, mais loin de tes genres, réalisateurs et acteurs habituels.'),
+        h('p', { class: 'muted' }, 'Elle n’a pas été choisie d’après tes goûts : ne la compte pas contre eux si elle ne te dit rien (« Pas intéressé »).'));
+    }
+    const { for: pro, against } = explainParts(entry.parts || {});
+    return h('div', { class: 'reco__explain' },
+      h('p', {}, 'Ce qui a compté dans cette suggestion :'),
+      h('ul', { class: 'explain' }, pro.map((part) => h('li', { class: 'explain__row' },
+        h('span', { class: 'explain__label' }, part.label),
+        h('span', { class: 'explain__bar', 'aria-hidden': 'true' }, h('span', { class: 'explain__fill', style: `width:${part.share}%` })),
+        h('span', { class: 'explain__share' }, `${part.share} %`)))),
+      ...(against.length ? [h('p', { class: 'muted' }, `Ce qui joue contre : ${against.map((x) => x.label.toLowerCase()).join(', ')} (tu aimes moins).`)] : []),
+      h('p', { class: 'muted' }, `Calculé d'après tes ${state.ratings.length ? 'notes' : 'goûts'}${currentCenter() ? `, ta moyenne est de ${currentCenter()}★` : ''}.`));
+  }
+  const currentCenter = () => { const m = lastProfile?.mean; return m == null ? '' : m.toFixed(1).replace('.', ','); };
+
+  /** Une suggestion : affiche, titre, raisons, résumé, actions. */
+  function card(entry) {
+    const { candidate } = entry;
     remember(candidate); // la fiche s'ouvrira instantanément si on clique dessus
     const posterBox = h('a', { class: 'reco__poster', href: itemUrl(candidate), tabindex: '-1', 'aria-hidden': 'true' }, poster(candidate));
     const summary = h('p', { class: 'reco__summary' });
-    const why = h('p', { class: 'reco__why' },
-      ...(reason.liked ? ['Parce que tu as aimé ', h('em', {}, reason.liked), ` (${reason.text})`] : [reason.text]));
+    const explain = h('div', { hidden: true });
+    const whyButton = h('button', { class: 'reco__whybtn', type: 'button', 'aria-expanded': 'false' }, 'Pourquoi ?');
+    whyButton.addEventListener('click', () => {
+      const open = explain.hidden;
+      if (open && !explain.firstChild) explain.append(explainPanel(entry));
+      explain.hidden = !open;
+      whyButton.setAttribute('aria-expanded', String(open));
+    });
+    const why = h('p', { class: 'reco__why' }, ...whyLine(entry), ' ', whyButton);
 
     const seen = h('button', { class: 'btn btn--small btn--primary', type: 'button' }, icon('check', 16), 'Déjà vu → noter');
     const later = h('button', { class: 'btn btn--small', type: 'button' }, icon('bookmark', 16), 'À voir');
-    const skip = h('button', { class: 'btn btn--small btn--ghost', type: 'button' }, 'Pas intéressé');
+    const reaction = reactionControl({ onPick: (picked) => dismiss(picked) });
     const node = h('article', { class: 'reco', dataset: { key: keyOf(candidate) } },
       posterBox,
       h('div', { class: 'reco__body' },
         h('div', { class: 'reco__meta' },
           h('span', { class: `badge badge--${candidate.type}` }, typeLabel(candidate)),
+          ...(entry.discovery ? [h('span', { class: 'badge badge--discovery' }, 'Sors de ta zone')] : []),
           h('span', {}, [candidate.year, (candidate.countries || [])[0], (candidate.genres || []).slice(0, 2).join(', ')].filter(Boolean).join(' · '))),
         h('h2', { class: 'reco__title' }, h('a', { href: itemUrl(candidate) }, candidate.title)),
-        why,
+        why, explain,
         summary),
-      h('div', { class: 'reco__actions' }, seen, later, ...(state.v4 ? [addToListButton(candidate)] : []), skip));
+      h('div', { class: 'reco__actions' }, seen, later, ...(state.v4 ? [addToListButton(candidate)] : []), reaction));
 
     // -- résumé et affiche : complétés quand la carte arrive à l'écran
     const paintSummary = () => { summary.textContent = candidate.blurb_fr || blurbOf(candidate.summary_fr) || blurbOf(candidate.summary_original) || ''; };
@@ -223,7 +219,7 @@ export function renderForYou(root) {
     });
 
     // -- actions
-    const busy = (value) => { [seen, later, skip].forEach((button) => { button.disabled = value; }); };
+    const busy = (value) => { [seen, later, ...node.querySelectorAll('.react button')].forEach((button) => { button.disabled = value; }); };
     // ce qui sera enregistré : les champs du site (pas le résumé raccourci de la carte)
     const asItem = () => ({ ...candidate, credits_at: null });
 
@@ -236,16 +232,17 @@ export function renderForYou(root) {
         replace(node);
       } catch (error) { busy(false); showFailed({ onRetry: addLater }); }
     };
-    const dismiss = async () => {
+    // réaction (pas intéressé, pas mon genre, plus comme ça, vu sans noter) : 8 secondes pour annuler
+    const dismiss = async (picked) => {
       busy(true);
       try {
-        await dismissSuggestion(candidate);
-        showSaved({ label: 'Compris, pas pour toi', title: candidate.title, short: true });
-        replace(node);
-      } catch (error) { busy(false); showFailed({ onRetry: dismiss }); }
+        await react(candidate, picked, {
+          onDone: () => { countRefused(); replace(node); },
+          onUndone: () => { countRefused(); redraw(); },
+        });
+      } catch (error) { busy(false); showFailed({ onRetry: () => dismiss(picked) }); }
     };
     later.addEventListener('click', addLater);
-    skip.addEventListener('click', dismiss);
     return node;
   }
 
@@ -366,7 +363,7 @@ export function renderForYou(root) {
   }
   load(false);
   // tirer pour actualiser : nouveau calcul ; actualisation automatique : simple reclassement
-  onPageRefresh(({ force }) => (force ? Promise.all([load(true), loadLoved(true)]) : (candidates.length && redraw(), drawLoved(), Promise.resolve())));
+  onPageRefresh(({ force }) => (force ? load(true) : (candidates.length && redraw(), countRefused(), Promise.resolve())));
 
   // Nettoyage quand on quitte la page.
   return () => {

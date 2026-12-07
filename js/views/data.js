@@ -11,7 +11,7 @@ import { seriesCounts } from '../api/wikidata.js';
 import { refreshItem } from '../refresh.js';
 import { loadSeries } from '../catalog.js';
 import {
-  buildExport, notesCsv, watchlistCsv, download, stamp, parseBackup, normalizeBackup, analyseBackup, currentListNames,
+  buildExport, notesCsv, watchlistCsv, download, stamp, parseBackup, normalizeBackup, planBackup, currentListNames, STRATEGIES,
   applyBackup, listBackups, readBackup, backupNow, deleteAccount, MAX_FILE_BYTES,
 } from '../backup.js';
 
@@ -31,37 +31,88 @@ function openModal(label, ...content) {
   return { panel, close };
 }
 
+/** « 4★ », « (aucune note) », « 12/03/2026 », « un commentaire » : une valeur lisible dans la liste des différences. */
+function showValue(field, value) {
+  if (value == null) return '—';
+  if (field === 'rating') return `${value}★`;
+  if (field === 'watched_on') return formatDate(value);
+  const text = String(value).replace(/\s+/g, ' ');
+  return `« ${text.length > 40 ? `${text.slice(0, 40)}…` : text} »`;
+}
+const FIELD_NAMES = { rating: 'note', comment: 'commentaire', watched_on: 'date' };
+const levelOf = (c) => (c.season == null ? '' : c.episode == null ? ` (saison ${c.season})` : ` (S${String(c.season).padStart(2, '0')}E${String(c.episode).padStart(2, '0')})`);
+
 /** Écran de vérification avant import / restauration, puis import. */
 async function confirmImport(data, { title, onDone }) {
-  const info = analyseBackup(data, { listNames: await currentListNames() });
-  const line = (label, part, many) => h('li', { class: 'verify__row' },
-    h('span', { class: 'verify__label' }, label),
-    h('span', { class: 'verify__value' }, part.total === 0 ? 'aucune' : `${plural(part.total, many[0], many[1])} : ${formatNumber(part.fresh)} nouvelle${part.fresh > 1 ? 's' : ''}, ${formatNumber(part.known)} déjà présente${part.known > 1 ? 's' : ''}`));
-  const nothing = info.works.fresh === 0 && info.notes.fresh === 0 && info.watch.fresh === 0 && info.lists.fresh === 0 && info.badges.fresh === 0;
+  const names = await currentListNames();
+  let strategy = 'recent';
+  const body = h('div', { class: 'verify-body' });
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
-  const go = h('button', { class: 'btn btn--primary', type: 'button' }, 'Importer ce qui est nouveau');
+  const go = h('button', { class: 'btn btn--primary', type: 'button' }, 'Importer');
   const progress = h('p', { class: 'muted verify__progress', 'aria-live': 'polite' });
+
+  /** Une ligne du résumé : « 12 notes : 3 nouvelles, 8 déjà présentes, 1 différente ». */
+  const line = (label, part, many, extra = []) => h('li', { class: 'verify__row' },
+    h('span', { class: 'verify__label' }, label),
+    h('span', { class: 'verify__value' }, part.total === 0 ? 'aucune' : [`${plural(part.total, many[0], many[1])} : `, ...extra.length ? extra : [`${formatNumber(part.fresh)} nouvelle${part.fresh > 1 ? 's' : ''}, ${formatNumber(part.known)} déjà présente${part.known > 1 ? 's' : ''}`]].join('')));
+
+  function paint() {
+    const info = planBackup(data, { listNames: names }, { strategy });
+    const n = info.notes;
+    const notesText = [`${formatNumber(n.fresh)} nouvelle${n.fresh > 1 ? 's' : ''}`, `${formatNumber(n.known)} déjà présente${n.known > 1 ? 's' : ''}`, `${formatNumber(n.different)} différente${n.different > 1 ? 's' : ''}`].join(', ');
+    const nothing = n.fresh === 0 && n.different === 0 && n.filled === 0 && info.works.fresh === 0 && info.watch.fresh === 0 && info.lists.fresh === 0 && info.badges.fresh === 0;
+    const notes = [];
+    if (info.dupes.works || info.dupes.notes || info.dupes.watch || info.dupes.lists) notes.push(`Le fichier contenait des doublons (${[info.dupes.works && plural(info.dupes.works, 'œuvre'), info.dupes.notes && plural(info.dupes.notes, 'note'), info.dupes.watch && plural(info.dupes.watch, 'œuvre à voir', 'œuvres à voir'), info.dupes.lists && plural(info.dupes.lists, 'liste')].filter(Boolean).join(', ')}) : ils sont comptés une seule fois.`);
+    if (info.dupes.invalid) notes.push(`${plural(info.dupes.invalid, 'ligne illisible')} du fichier ignorée${info.dupes.invalid > 1 ? 's' : ''}.`);
+    if (n.skippedNumbering) notes.push(`${plural(n.skippedNumbering, 'note d’épisode ou de saison')} ignorée${n.skippedNumbering > 1 ? 's' : ''} : la série est numérotée autrement dans ton compte (change sa numérotation sur sa fiche, puis réimporte).`);
+
+    // la règle de fusion n'a de sens que s'il y a des différences
+    const chooser = n.different ? [h('fieldset', { class: 'verify__rule' },
+      h('legend', {}, 'Quand une note, un commentaire ou une date n’est pas pareil :'),
+      ...Object.entries(STRATEGIES).map(([key, { label, hint }]) => h('label', { class: 'verify__option' },
+        h('input', { type: 'radio', name: 'merge-rule', value: key, checked: key === strategy, onChange: () => { strategy = key; paint(); } }),
+        h('span', {}, h('strong', {}, label), h('small', {}, hint)))))] : [];
+    const differences = n.different ? [h('details', { class: 'verify__diff' },
+      h('summary', {}, `Voir les ${plural(n.different, 'différence')}`),
+      h('ul', {}, info.conflicts.slice(0, 12).map((c) => h('li', {}, h('strong', {}, `${c.title}${levelOf(c)}`), ' ',
+        c.changes.map((x) => `${FIELD_NAMES[x.field]} : ${showValue(x.field, x.mine)} (toi) · ${showValue(x.field, x.theirs)} (fichier) → ${x.take === 'file' ? 'fichier' : 'toi'}`).join(' ; '))),
+      ...(info.conflicts.length > 12 ? [h('li', { class: 'muted' }, `… et ${info.conflicts.length - 12} autres.`)] : [])))] : [];
+    const safety = n.replaced ? [h('p', { class: 'muted' }, `${plural(n.replaced, 'note')} sera${n.replaced > 1 ? 'ont' : ''} remplacée${n.replaced > 1 ? 's' : ''} par celle du fichier : une sauvegarde de sécurité de ton compte est faite juste avant (retrouve-la dans « Sauvegardes automatiques »).`)] : [];
+
+    body.replaceChildren(
+      h('ul', { class: 'verify' },
+        line('Œuvres', info.works, ['œuvre', 'œuvres']),
+        h('li', { class: 'verify__row' }, h('span', { class: 'verify__label' }, 'Notes et visionnages'),
+          h('span', { class: 'verify__value' }, n.total === 0 ? 'aucune' : `${plural(n.total, 'note')} : ${notesText}`)),
+        line('Liste à voir', info.watch, ['œuvre', 'œuvres']),
+        line('Listes', info.lists, ['liste', 'listes']),
+        line('Badges', info.badges, ['badge', 'badges'])),
+      ...chooser, ...differences, ...safety,
+      ...notes.map((text) => h('p', { class: 'muted' }, text)),
+      h('p', { class: 'muted' }, nothing
+        ? 'Tout est déjà dans ton compte : il n’y a rien à importer.'
+        : 'Rien n’est supprimé, et aucune œuvre n’est ajoutée deux fois. Réimporter le même fichier ne change rien.'));
+    go.hidden = nothing;
+  }
+
   const { close } = openModal(title,
     h('div', { class: 'modal__head' }, h('div', {}, h('h2', { class: 'modal__title' }, title),
-      h('p', { class: 'modal__sub' }, info.date ? `Sauvegarde du ${formatDate(info.date)}` : 'Vérifie le contenu avant d’importer'))),
-    h('ul', { class: 'verify' },
-      line('Œuvres', info.works, ['œuvre', 'œuvres']),
-      line('Notes et visionnages', info.notes, ['note', 'notes']),
-      line('Liste à voir', info.watch, ['œuvre', 'œuvres']),
-      line('Listes', info.lists, ['liste', 'listes']),
-      line('Badges', info.badges, ['badge', 'badges'])),
-    h('p', { class: 'muted' }, nothing
-      ? 'Tout est déjà dans ton compte : il n’y a rien à importer.'
-      : 'Rien n’est écrasé ni supprimé : seules les données qui manquent sont ajoutées, sans doublon.'),
-    progress,
-    h('div', { class: 'modal__foot' }, cancel, ...(nothing ? [] : [go])));
+      h('p', { class: 'modal__sub' }, data.exporte_le ? `Sauvegarde du ${formatDate(data.exporte_le)}` : 'Vérifie le contenu avant d’importer'))),
+    body, progress,
+    h('div', { class: 'modal__foot' }, cancel, go));
+  paint();
   cancel.addEventListener('click', close);
   go.addEventListener('click', async () => {
     go.disabled = true;
     cancel.disabled = true;
+    body.querySelectorAll('input').forEach((input) => { input.disabled = true; });
     try {
-      const result = await applyBackup(data, (done, total) => { progress.textContent = `Import en cours… ${done}/${total}`; });
-      progress.textContent = `Terminé : ${plural(result.works, 'œuvre ajoutée', 'œuvres ajoutées')}, ${plural(result.viewings + result.notes, 'note ajoutée', 'notes ajoutées')}${result.errors ? `, ${plural(result.errors, 'erreur')}` : ''}.`;
+      const result = await applyBackup(data, (done, total) => { progress.textContent = `Import en cours… ${done}/${total}`; }, { strategy });
+      const bits = [`${plural(result.works, 'œuvre ajoutée', 'œuvres ajoutées')}`, `${plural(result.added, 'note ajoutée', 'notes ajoutées')}`];
+      if (result.updated) bits.push(`${plural(result.updated, 'note mise à jour', 'notes mises à jour')}`);
+      if (result.kept) bits.push(`${plural(result.kept, 'différence', 'différences')} : la tienne gardée`);
+      if (result.errors) bits.push(plural(result.errors, 'erreur'));
+      progress.textContent = `Terminé : ${bits.join(', ')}.${result.safetyFailed ? ' (La sauvegarde de sécurité a échoué : aucune note n’a été remplacée.)' : ''}`;
       progress.classList.add('is-done');
       toast(result.errors ? 'Import terminé avec quelques erreurs' : 'Import terminé');
       go.remove();

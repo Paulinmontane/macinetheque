@@ -8,7 +8,7 @@
 //  Aucun service extérieur, aucun code à coller, aucun mot de passe demandé.
 // ============================================================================
 import { h, icon, toast, formatDate, formatNumber, isAbort, todayISO, debounce } from '../utils.js';
-import { state, findItem, ratingsOf, importViewings, addToWatchlist, saveRating, trackEvent } from '../store.js';
+import { state, findSameWork, withKnownId, ratingsOf, importViewings, addToWatchlist, saveRating, trackEvent } from '../store.js';
 import { pageHeader, poster } from '../ui/cards.js';
 import { loadItem, thumbnail, searchAll } from '../catalog.js';
 import { readHistory, groupViewings, assignEpisodes, onlyProfile } from '../import/parse.js';
@@ -315,7 +315,7 @@ export function renderImport(root) {
 
     function row(work) {
       const m = work.match;
-      const owned = m && findItem(m.source, m.source_id);
+      const owned = m && findSameWork(m); // même œuvre déjà enregistrée, même si elle vient d'une autre source
       const seen = owned && ratingsOf(owned.id).length > 0;
       const box = h('input', { type: 'checkbox', class: 'import__check', checked: !!work.checked, disabled: !m, 'aria-label': `Importer ${work.title}` });
       box.addEventListener('change', () => { work.checked = box.checked; updateBar(); });
@@ -354,7 +354,7 @@ export function renderImport(root) {
 
     const search = (targets) => matchAll(targets, controller.signal, (done, total) => { progress.lastChild.textContent = `Recherche des œuvres… ${done} / ${total}`; meter.value = done; })
       .then(() => {
-        for (const w of targets) w.checked = !!w.match && (w.status === 'sure' || !!findItem(w.match.source, w.match.source_id));
+        for (const w of targets) w.checked = !!w.match && (w.status === 'sure' || !!findSameWork(w.match));
         const found = works.filter((w) => w.status === 'sure').length;
         const retry = works.filter((w) => w.status === 'missing' && w.failed);
         meter.hidden = true;
@@ -411,7 +411,7 @@ export function renderImport(root) {
         } else {
           rows = [{ season: null, episode: null, watched_on: work.date, runtime: item.runtime ?? null }];
         }
-        const result = await importViewings(item, rows);
+        const result = await importViewings(withKnownId(item), rows); // (jamais de doublon : l'œuvre déjà enregistrée est réutilisée)
         // on ne compte que ce qui a vraiment été ajouté (réimporter le même fichier → 0)
         if (item.type === 'serie') { job.episodes += result.addedEpisodes; if (result.added) job.series += 1; } else if (result.added) job.films += 1;
         if (!result.added) job.already += 1;
@@ -458,7 +458,7 @@ export function renderImport(root) {
     status.replaceChildren(`${found.length} reconnue${found.length > 1 ? 's' : ''}.`);
     root.append(h('button', { class: 'btn btn--primary', type: 'button', onClick: async (event) => {
       event.currentTarget.disabled = true;
-      for (const w of found) { try { await addToWatchlist(w.match); } catch (error) { console.warn(error); } }
+      for (const w of found) { try { await addToWatchlist(withKnownId(w.match)); } catch (error) { console.warn(error); } }
       toast(`${found.length} œuvre${found.length > 1 ? 's' : ''} ajoutée${found.length > 1 ? 's' : ''} à ta liste à voir`);
       location.hash = '#/a-voir';
     } }, `Ajouter les ${found.length} à ma liste « à voir »`));
@@ -482,7 +482,9 @@ export function renderImport(root) {
           btn.disabled = true;
           try {
             const full = await loadItem(item.source, item.source_id, controller.signal).catch(() => item);
-            await saveRating(full, {}, { watched_on: picker.getValue() });
+            const known = findSameWork(full);
+            if (known && ratingsOf(known.id).length) { btn.replaceChildren(icon('check', 15), 'Déjà vu'); return; } // jamais de doublon ni de date écrasée
+            await saveRating(withKnownId(full), {}, { watched_on: picker.getValue() });
             btn.replaceChildren(icon('check', 15), 'Ajouté');
             n += 1;
             added.textContent = `${plural(n, 'œuvre ajoutée', 'œuvres ajoutées')} pendant cette saisie.`;

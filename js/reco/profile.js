@@ -1,64 +1,156 @@
 // ============================================================================
 //  Profil de goûts et classement des suggestions (calculs purs, sans réseau).
+//  Version 2 (V6) : « Pour toi » se base UNIQUEMENT sur mes goûts (mes amis ont
+//  leur propre section, voir js/reco/friends.js).
 //
 //  1. buildProfile : à partir de mes notes, donne un « poids » à chaque genre,
-//     réalisateur, acteur, pays et décennie.
-//       5★ = +2   4★ = +1   3★ = 0   2★ = −1   1★ = −2
-//     (pour une série : la note la plus précise disponible — la série, sinon
-//     la moyenne des saisons, sinon la moyenne des épisodes)
-//     Liste « à voir » : léger signal positif. « Pas intéressé » : léger négatif.
+//     réalisateur, acteur, pays, décennie et durée.
+//       - une note pèse (note − MA moyenne) : un 4★ ne veut pas dire la même chose
+//         pour quelqu'un qui met toujours 4–5 et pour quelqu'un de sévère. Avec moins
+//         de 10 notes, la moyenne est mélangée avec 3 (neutre) ; si toutes mes notes
+//         sont presque identiques (tout 5★), on garde 3 comme repère, à demi-poids ;
+//       - le poids d'une caractéristique est une MOYENNE LISSÉE : somme des poids /
+//         (nombre d'œuvres + 2). Vingt films d'action moyens ne battent plus deux
+//         drames adorés, et une seule œuvre ne suffit pas à faire un goût ;
+//       - un goût s'oublie doucement : la note perd la moitié de son poids tous les
+//         18 mois, sans jamais descendre sous 35 % (un classique adoré reste) ;
+//       - signaux de comportement : série abandonnée (−0,5), liste « à voir » (+0,5),
+//         « Pas intéressé » (−0,5), « Pas mon genre » (−1 sur ses genres seulement),
+//         « Plus comme ça » (+1), « Vu, je ne note pas » (aucun effet).
 //  2. scoreCandidate : note une œuvre candidate avec ces poids + un bonus de
-//     popularité, et dit POURQUOI elle est proposée.
-//  3. diversify : évite d'enchaîner dix films du même réalisateur.
+//     popularité, et dit POURQUOI (jusqu'à deux raisons, uniquement celles qui ont
+//     vraiment pesé dans le score).
+//  3. mmrOrder : classe en variant les plaisirs (« pertinence marginale maximale »).
+//  4. withDiscoveries : une suggestion sur 8 sort de ma zone de confort.
 // ============================================================================
 
+export const ALGO_VERSION = 2; // fait partie de la clé des suggestions gardées : un changement les invalide
 export const WATCHLIST_WEIGHT = 0.5; // une œuvre que je veux voir : léger « j'aime »
-export const DISMISSED_WEIGHT = -0.5; // une suggestion refusée : léger « je n'aime pas »
+export const SKIP_WEIGHT = -0.5; // « Pas intéressé » : léger « je n'aime pas »
+export const DISMISSED_WEIGHT = SKIP_WEIGHT; // (ancien nom, gardé)
+export const GENRE_NO_WEIGHT = -1; // « Pas mon genre » : sur ses genres seulement
+export const MORE_WEIGHT = 1; // « Plus comme ça »
+export const ABANDONED_WEIGHT = -0.5; // série laissée de côté
 export const MIN_RATED = 3; // en dessous : pas assez de notes pour personnaliser
+export const SMOOTHING = 2; // « lissage » : une œuvre = 1/3 d'un goût
+export const HALF_LIFE_MONTHS = 18; // la note perd la moitié de son poids tous les 18 mois…
+export const DECAY_FLOOR = 0.35; // … sans jamais descendre sous 35 %
+export const PERSONAL_MEAN_FROM = 10; // moyenne perso à partir de 10 notes
 
-/** Poids d'une note : 5 → +2, 4 → +1, 3 → 0, 2 → −1, 1 → −2 (les moyennes donnent des valeurs intermédiaires). */
+const MONTH_MS = 30.44 * 24 * 3600 * 1000;
+
+/** Poids d'une note avec le repère neutre 3 (5 → +2 … 1 → −2). Gardé pour les autres écrans. */
 export function weightOf(rating) { return rating - 3; }
 
 const decadeOf = (year) => (year ? Math.floor(year / 10) * 10 : null);
 
+/** Tranche de durée d'un FILM : court (< 95 min), normal, long (> 130 min). */
+export function runtimeBand(minutes, type = 'film') {
+  if (type !== 'film' || !(minutes > 0)) return null;
+  return minutes < 95 ? 'court' : minutes > 130 ? 'long' : 'normal';
+}
+const BAND_NAMES = { court: 'films courts', normal: 'films de durée moyenne', long: 'films longs' };
+
+/** Part du poids gardée après un certain temps : 1 → 0,35 (demi-vie de 18 mois). */
+export function decayOf(dateISO, now = Date.now()) {
+  const time = dateISO ? Date.parse(dateISO) : NaN;
+  if (!Number.isFinite(time)) return 1;
+  const months = (now - time) / MONTH_MS;
+  if (!(months > 0)) return 1;
+  return Math.max(DECAY_FLOOR, 0.5 ** (months / HALF_LIFE_MONTHS));
+}
+
+/**
+ * Le repère de MES notes : { center, scale, mode, mean, spread, n }.
+ *   poids d'une note = (note − center) × scale
+ */
+export function ratingCenter(ratings) {
+  const n = ratings.length;
+  if (!n) return { center: 3, scale: 1, mode: 'neutre', mean: null, spread: 0, n };
+  const mean = ratings.reduce((a, b) => a + b, 0) / n;
+  const spread = Math.sqrt(ratings.reduce((sum, r) => sum + (r - mean) ** 2, 0) / n);
+  if (n < PERSONAL_MEAN_FROM) return { center: (n * mean + (PERSONAL_MEAN_FROM - n) * 3) / PERSONAL_MEAN_FROM, scale: 1, mode: 'mélange', mean, spread, n };
+  if (spread < 0.35) return { center: 3, scale: 0.5, mode: 'plat', mean, spread, n }; // toutes les notes se ressemblent : aucune moyenne à tirer
+  return { center: mean, scale: 1, mode: 'personnel', mean, spread, n };
+}
+
+/** Une série laissée de côté : marquée « abandonnée », ou 1 à 2 épisodes vus il y a plus de 6 mois et rien depuis. */
+export function isAbandoned(entry, now = Date.now()) {
+  const item = entry.item;
+  if (item.type !== 'serie' || entry.rating != null) return false;
+  if (item.status === 'abandoned') return true;
+  const episodes = (entry.rows || []).filter((row) => row.season != null && row.episode != null);
+  if (!episodes.length) return false;
+  const last = entry.lastWatched ? Date.parse(entry.lastWatched) : NaN;
+  if (!Number.isFinite(last) || now - last < 6 * MONTH_MS) return false;
+  const first = item.seasons_meta?.['1'];
+  const seen = episodes.filter((row) => row.season === 1).length;
+  return Array.isArray(first) && first.length ? seen < 0.4 * first.length : episodes.length <= 2;
+}
+
 /**
  * Construit le profil.
- *   entries   : la collection (store.collection()) — { item, rating } par œuvre
+ *   entries   : la collection (store.collection()) — { item, rating, rows, lastWatched } par œuvre
  *   watchlist : les œuvres de la liste « à voir »
- *   dismissed : les suggestions refusées ({ title, facets })
+ *   dismissed : les réactions aux suggestions ({ kind, title, facets, created_at })
+ *   now       : date de référence (pour les tests)
  */
-export function buildProfile({ entries = [], watchlist = [], dismissed = [] }) {
+export function buildProfile({ entries = [], watchlist = [], dismissed = [], now = Date.now() }) {
   const profile = {
+    version: ALGO_VERSION,
     rated: 0, // nombre d'œuvres ayant une note exploitable
-    genres: new Map(), directors: new Map(), actors: new Map(), countries: new Map(), decades: new Map(),
+    genres: new Map(), directors: new Map(), actors: new Map(), countries: new Map(), decades: new Map(), bands: new Map(),
   };
+  const rated = entries.filter((entry) => entry.rating != null);
+  const repere = ratingCenter(rated.map((entry) => entry.rating));
+  profile.rated = rated.length;
+  profile.center = repere.center;
+  profile.mean = repere.mean;
+  profile.ratingMode = repere.mode;
 
   /** Ajoute le poids `w` d'une œuvre à l'une de ses caractéristiques. */
-  const bump = (map, key, name, w, title) => {
+  const bump = (map, key, name, w, title, via) => {
     if (key == null || key === '') return;
-    if (!map.has(key)) map.set(key, { w: 0, name, liked: null });
+    if (!map.has(key)) map.set(key, { w: 0, sum: 0, n: 0, name, liked: null });
     const facet = map.get(key);
-    facet.w += w;
+    facet.sum += w;
+    facet.n += 1;
     // on retient l'œuvre la mieux notée qui a cette caractéristique : elle
     // servira à expliquer la suggestion (« Parce que tu as aimé … »)
-    if (title && w > 0 && (!facet.liked || w > facet.liked.w)) facet.liked = { title, w };
+    if (title && w > 0 && (!facet.liked || w > facet.liked.w)) facet.liked = { title, w, via };
   };
-  const add = (source, w, title) => {
-    for (const genre of source.genres || []) bump(profile.genres, genre, genre, w, title);
-    for (const person of source.directors || []) bump(profile.directors, person.id, person.name, w, title);
-    for (const person of source.actors || []) bump(profile.actors, person.id, person.name, w, title);
-    for (const country of source.countries || []) bump(profile.countries, country, country, w, title);
+  const add = (source, w, title, via, { genresOnly = false } = {}) => {
+    for (const genre of source.genres || []) bump(profile.genres, genre, genre, w, title, via);
+    if (genresOnly) return;
+    for (const person of source.directors || []) bump(profile.directors, person.id, person.name, w, title, via);
+    for (const person of source.actors || []) bump(profile.actors, person.id, person.name, w, title, via);
+    for (const country of source.countries || []) bump(profile.countries, country, country, w, title, via);
     const decade = decadeOf(source.year);
-    if (decade) bump(profile.decades, decade, `années ${decade}`, w, title);
+    if (decade) bump(profile.decades, decade, `années ${decade}`, w, title, via);
+    const band = runtimeBand(source.runtime, source.type || 'film');
+    if (band) bump(profile.bands, band, BAND_NAMES[band], w, title, via);
   };
 
-  for (const entry of entries) {
-    if (entry.rating == null) continue; // vu mais jamais noté : ne dit rien de mes goûts
-    profile.rated += 1;
-    add(entry.item, weightOf(entry.rating), entry.item.title);
+  for (const entry of rated) {
+    const when = entry.lastWatched || entry.rows?.map((row) => row.updated_at).filter(Boolean).sort().at(-1) || null;
+    add(entry.item, (entry.rating - repere.center) * repere.scale * decayOf(when, now), entry.item.title, 'note');
   }
-  for (const item of watchlist) add(item, WATCHLIST_WEIGHT, null);
-  for (const row of dismissed) add(row.facets || {}, DISMISSED_WEIGHT, null);
+  for (const entry of entries) {
+    if (entry.rating == null && isAbandoned(entry, now)) add(entry.item, ABANDONED_WEIGHT, null, 'abandon');
+  }
+  for (const item of watchlist) add(item, WATCHLIST_WEIGHT, null, 'liste');
+  for (const row of dismissed) {
+    const facets = { ...(row.facets || {}), type: row.type || 'film' };
+    const kind = row.kind || 'skip';
+    if (kind === 'seen') continue; // « vu, je ne note pas » : exclu des suggestions, aucun effet sur mes goûts
+    if (kind === 'genre') add(facets, GENRE_NO_WEIGHT, null, 'refus', { genresOnly: true });
+    else if (kind === 'more') add(facets, MORE_WEIGHT * decayOf(row.created_at, now), row.title, 'plus');
+    else add(facets, SKIP_WEIGHT, null, 'refus');
+  }
+  // moyenne lissée : une seule œuvre ne fait pas un goût
+  for (const map of [profile.genres, profile.directors, profile.actors, profile.countries, profile.decades, profile.bands]) {
+    for (const facet of map.values()) facet.w = facet.sum / (facet.n + SMOOTHING);
+  }
   return profile;
 }
 
@@ -83,21 +175,27 @@ export function seedsOf(profile, genreIds) {
     genres: top(profile.genres, 3, (name) => !!genreIds[name]),
     cold: profile.rated < MIN_RATED,
   };
-  seeds.key = JSON.stringify([seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres]);
+  seeds.key = JSON.stringify([`v${ALGO_VERSION}`, seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres]);
   return seeds;
 }
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const maxPositive = (map) => Math.max(1, ...[...map.values()].map((facet) => facet.w));
+const maxPositive = (map) => Math.max(0.05, ...[...map.values()].map((facet) => facet.w));
+
+/** Noms lisibles des critères (pour « Pourquoi ? »). */
+export const PART_LABELS = { directors: 'Réalisateur', actors: 'Acteurs', genres: 'Genres', countries: 'Pays', decade: 'Époque', length: 'Durée', popularity: 'Popularité' };
 
 /**
- * Note une œuvre candidate. Renvoie { score, reason, reasonKey, parts }.
- *   candidate : { title, type, genres, countries, year, directors, actors, popularity (0-1) }
+ * Note une œuvre candidate. Renvoie { score, reasons, reason, reasonKey, parts }.
+ *   candidate : { title, type, genres, countries, year, runtime, directors, actors, popularity (0-1) }
+ *   reasons   : jusqu'à 2 raisons [{ key, kind, weight, text, liked }], de la plus forte à la moins forte ;
+ *               elles viennent des mêmes chiffres que le score (jamais d'explication inventée)
+ *   parts     : ce que chaque critère a ajouté (ou retiré) au score
  */
 export function scoreCandidate(candidate, profile) {
   const norm = {
-    directors: maxPositive(profile.directors), actors: maxPositive(profile.actors),
-    genres: maxPositive(profile.genres), countries: maxPositive(profile.countries), decades: maxPositive(profile.decades),
+    directors: maxPositive(profile.directors), actors: maxPositive(profile.actors), genres: maxPositive(profile.genres),
+    countries: maxPositive(profile.countries), decades: maxPositive(profile.decades), bands: maxPositive(profile.bands),
   };
   const weight = (map, key, scale) => (map.has(key) ? map.get(key).w / scale : 0);
 
@@ -107,6 +205,7 @@ export function scoreCandidate(candidate, profile) {
   const actors = people(candidate.actors, profile.actors, norm.actors);
   // Genres : moyenne des genres de l'œuvre (un genre inconnu de mes goûts compte pour 0).
   const genres = (candidate.genres || []).map((name) => ({ name, facet: profile.genres.get(name), value: weight(profile.genres, name, norm.genres) }));
+  const band = runtimeBand(candidate.runtime, candidate.type);
 
   const parts = {
     directors: 3 * clamp(directors.reduce((sum, d) => sum + d.value, 0), -1.5, 1.5),
@@ -114,60 +213,122 @@ export function scoreCandidate(candidate, profile) {
     genres: 2 * (genres.length ? genres.reduce((sum, g) => sum + g.value, 0) / genres.length : 0),
     countries: 0.5 * Math.max(0, ...(candidate.countries || []).map((c) => weight(profile.countries, c, norm.countries))),
     decade: 0.4 * weight(profile.decades, decadeOf(candidate.year), norm.decades),
+    length: 0.3 * (band ? weight(profile.bands, band, norm.bands) : 0),
     popularity: clamp(candidate.popularity ?? 0, 0, 1.3), // bonus : évite les œuvres trop confidentielles
   };
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
 
-  // La raison affichée : la caractéristique aimée qui pèse le plus.
+  // Les raisons : seulement ce qui a vraiment ajouté des points, avec l'œuvre aimée qui l'explique.
   const bestOf = (list) => list.filter((x) => x.value > 0 && x.facet?.liked).sort((a, b) => b.value - a.value)[0];
   const director = bestOf(directors);
   const actor = bestOf(actors);
   const genre = bestOf(genres);
-  let reason = { liked: null, text: candidate.type === 'serie' ? 'Une série très populaire' : 'Un film très populaire' };
-  let reasonKey = 'populaire';
-  if (director && parts.directors >= Math.max(parts.actors, parts.genres, 0.3)) {
-    reason = { liked: director.facet.liked.title, text: `même réalisateur : ${director.name}` };
-    reasonKey = `réal:${director.id}`;
-  } else if (actor && parts.actors >= Math.max(parts.genres, 0.3)) {
-    reason = { liked: actor.facet.liked.title, text: `aussi avec ${actor.name}` };
-    reasonKey = `acteur:${actor.id}`;
-  } else if (genre && parts.genres >= 0.3) {
-    reason = { liked: genre.facet.liked.title, text: `même genre : ${genre.name.toLowerCase()}` };
-    reasonKey = `genre:${genre.name}`;
-  }
-  return { score, reason, reasonKey, parts };
+  const candidates = [];
+  if (director && parts.directors >= 0.3) candidates.push({ key: `réal:${director.id}`, kind: 'directors', weight: parts.directors, liked: director.facet.liked, text: `même réalisateur : ${director.name}` });
+  if (actor && parts.actors >= 0.3) candidates.push({ key: `acteur:${actor.id}`, kind: 'actors', weight: parts.actors, liked: actor.facet.liked, text: `aussi avec ${actor.name}` });
+  if (genre && parts.genres >= 0.3) candidates.push({ key: `genre:${genre.name}`, kind: 'genres', weight: parts.genres, liked: genre.facet.liked, text: `même genre : ${genre.name.toLowerCase()}` });
+  const reasons = candidates.sort((a, b) => b.weight - a.weight).slice(0, 2);
+  if (!reasons.length) reasons.push({ key: 'populaire', kind: 'popularity', weight: parts.popularity, liked: null, text: candidate.type === 'serie' ? 'Une série très populaire' : 'Un film très populaire' });
+  return { score, parts, reasons, reason: reasons[0], reasonKey: reasons[0].key };
 }
 
 /**
- * Classe les candidats en variant les plaisirs : chaque nouvelle suggestion
- * perd des points si son réalisateur, sa raison ou son type ont déjà été
- * beaucoup proposés juste avant.
- *   scored : [{ candidate, score, reasonKey }]
+ * « Pourquoi cette suggestion ? » : la part de chaque critère dans le score.
+ * Renvoie { for: [{ key, label, share }], against: [{ key, label }] } (parts en %, de la plus forte à la plus faible).
  */
-export function diversify(scored) {
-  const remaining = [...scored];
+export function explainParts(parts) {
+  const positive = Object.entries(parts).filter(([, value]) => value > 0.02);
+  const total = positive.reduce((sum, [, value]) => sum + value, 0) || 1;
+  return {
+    for: positive.sort((a, b) => b[1] - a[1]).map(([key, value]) => ({ key, label: PART_LABELS[key], share: Math.round((value / total) * 100) })),
+    against: Object.entries(parts).filter(([, value]) => value < -0.1).sort((a, b) => a[1] - b[1]).map(([key]) => ({ key, label: PART_LABELS[key] })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Diversité : « pertinence marginale maximale » (MMR)
+// ---------------------------------------------------------------------------
+const ids = (list) => new Set((list || []).map((p) => p.id));
+const overlap = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
+
+/** Ressemblance entre deux œuvres (0 à 1) : genres, réalisateur et acteurs en commun. */
+export function similarity(a, b) {
+  const ga = new Set(a.genres || []);
+  const gb = new Set(b.genres || []);
+  const union = new Set([...ga, ...gb]).size;
+  const jaccard = union ? [...ga].filter((g) => gb.has(g)).length / union : 0;
+  const sameDirector = overlap(ids(a.directors), ids(b.directors)) ? 1 : 0;
+  const sameActor = overlap(ids(a.actors), ids(b.actors)) ? 1 : 0;
+  return 0.55 * jaccard + 0.3 * sameDirector + 0.15 * sameActor;
+}
+
+/**
+ * Classe les candidats en variant les plaisirs : à chaque étape, on prend l'œuvre qui
+ * maximise  λ × score − (1 − λ) × ressemblance maximale avec celles déjà choisies  (λ = 0,7).
+ *   scored : [{ candidate, score, … }]
+ */
+export function mmrOrder(scored, { lambda = 0.7 } = {}) {
+  if (scored.length < 2) return [...scored];
+  const scores = scored.map((entry) => entry.score);
+  const low = Math.min(...scores);
+  const span = Math.max(...scores) - low;
+  const relevance = scored.map((entry) => (span > 0 ? (entry.score - low) / span : 1));
+  const closest = new Array(scored.length).fill(0); // ressemblance maximale avec les œuvres déjà retenues
+  const left = new Set(scored.keys());
   const ordered = [];
-  const seen = new Map(); // clé → nombre de fois déjà retenue
-  const count = (key) => seen.get(key) || 0;
-  const keysOf = (entry) => [
-    entry.reasonKey,
-    ...(entry.candidate.directors || []).map((d) => `réal:${d.id}`),
-    `type:${entry.candidate.type}`,
-  ];
-  while (remaining.length) {
-    let best = 0;
+  while (left.size) {
+    let best = -1;
     let bestValue = -Infinity;
-    remaining.forEach((entry, index) => {
-      const directors = (entry.candidate.directors || []).reduce((sum, d) => sum + count(`réal:${d.id}`), 0);
-      const value = entry.score
-        - 1.3 * directors * directors // pas dix films du même réalisateur à la suite (la pénalité grandit vite)
-        - 0.7 * (entry.reasonKey.startsWith('réal:') ? 0 : count(entry.reasonKey)) // ni dix fois la même raison
-        - 0.12 * count(`type:${entry.candidate.type}`); // films et séries alternent
-      if (value > bestValue) { bestValue = value; best = index; }
-    });
-    const [picked] = remaining.splice(best, 1);
-    for (const key of new Set(keysOf(picked))) seen.set(key, count(key) + 1);
-    ordered.push(picked);
+    for (const i of left) {
+      const value = lambda * relevance[i] - (1 - lambda) * closest[i];
+      if (value > bestValue) { bestValue = value; best = i; }
+    }
+    left.delete(best);
+    ordered.push(scored[best]);
+    for (const i of left) closest[i] = Math.max(closest[i], similarity(scored[i].candidate, scored[best].candidate));
   }
   return ordered;
+}
+
+// ---------------------------------------------------------------------------
+//  Découverte : une suggestion sur 8 sort de ma zone de confort
+// ---------------------------------------------------------------------------
+export const DISCOVERY_EVERY = 8;
+
+/** Très apprécié du public ? (popularité Wikidata / TVMaze, note des spectateurs pour les séries) */
+const wellRegarded = (candidate) => (candidate.popularity ?? 0) >= 0.6 || (candidate.audienceRating || 0) >= 7.8;
+
+/**
+ * Hors de ma zone de confort : aucun de mes 5 genres préférés, aucun réalisateur ni acteur aimé,
+ * aucun genre que j'ai écarté — mais très apprécié du public.
+ */
+export function isDiscovery(candidate, profile) {
+  if (!wellRegarded(candidate) || !(candidate.genres || []).length) return false;
+  const liked = new Set(top(profile.genres, 5));
+  if (candidate.genres.some((g) => liked.has(g))) return false;
+  if (candidate.genres.some((g) => (profile.genres.get(g)?.w ?? 0) < -0.1)) return false;
+  const known = (list, map) => (list || []).some((p) => (map.get(p.id)?.w ?? 0) > 0.05);
+  return !known(candidate.directors, profile.directors) && !known(candidate.actors, profile.actors);
+}
+
+/**
+ * Place une « découverte » toutes les 8 suggestions (positions 8, 16, 24…), si le choix le permet.
+ *   ordered : classement (MMR)  ·  profile  ·  Renvoie un nouveau tableau ; les découvertes sont marquées `discovery: true`.
+ */
+export function withDiscoveries(ordered, profile, { every = DISCOVERY_EVERY, max = 64 } = {}) {
+  if (profile.rated < MIN_RATED) return ordered; // pas assez de goûts connus pour parler de « zone de confort »
+  const pool = ordered.filter((entry) => isDiscovery(entry.candidate, profile))
+    .sort((a, b) => (b.candidate.popularity ?? 0) + (b.candidate.audienceRating || 0) / 20 - ((a.candidate.popularity ?? 0) + (a.candidate.audienceRating || 0) / 20));
+  const chosen = [];
+  const slots = [];
+  for (let slot = every - 1; slot < Math.min(ordered.length, max) && chosen.length < pool.length; slot += every) { slots.push(slot); chosen.push(pool[chosen.length]); }
+  if (!chosen.length) return ordered;
+  const rest = ordered.filter((entry) => !chosen.includes(entry));
+  const result = [...rest];
+  chosen.forEach((entry, i) => {
+    const discovery = { ...entry, discovery: true, reasons: [{ key: 'découverte', kind: 'discovery', weight: 0, liked: null, text: 'Sors de ta zone : très apprécié du public' }], reason: null, reasonKey: 'découverte' };
+    discovery.reason = discovery.reasons[0];
+    result.splice(Math.min(slots[i], result.length), 0, discovery);
+  });
+  return result;
 }

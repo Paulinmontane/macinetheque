@@ -1,4 +1,4 @@
-// Tests navigateur V5 : célébrations (6a), objectifs et défis (6b), « Tes amis ont adoré » (5c).
+// Tests navigateur V5 : célébrations (6a), objectifs et défis (6b), « Mes amis ont aimé » (5c, V6).
 import { user, rest, rpc, check, done } from './lib.mjs';
 import { browser, open, login, badText, SITE } from './ui.lib.mjs';
 import fs from 'node:fs';
@@ -153,21 +153,21 @@ await p.goto(`${SITE}#/`);
 await p.waitForSelector('.goals-card', { timeout: 6000 });
 check('accueil : carte compacte des objectifs', /1 film par soirée/.test(await p.locator('.goals-card').innerText()));
 
-// ---- 5c : Pour toi
+// ---- 5c : « Mes amis ont aimé » (V6 : section à part ; « Pour toi » ne dépend plus que de mes goûts)
 await p.goto(`${SITE}#/pour-toi`);
-await p.waitForSelector('.friends-loved:not([hidden]) .friends-loved__card', { timeout: 10000 });
-txt = await p.locator('.friends-loved').innerText();
-check('« Tes amis ont adoré » : Interstellar', /Interstellar/.test(txt), txt);
-check('… raison « Noté 5★ par … et … (100 % de compatibilité) »', new RegExp(`Noté 5★ par (${B.pseudo} et ${C.pseudo}|${C.pseudo} et ${B.pseudo}) \\(100 % de compatibilité\\)`).test(txt), txt);
-check('… la carte ouvre la fiche', (await p.locator('.friends-loved__card').first().getAttribute('href')) === `#/oeuvre/wikidata/QI${run}`);
-await p.waitForFunction(() => /Interstellar/.test(document.querySelector('.recos')?.innerText || ''), null, { timeout: 45000 }).catch(() => {});
-const inList = await p.locator('.recos').innerText();
-check('signal intégré au moteur : Interstellar dans les suggestions avec la raison des amis', /Interstellar/.test(inList) && /Noté 5★ par/.test(inList), inList.slice(0, 300));
+await p.waitForSelector('.recos .reco, .recos .empty, .reco-note', { timeout: 10000 });
+check('« Pour toi » : plus de rangée « Tes amis ont adoré »', !(await p.locator('.friends-loved').count()) && !/Tes amis ont adoré/.test(await p.locator('#view').innerText()));
+await p.goto(`${SITE}#/amis-ont-aime`);
+await p.waitForSelector('.friend-fans', { timeout: 10000 });
+txt = await p.locator('#view').innerText();
+check('« Mes amis ont aimé » : Interstellar', /Interstellar/.test(txt), txt);
+check('… raison : « les deux amis : 5★ »', new RegExp(`(${B.pseudo} et ${C.pseudo}|${C.pseudo} et ${B.pseudo}) : 5★`).test(txt), txt);
+check('… la carte ouvre la fiche', (await p.locator('.reco__title a', { hasText: 'Interstellar' }).first().getAttribute('href')) === `#/oeuvre/wikidata/QI${run}`);
 await p.screenshot({ path: `${shots}/pour-toi-ordi.png` });
 await p.getByRole('button', { name: 'Coupé' }).click();
 await p.waitForTimeout(900);
-check('poids « Coupé » enregistré (savePrefs) et rangée repliée', (await rest(A, 'user_settings')).data[0]?.prefs?.friendsWeight === 0 && /ne comptent plus/.test(await p.locator('.friends-loved').innerText()));
-check('poids coupé : plus d’Interstellar dans les suggestions', !/Interstellar/.test(await p.locator('.recos').innerText()));
+check('poids « Coupé » enregistré (savePrefs) et section désactivée', (await rest(A, 'user_settings')).data[0]?.prefs?.friendsWeight === 0 && /Section désactivée/.test(await p.locator('#view').innerText()));
+check('poids coupé : plus d’Interstellar', !/Interstellar/.test(await p.locator('#view').innerText()));
 await p.getByRole('button', { name: 'Normal' }).click();
 await p.waitForTimeout(700);
 check('textes interdits (ordinateur)', !(await badText(p)).length, (await badText(p)).join());

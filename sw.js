@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v11'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v12'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -36,6 +36,8 @@ const SHELL = [
   'js/views/privacy.js', 'js/views/profile.js', 'js/views/goals.js', 'js/views/notify-settings.js', 'js/views/notifications.js',
   // suggestion de notation, bannissement (V5 admin et bonus)
   'css/bonus.css', 'js/views/ratehint.js',
+  // V6 : import sans doublon, suggestions v2, « Mes amis ont aimé », « Mes refus »
+  'css/reco.css', 'js/identity.js', 'js/reco/friends.js', 'js/ui/reactions.js', 'js/views/friendsloved.js', 'js/views/dismissed.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer
