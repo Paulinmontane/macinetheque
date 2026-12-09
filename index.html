@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <!-- Sécurité : le navigateur n’exécute que les scripts du site et ne parle qu’aux services listés (Supabase et les sources de films). GitHub Pages ne permet pas d’en-têtes, d’où la balise. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://axwampplnhieyjaddrhw.supabase.co wss://axwampplnhieyjaddrhw.supabase.co https://api.tvmaze.com https://itunes.apple.com https://query.wikidata.org https://*.wikipedia.org https://commons.wikimedia.org https://upload.wikimedia.org https://api.jikan.moe https://api.mymemory.translated.net; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://axwampplnhieyjaddrhw.supabase.co wss://axwampplnhieyjaddrhw.supabase.co https://api.tvmaze.com https://itunes.apple.com https://query.wikidata.org https://*.wikipedia.org https://commons.wikimedia.org https://upload.wikimedia.org https://api.jikan.moe https://api.mymemory.translated.net; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MaCinéthèque</title>
   <meta name="description" content="Ma cinémathèque personnelle : je note les films et les séries que je regarde.">
@@ -22,10 +22,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="MaCinéthèque">
 
-  <!-- Typographie : Manrope (Google Fonts) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Typographie : Manrope, hébergée sur le site (fichier chargé tout de suite, sans passer par Google) -->
+  <link rel="preload" href="fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/fonts.css">
 
   <!-- Thème de couleurs : appliqué AVANT l'affichage (aucun flash de couleur) -->
   <script src="js/theme.js"></script>

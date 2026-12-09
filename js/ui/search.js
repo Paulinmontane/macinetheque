@@ -97,7 +97,7 @@ export function createSearch() {
     const thumb = h('div', { class: 'suggestion__thumb' });
     thumbnail(item, signal).then((url) => {
       if (!url) return;
-      const img = h('img', { src: url, alt: '', loading: 'lazy' });
+      const img = h('img', { loading: 'lazy', alt: '', src: url });
       img.addEventListener('error', () => img.remove());
       thumb.append(img);
     }).catch(() => {});

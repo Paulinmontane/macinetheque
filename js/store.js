@@ -88,15 +88,25 @@ function check({ data, error }) {
   return data;
 }
 
-/** Lit toutes les lignes d'une table (Supabase en renvoie 1000 au maximum par appel). */
+/**
+ * Lit toutes les lignes d'une table (Supabase en renvoie 1 000 au maximum par appel).
+ * Les pages partent EN MÊME TEMPS (au lieu de l'une après l'autre : 11 pages = 11 allers-retours
+ * avec 11 000 notes). On devine le nombre de pages d'après la dernière lecture sur cet appareil ;
+ * la première réponse donne le vrai total, et on lit au besoin les pages qui manquent.
+ */
+const PAGE_SIZE = 1000;
+const sizeKey = (table) => `macinetheque:taille:${state.user?.id}:${table}`;
 async function fetchAll(table, orderColumn) {
-  const pageSize = 1000;
-  const rows = [];
-  for (let from = 0; ; from += pageSize) {
-    const page = check(await sb.from(table).select('*').order(orderColumn).range(from, from + pageSize - 1));
-    rows.push(...page);
-    if (page.length < pageSize) return rows;
-  }
+  let guess = 0;
+  try { guess = Number(localStorage.getItem(sizeKey(table))) || 0; } catch { /* stockage indisponible */ }
+  const read = (page, withCount) => sb.from(table).select('*', withCount ? { count: 'exact' } : undefined).order(orderColumn).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+  const firstRound = await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.ceil(guess / PAGE_SIZE), 40)) }, (_, page) => read(page, page === 0)));
+  const pages = firstRound.map((result) => check(result));
+  const total = firstRound[0].count ?? pages[0].length;
+  const missing = Math.ceil(total / PAGE_SIZE) - pages.length; // la table a grossi depuis la dernière lecture : les pages en plus
+  if (missing > 0) pages.push(...(await Promise.all(Array.from({ length: missing }, (_, i) => read(pages.length + i, false)))).map((result) => check(result)));
+  try { localStorage.setItem(sizeKey(table), String(total)); } catch { /* stockage indisponible */ }
+  return pages.flat();
 }
 
 /** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */

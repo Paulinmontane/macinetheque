@@ -31,7 +31,8 @@ export function poster(item, { size = 'thumb', lazy = true } = {}) {
     box.replaceChildren(h('span', { class: 'poster__title' }, item.title || ''));
   };
   if (!url) { placeholder(); return box; }
-  const img = h('img', { src: url, alt: `Affiche de ${item.title}`, loading: lazy ? 'lazy' : 'eager', decoding: 'async' });
+  // `loading` AVANT `src` : sinon le navigateur télécharge l'image tout de suite (même hors de l'écran)
+  const img = h('img', { loading: lazy ? 'lazy' : 'eager', decoding: 'async', alt: `Affiche de ${item.title}`, src: url });
   img.addEventListener('load', () => box.classList.add('is-loaded'));
   img.addEventListener('error', placeholder);
   box.append(img);
@@ -52,6 +53,37 @@ export function card(item, { badge = null, meta = '', action = null } = {}) {
 }
 
 export function grid(cards) { return h('div', { class: 'grid' }, cards); }
+
+/**
+ * Grille dessinée par paliers : les `chunk` premières cartes tout de suite, les suivantes
+ * quand on s'approche du bas de la page. Dessiner 1 400 cartes d'un coup fige la page
+ * plusieurs secondes sur téléphone ; ici l'écran est prêt aussitôt, quelle que soit la taille.
+ *   build(entrée, rang) → une carte ; startAt : cartes à dessiner d'emblée (retour sur la page)
+ *   onShown(n) : appelée à chaque palier, avec le nombre de cartes dessinées
+ * Renvoie { nodes, stop } : `nodes` à mettre dans la page (la grille + un repère invisible),
+ * `stop()` à appeler avant de redessiner (arrête la surveillance du défilement).
+ */
+export function lazyGrid(entries, build, { chunk = 60, startAt = 0, onShown = null } = {}) {
+  const box = h('div', { class: 'grid' });
+  const marker = h('div', { class: 'grid__more', 'aria-hidden': 'true' });
+  let shown = 0;
+  let observer = null;
+  const more = (count) => {
+    const next = Math.min(entries.length, shown + count);
+    const cards = [];
+    for (let i = shown; i < next; i += 1) cards.push(build(entries[i], i));
+    box.append(...cards);
+    shown = next;
+    onShown?.(shown);
+    if (shown >= entries.length) { observer?.disconnect(); marker.remove(); } else if (observer) { observer.unobserve(marker); observer.observe(marker); } // « re-regarde » : encore visible → palier suivant
+  };
+  more(Math.max(chunk, startAt));
+  if (shown < entries.length && typeof IntersectionObserver === 'function') {
+    observer = new IntersectionObserver((list) => { if (list.some((entry) => entry.isIntersecting)) more(chunk); }, { rootMargin: '1500px 0px' });
+    observer.observe(marker);
+  } else if (shown < entries.length) more(entries.length); // navigateur sans IntersectionObserver : tout d'un coup
+  return { nodes: [box, marker], stop: () => observer?.disconnect() };
+}
 
 /** Grille de cartes « fantômes » affichée pendant le chargement. */
 export function skeletonGrid(count = 12) {

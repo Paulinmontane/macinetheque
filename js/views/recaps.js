@@ -37,7 +37,7 @@ export function renderRecaps(root, { open = null } = {}) {
     const data = loaded.get(key);
     const star = data?.favoriteFilm || data?.favoriteSeries || data?.mostTimeSeries;
     const thumb = h('span', { class: 'recap-card__poster' });
-    if (star?.poster) thumb.append(h('img', { src: star.poster, alt: '', loading: 'lazy' }));
+    if (star?.poster) thumb.append(h('img', { loading: 'lazy', alt: '', src: star.poster }));
     return h('button', { class: `recap-card recap-card--${recap.kind}`, type: 'button', dataset: { recap: key }, onClick: () => play(recap) },
       thumb,
       h('span', { class: 'recap-card__text' },

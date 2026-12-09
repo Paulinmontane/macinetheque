@@ -162,7 +162,7 @@ export function renderLists(root) {
     }
     body.replaceChildren(h('div', { class: 'listgrid' }, lists.map((list) => h('a', { class: 'listcard', href: `#/liste/${list.id}` },
       h('div', { class: 'listcard__covers', 'aria-hidden': 'true' },
-        list.covers.length ? list.covers.map((url) => h('img', { src: url, alt: '', loading: 'lazy' })) : h('span', { class: 'listcard__emoji' }, list.emoji || '🎬')),
+        list.covers.length ? list.covers.map((url) => h('img', { loading: 'lazy', alt: '', src: url })) : h('span', { class: 'listcard__emoji' }, list.emoji || '🎬')),
       h('div', { class: 'listcard__body' },
         h('h2', { class: 'listcard__name' }, listTitle(list)),
         h('p', { class: 'muted' }, `${list.count} œuvre${list.count > 1 ? 's' : ''}`),
