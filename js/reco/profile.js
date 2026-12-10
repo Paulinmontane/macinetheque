@@ -22,9 +22,14 @@
 //     vraiment pesé dans le score).
 //  3. mmrOrder : classe en variant les plaisirs (« pertinence marginale maximale »).
 //  4. withDiscoveries : une suggestion sur 8 sort de ma zone de confort.
+//  5. (V6 mission 3, avec TMDB) THÈMES : les mots-clés des œuvres (« time travel », « heist »…)
+//     forment un goût de plus, pondéré TF-IDF (un thème rare compte plus), voir js/reco/themes.js ;
+//     la note du public (corrigée par le nombre de votes) ajoute un petit critère « qualité ».
+//     Sans TMDB, les œuvres n'ont pas de thème : ces deux critères valent 0 et rien d'autre ne change.
 // ============================================================================
+import { cleanKeywords, makeIdf, themeMatch, topThemes } from './themes.js';
 
-export const ALGO_VERSION = 2; // fait partie de la clé des suggestions gardées : un changement les invalide
+export const ALGO_VERSION = 3; // fait partie de la clé des suggestions gardées : un changement les invalide
 export const WATCHLIST_WEIGHT = 0.5; // une œuvre que je veux voir : léger « j'aime »
 export const SKIP_WEIGHT = -0.5; // « Pas intéressé » : léger « je n'aime pas »
 export const DISMISSED_WEIGHT = SKIP_WEIGHT; // (ancien nom, gardé)
@@ -36,6 +41,27 @@ export const SMOOTHING = 2; // « lissage » : une œuvre = 1/3 d'un goût
 export const HALF_LIFE_MONTHS = 18; // la note perd la moitié de son poids tous les 18 mois…
 export const DECAY_FLOOR = 0.35; // … sans jamais descendre sous 35 %
 export const PERSONAL_MEAN_FROM = 10; // moyenne perso à partir de 10 notes
+export const THEME_WEIGHT = 3; // poids maximal du critère « thèmes » dans le score (réalisateur : 3, genres : 2)
+export const THEME_SATURATION = 0.35; // ressemblance de thèmes (cosinus) à partir de laquelle le critère est au maximum
+export const QUALITY_WEIGHT = 1; // poids maximal de la note du public
+export const PUBLIC_PRIOR = 6.5; // note « moyenne » du public, vers laquelle les œuvres peu votées sont ramenées
+export const PUBLIC_PRIOR_VOTES = 500; // poids de cette note moyenne, en nombre de votes
+
+const nameKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** Note du public corrigée par le nombre de votes : (v/(v+500))·note + (500/(v+500))·6,5. null si inconnue. */
+export function publicScore(candidate) {
+  const rating = Number(candidate.rating_public);
+  if (!Number.isFinite(rating) || !(rating > 0)) return null;
+  const votes = Math.max(0, Number(candidate.votes_public) || 0);
+  return (votes / (votes + PUBLIC_PRIOR_VOTES)) * rating + (PUBLIC_PRIOR_VOTES / (votes + PUBLIC_PRIOR_VOTES)) * PUBLIC_PRIOR;
+}
+
+/** Part d'un choix de départ (« Choisis 5 films que tu adores ») : entier avant 10 notes, moitié à 10, plus rien à 40. */
+export function startFactor(rated) {
+  if (rated < PERSONAL_MEAN_FROM) return 1;
+  return Math.max(0, 0.5 * (1 - (rated - PERSONAL_MEAN_FROM) / 30));
+}
 
 const MONTH_MS = 30.44 * 24 * 3600 * 1000;
 
@@ -94,12 +120,15 @@ export function isAbandoned(entry, now = Date.now()) {
  *   watchlist : les œuvres de la liste « à voir »
  *   dismissed : les réactions aux suggestions ({ kind, title, facets, created_at })
  *   now       : date de référence (pour les tests)
+ *   keywordsOf: (œuvre) => thèmes TMDB de cette œuvre (la table item_tmdb), ou rien
  */
-export function buildProfile({ entries = [], watchlist = [], dismissed = [], now = Date.now() }) {
+export function buildProfile({ entries = [], watchlist = [], dismissed = [], now = Date.now(), keywordsOf = null }) {
   const profile = {
     version: ALGO_VERSION,
     rated: 0, // nombre d'œuvres ayant une note exploitable
     genres: new Map(), directors: new Map(), actors: new Map(), countries: new Map(), decades: new Map(), bands: new Map(),
+    themes: new Map(), // thèmes (mots-clés TMDB) ; vide sans TMDB
+    docs: [], // les thèmes de chaque œuvre de ma collection (sert à la rareté TF-IDF)
   };
   const rated = entries.filter((entry) => entry.rating != null);
   const repere = ratingCenter(rated.map((entry) => entry.rating));
@@ -107,6 +136,9 @@ export function buildProfile({ entries = [], watchlist = [], dismissed = [], now
   profile.center = repere.center;
   profile.mean = repere.mean;
   profile.ratingMode = repere.mode;
+
+  /** Thèmes d'une œuvre : ceux de ses fiches enregistrées (item_tmdb), ou ceux gardés avec un « plus comme ça ». */
+  const themesOf = (source) => (source.keywords ? cleanKeywords(source.keywords) : keywordsOf ? cleanKeywords(keywordsOf(source)) : []);
 
   /** Ajoute le poids `w` d'une œuvre à l'une de ses caractéristiques. */
   const bump = (map, key, name, w, title, via) => {
@@ -125,12 +157,14 @@ export function buildProfile({ entries = [], watchlist = [], dismissed = [], now
     for (const person of source.directors || []) bump(profile.directors, person.id, person.name, w, title, via);
     for (const person of source.actors || []) bump(profile.actors, person.id, person.name, w, title, via);
     for (const country of source.countries || []) bump(profile.countries, country, country, w, title, via);
+    for (const keyword of themesOf(source)) bump(profile.themes, keyword, keyword, w, title, via);
     const decade = decadeOf(source.year);
     if (decade) bump(profile.decades, decade, `années ${decade}`, w, title, via);
     const band = runtimeBand(source.runtime, source.type || 'film');
     if (band) bump(profile.bands, band, BAND_NAMES[band], w, title, via);
   };
 
+  for (const entry of entries) { const own = themesOf(entry.item); if (own.length) profile.docs.push(own); }
   for (const entry of rated) {
     const when = entry.lastWatched || entry.rows?.map((row) => row.updated_at).filter(Boolean).sort().at(-1) || null;
     add(entry.item, (entry.rating - repere.center) * repere.scale * decayOf(when, now), entry.item.title, 'note');
@@ -144,13 +178,17 @@ export function buildProfile({ entries = [], watchlist = [], dismissed = [], now
     const kind = row.kind || 'skip';
     if (kind === 'seen') continue; // « vu, je ne note pas » : exclu des suggestions, aucun effet sur mes goûts
     if (kind === 'genre') add(facets, GENRE_NO_WEIGHT, null, 'refus', { genresOnly: true });
-    else if (kind === 'more') add(facets, MORE_WEIGHT * decayOf(row.created_at, now), row.title, 'plus');
+    else if (kind === 'more') add(facets, MORE_WEIGHT * decayOf(row.created_at, now) * (facets.start ? startFactor(rated.length) : 1), row.title, 'plus');
     else add(facets, SKIP_WEIGHT, null, 'refus');
   }
   // moyenne lissée : une seule œuvre ne fait pas un goût
-  for (const map of [profile.genres, profile.directors, profile.actors, profile.countries, profile.decades, profile.bands]) {
+  for (const map of [profile.genres, profile.directors, profile.actors, profile.countries, profile.decades, profile.bands, profile.themes]) {
     for (const facet of map.values()) facet.w = facet.sum / (facet.n + SMOOTHING);
   }
+  // les œuvres de TMDB n'ont pas les identifiants Wikidata de mes réalisateurs et acteurs : on les retrouve par leur nom
+  profile.byName = { directors: new Map(), actors: new Map() };
+  for (const kind of ['directors', 'actors']) for (const facet of profile[kind].values()) if (facet.name) profile.byName[kind].set(nameKey(facet.name), facet);
+  profile.idf = makeIdf(profile.docs);
   return profile;
 }
 
@@ -167,23 +205,34 @@ function top(map, max, filter = () => true) {
  * Les « graines » : ce que j'aime le plus, et dont on va chercher des œuvres proches.
  * `key` résume ces graines : si elle change, les suggestions sont recalculées.
  */
-export function seedsOf(profile, genreIds) {
+export function seedsOf(profile, genreIds, { tmdb = false } = {}) {
   const seeds = {
+    themes: tmdb ? topThemes(profile.themes, profile.idf, 3) : [], // mes thèmes préférés (avec TMDB)
     directors: top(profile.directors, 4, (id) => /^Q\d+$/.test(id)),
     actors: top(profile.actors, 5, (id) => /^Q\d+$/.test(id)), // acteurs de films (identifiants Wikidata)
     tvActors: top(profile.actors, 4, (id) => /^tm\d+$/.test(id)), // acteurs de séries (identifiants TVMaze)
     genres: top(profile.genres, 3, (name) => !!genreIds[name]),
     cold: profile.rated < MIN_RATED,
   };
-  seeds.key = JSON.stringify([`v${ALGO_VERSION}`, seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres]);
+  seeds.key = JSON.stringify([`v${ALGO_VERSION}`, seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres, tmdb ? seeds.themes : 0]);
   return seeds;
 }
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+/**
+ * Rareté des thèmes calculée sur ma collection ET les candidats (un thème présent dans presque toutes les
+ * œuvres, comme « based on novel or book », compte peu ; un thème rare compte beaucoup).
+ * À appeler avant de noter les candidats ; renvoie le profil (modifié).
+ */
+export function withCorpus(profile, candidates) {
+  profile.idf = makeIdf([...profile.docs, ...candidates.map((candidate) => cleanKeywords(candidate.keywords))]);
+  return profile;
+}
 const maxPositive = (map) => Math.max(0.05, ...[...map.values()].map((facet) => facet.w));
 
 /** Noms lisibles des critères (pour « Pourquoi ? »). */
-export const PART_LABELS = { directors: 'Réalisateur', actors: 'Acteurs', genres: 'Genres', countries: 'Pays', decade: 'Époque', length: 'Durée', popularity: 'Popularité' };
+export const PART_LABELS = { themes: 'Thèmes', directors: 'Réalisateur', actors: 'Acteurs', genres: 'Genres', countries: 'Pays', decade: 'Époque', length: 'Durée', quality: 'Note du public', popularity: 'Popularité' };
 
 /**
  * Note une œuvre candidate. Renvoie { score, reasons, reason, reasonKey, parts }.
@@ -200,20 +249,30 @@ export function scoreCandidate(candidate, profile) {
   const weight = (map, key, scale) => (map.has(key) ? map.get(key).w / scale : 0);
 
   // Réalisateurs et acteurs : on additionne (un film peut réunir deux personnes aimées).
-  const people = (list, map, scale) => (list || []).map((person) => ({ ...person, facet: map.get(person.id), value: weight(map, person.id, scale) }));
-  const directors = people(candidate.directors, profile.directors, norm.directors);
-  const actors = people(candidate.actors, profile.actors, norm.actors);
+  // (une œuvre venue de TMDB a ses propres identifiants de personnes : on les retrouve par le nom)
+  const people = (list, map, byName, scale) => (list || []).map((person) => {
+    const facet = map.get(person.id) || (String(person.id).startsWith('tmdb:') ? byName?.get(nameKey(person.name)) : undefined);
+    return { ...person, facet, value: facet ? facet.w / scale : 0 };
+  });
+  const directors = people(candidate.directors, profile.directors, profile.byName?.directors, norm.directors);
+  const actors = people(candidate.actors, profile.actors, profile.byName?.actors, norm.actors);
   // Genres : moyenne des genres de l'œuvre (un genre inconnu de mes goûts compte pour 0).
   const genres = (candidate.genres || []).map((name) => ({ name, facet: profile.genres.get(name), value: weight(profile.genres, name, norm.genres) }));
   const band = runtimeBand(candidate.runtime, candidate.type);
 
+  // Thèmes (TMDB) : ressemblance TF-IDF entre les thèmes de l'œuvre et mes goûts ; qualité : note du public corrigée
+  const theme = candidate.keywords?.length && profile.themes?.size ? themeMatch(cleanKeywords(candidate.keywords), profile.themes, profile.idf) : { cos: 0, best: null };
+  const publicNote = publicScore(candidate);
+
   const parts = {
+    themes: THEME_WEIGHT * clamp(theme.cos / THEME_SATURATION, -1.5, 1.5),
     directors: 3 * clamp(directors.reduce((sum, d) => sum + d.value, 0), -1.5, 1.5),
     actors: 2 * clamp(actors.reduce((sum, a) => sum + a.value, 0), -1.5, 1.5),
     genres: 2 * (genres.length ? genres.reduce((sum, g) => sum + g.value, 0) / genres.length : 0),
     countries: 0.5 * Math.max(0, ...(candidate.countries || []).map((c) => weight(profile.countries, c, norm.countries))),
     decade: 0.4 * weight(profile.decades, decadeOf(candidate.year), norm.decades),
     length: 0.3 * (band ? weight(profile.bands, band, norm.bands) : 0),
+    quality: publicNote == null ? 0 : QUALITY_WEIGHT * clamp((publicNote - PUBLIC_PRIOR) / 2, -1, 1),
     popularity: clamp(candidate.popularity ?? 0, 0, 1.3), // bonus : évite les œuvres trop confidentielles
   };
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
@@ -224,6 +283,7 @@ export function scoreCandidate(candidate, profile) {
   const actor = bestOf(actors);
   const genre = bestOf(genres);
   const candidates = [];
+  if (theme.best && parts.themes >= 0.3) candidates.push({ key: `thème:${theme.best.keyword}`, kind: 'themes', weight: parts.themes, liked: theme.best.facet.liked, keyword: theme.best.keyword, text: `même thème : ${theme.best.keyword}` });
   if (director && parts.directors >= 0.3) candidates.push({ key: `réal:${director.id}`, kind: 'directors', weight: parts.directors, liked: director.facet.liked, text: `même réalisateur : ${director.name}` });
   if (actor && parts.actors >= 0.3) candidates.push({ key: `acteur:${actor.id}`, kind: 'actors', weight: parts.actors, liked: actor.facet.liked, text: `aussi avec ${actor.name}` });
   if (genre && parts.genres >= 0.3) candidates.push({ key: `genre:${genre.name}`, kind: 'genres', weight: parts.genres, liked: genre.facet.liked, text: `même genre : ${genre.name.toLowerCase()}` });
@@ -259,6 +319,13 @@ export function similarity(a, b) {
   const jaccard = union ? [...ga].filter((g) => gb.has(g)).length / union : 0;
   const sameDirector = overlap(ids(a.directors), ids(b.directors)) ? 1 : 0;
   const sameActor = overlap(ids(a.actors), ids(b.actors)) ? 1 : 0;
+  const ka = new Set(a.keywords || []);
+  const kb = new Set(b.keywords || []);
+  if (ka.size && kb.size) { // avec TMDB : les thèmes comptent aussi dans « se ressemblent »
+    const keywordUnion = new Set([...ka, ...kb]).size;
+    const themes = [...ka].filter((k) => kb.has(k)).length / keywordUnion;
+    return 0.4 * jaccard + 0.3 * themes + 0.2 * sameDirector + 0.1 * sameActor;
+  }
   return 0.55 * jaccard + 0.3 * sameDirector + 0.15 * sameActor;
 }
 
@@ -296,7 +363,7 @@ export function mmrOrder(scored, { lambda = 0.7 } = {}) {
 export const DISCOVERY_EVERY = 8;
 
 /** Très apprécié du public ? (popularité Wikidata / TVMaze, note des spectateurs pour les séries) */
-const wellRegarded = (candidate) => (candidate.popularity ?? 0) >= 0.6 || (candidate.audienceRating || 0) >= 7.8;
+const wellRegarded = (candidate) => (candidate.popularity ?? 0) >= 0.6 || (candidate.audienceRating || 0) >= 7.8 || (publicScore(candidate) ?? 0) >= 7.4;
 
 /**
  * Hors de ma zone de confort : aucun de mes 5 genres préférés, aucun réalisateur ni acteur aimé,

@@ -6,13 +6,22 @@ import { h, icon, toast } from '../utils.js';
 import { state, saveRating, removeFromWatchlist } from '../store.js';
 import { card, lazyGrid, emptyState, pageHeader, itemUrl } from '../ui/cards.js';
 import { releaseDates } from '../api/upcoming.js';
-import { todayISO } from '../utils.js';
+import { todayISO, isAbort } from '../utils.js';
+import * as watch from '../watch.js';
+
+// « Seulement mes abonnements » : gardé tant que l'onglet reste ouvert
+let onlyMine = false;
+let leavePrevious = null; // nettoyage du dessin précédent (la page se redessine après « Retirer »)
 
 export function renderWatchlist(root) {
-  const entries = [...state.watchlist.entries()]
+  leavePrevious?.();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const all = [...state.watchlist.entries()]
     .map(([itemId, addedAt]) => ({ item: state.items.get(itemId), addedAt }))
     .filter((entry) => entry.item)
     .sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt))); // ajouts récents d'abord
+  let entries = all;
 
   if (!entries.length) {
     root.replaceChildren(
@@ -23,8 +32,22 @@ export function renderWatchlist(root) {
         text: 'Sur la fiche d’un film ou d’une série, clique sur « Ajouter à ma liste à voir » pour t’en souvenir plus tard.',
         action: h('button', { class: 'btn btn--primary', type: 'button', onClick: () => document.querySelector('.search__input')?.focus() }, 'Rechercher une œuvre'),
       }));
-    return;
+    leavePrevious = () => controller.abort();
+    return leavePrevious;
   }
+
+  // ---- où regarder (avec TMDB) : pastille de plateformes sur chaque carte, et filtre « Seulement mes abonnements »
+  const where = watch.available();
+  const availability = new Map(); // id de l'œuvre → plateformes connues
+  const near = where && typeof IntersectionObserver === 'function' ? new IntersectionObserver((seen) => {
+    for (const hit of seen) { if (hit.isIntersecting) { near.unobserve(hit.target); jobs.get(hit.target)?.(); } }
+  }, { rootMargin: '300px' }) : null;
+  const jobs = new WeakMap();
+  /** Plateformes d'une œuvre (mémoire de la page, sinon TMDB). */
+  const platforms = async (item) => {
+    if (!availability.has(item.id)) availability.set(item.id, await watch.providersOf(item, { signal }));
+    return availability.get(item.id);
+  };
 
   // Les cartes sont dessinées par paliers (voir lazyGrid) : une liste de plusieurs centaines d'œuvres s'affiche aussitôt.
   const built = new Map(); // id de l'œuvre → carte déjà dessinée
@@ -62,6 +85,12 @@ export function renderWatchlist(root) {
       }
     });
     const cardEl = card(item, { action: h('div', { class: 'card__actions' }, seen, remove) });
+    if (where) {
+      const slot = h('div', { class: 'card__where' });
+      cardEl.insertBefore(slot, cardEl.lastElementChild);
+      const fill = () => platforms(item).then((data) => { const badge = watch.whereBadge(data); if (badge && slot.isConnected) slot.replaceChildren(badge); }).catch(() => { /* sans réponse : pas de pastille */ });
+      if (near) { jobs.set(cardEl, fill); near.observe(cardEl); } else fill();
+    }
     built.set(item.id, cardEl);
     if (available.has(item.id)) markAvailable(item);
     return cardEl;
@@ -82,7 +111,51 @@ export function renderWatchlist(root) {
     }).catch(() => {});
   }
 
-  root.replaceChildren(
-    pageHeader('À voir', `${entries.length} œuvre${entries.length > 1 ? 's' : ''} en attente`),
-    ...lazyGrid(entries, buildCard).nodes);
+  const grid = h('div', { class: 'watch-grid' });
+  const note = h('p', { class: 'reco-note', 'aria-live': 'polite', hidden: true });
+  let drawn = null;
+  const title = () => `${entries.length} œuvre${entries.length > 1 ? 's' : ''} en attente`;
+  const head = h('div', {});
+  const paintHead = (text) => head.replaceChildren(pageHeader('À voir', text || title()));
+
+  /** Dessine la grille (par paliers) avec les œuvres de `entries`. */
+  function drawGrid() {
+    drawn?.stop();
+    built.clear();
+    drawn = lazyGrid(entries, buildCard);
+    grid.replaceChildren(...drawn.nodes);
+  }
+
+  // barre du filtre : seulement avec TMDB
+  const mine = watch.myProviders();
+  const toggle = h('button', { class: 'chip-btn', type: 'button', 'aria-pressed': String(onlyMine) }, 'Seulement ce que je peux regarder');
+  const filterBar = !where ? null : mine.length
+    ? h('div', { class: 'watch-filter' }, toggle, h('span', { class: 'muted' }, `Tes abonnements : ${mine.map((entry) => entry.name).join(', ')}.`))
+    : h('p', { class: 'watch-filter muted' }, 'Indique tes abonnements (Netflix, Prime Video…) dans ', h('a', { href: '#/reglages' }, 'les Réglages'), ' pour ne voir ici que ce que tu peux regarder.');
+
+  async function apply() {
+    toggle.setAttribute('aria-pressed', String(onlyMine));
+    if (!onlyMine) {
+      entries = all; note.hidden = true; paintHead(); drawGrid();
+      return;
+    }
+    // il faut connaître les plateformes de TOUTES les œuvres : on les demande (6 à la fois, mémorisées 3 jours)
+    note.hidden = false;
+    let done = 0;
+    note.replaceChildren(h('span', { class: 'spinner' }), `Vérification des plateformes… 0/${all.length}`);
+    await Promise.all(all.map((entry) => platforms(entry.item).catch((error) => { if (isAbort(error)) throw error; }).finally(() => { done += 1; if (note.isConnected) note.replaceChildren(h('span', { class: 'spinner' }), `Vérification des plateformes… ${done}/${all.length}`); })));
+    if (signal.aborted || !onlyMine) return;
+    entries = all.filter((entry) => availability.has(entry.item.id) && watch.availableForMe(availability.get(entry.item.id)));
+    const hidden = all.length - entries.length;
+    note.replaceChildren(`${entries.length} sur ${all.length} disponible${entries.length > 1 ? 's' : ''} avec tes abonnements ou gratuitement.${hidden ? ` Les ${hidden} autres sont masquées (non disponibles, ou disponibilité inconnue).` : ''}`);
+    paintHead(`${entries.length} œuvre${entries.length > 1 ? 's' : ''} que tu peux regarder`);
+    drawGrid();
+  }
+  toggle.addEventListener('click', () => { onlyMine = !onlyMine; apply().catch((error) => { if (!isAbort(error)) console.warn('[À voir] filtre impossible :', error.message); }); });
+
+  paintHead();
+  root.replaceChildren(head, ...(filterBar ? [filterBar] : []), note, grid);
+  if (onlyMine && mine.length) apply().catch(() => {}); else { onlyMine = false; drawGrid(); }
+  leavePrevious = () => { controller.abort(); near?.disconnect(); drawn?.stop(); };
+  return leavePrevious;
 }

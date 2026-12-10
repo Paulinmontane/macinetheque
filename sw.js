@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v13'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v14'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -40,6 +40,8 @@ const SHELL = [
   'css/reco.css', 'js/identity.js', 'js/reco/friends.js', 'js/ui/reactions.js', 'js/views/friendsloved.js', 'js/views/dismissed.js',
   // V6 mission 2 : police Manrope hébergée sur le site (plus de Google Fonts)
   'css/fonts.css', 'fonts/manrope-latin.woff2', 'fonts/manrope-latin-ext.woff2',
+  // V6 mission 3 : TMDB (thèmes, où regarder, écran « Choisis 5 films », abonnements, À propos)
+  'js/api/tmdb.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

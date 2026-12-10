@@ -5,13 +5,19 @@
 //  « Pourquoi ? »), et se traite sans quitter la page : « Déjà vu → noter », « À voir »,
 //  ou « Réagir » (pas intéressé, pas mon genre, plus comme ça, vu sans noter) avec
 //  8 secondes pour annuler. Une suggestion sur 8 sort de ma zone de confort.
+//  Avec TMDB (V6 mission 3) : des rangées d'affiches au-dessus de la liste (« Parce que tu as aimé… »,
+//  « Dans tes thèmes préférés », « Pépites peu connues »), le thème parmi les raisons, et un écran
+//  « Choisis 5 films que tu adores » tant qu'on a moins de 10 notes.
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
 import { state, addToWatchlist } from '../store.js';
 import {
-  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache,
+  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, tmdbActive,
 } from '../reco/engine.js';
 import { MIN_RATED, explainParts } from '../reco/profile.js';
+import { buildRows } from '../reco/rows.js';
+import { themeLabel } from '../reco/themes.js';
+import { startPanel, startWanted } from './startpick.js';
 import { react, reactionControl } from '../ui/reactions.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
@@ -32,6 +38,18 @@ function blurbOf(text, max = 240) {
   const cut = clean.slice(0, max);
   const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
   return end > 80 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}…`;
+}
+
+// Noms français des thèmes : le dictionnaire d'abord, sinon traduction à la demande (service gratuit, cache partagé)
+const themeNames = new Map();
+async function frenchTheme(keyword, signal) {
+  if (themeNames.has(keyword)) return themeNames.get(keyword);
+  let name = themeLabel(keyword);
+  if (!name) {
+    try { name = (await translateToFrench(keyword, signal)).trim().toLowerCase() || keyword; } catch (error) { if (isAbort(error)) throw error; name = keyword; }
+  }
+  themeNames.set(keyword, name);
+  return name;
 }
 
 export function renderForYou(root) {
@@ -57,6 +75,9 @@ export function renderForYou(root) {
   }
 
   const list = h('div', { class: 'recos' });
+  const rowsBox = h('div', { class: 'reco-rows' }); // rangées d'affiches (avec TMDB)
+  const startBox = h('div', { class: 'reco-start' }); // « Choisis 5 films » (avec TMDB, moins de 10 notes)
+  let start = null;
   const note = h('p', { class: 'reco-note', 'aria-live': 'polite' });
   const more = h('button', { class: 'btn reco-more', type: 'button', hidden: true }, 'Voir plus de suggestions');
   more.addEventListener('click', () => { visible += STEP; redraw(); });
@@ -83,7 +104,7 @@ export function renderForYou(root) {
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
       genreSelect, refused, refresh),
-    cold, fresh, note, list, more);
+    cold, startBox, fresh, note, rowsBox, list, more);
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
@@ -95,6 +116,11 @@ export function renderForYou(root) {
   function syncChrome({ profile, genres }) {
     if (filters.genre && !genres.includes(filters.genre)) filters.genre = '';
     genreSelect.replaceChildren(h('option', { value: '' }, 'Tous les genres'), ...genres.map((g) => h('option', { value: g, selected: g === filters.genre }, g)));
+    if (!start && startWanted(profile.rated)) {
+      const reload = () => { start = null; startBox.replaceChildren(); load(true); };
+      start = startPanel({ onDone: (n) => { toast(`${n} choix noté${n > 1 ? 's' : ''} : on cherche des idées dans ce style`); reload(); }, onSkip: () => { start = null; startBox.replaceChildren(); } });
+      startBox.replaceChildren(start.node);
+    }
     const few = profile.rated < MIN_RATED;
     cold.hidden = !few;
     if (few) {
@@ -111,6 +137,7 @@ export function renderForYou(root) {
     syncChrome(result);
     const top = result.list.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
+    drawRows(result);
     more.hidden = result.list.length <= visible;
     if (!top.length) {
       list.replaceChildren(...(loading ? skeletons() : [emptyState({
@@ -122,6 +149,36 @@ export function renderForYou(root) {
       return;
     }
     list.replaceChildren(...top.map((entry) => card(entry)));
+  }
+
+  /** Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail). */
+  function drawRows(result) {
+    const rows = tmdbActive() ? buildRows(result.list, result.profile) : [];
+    rowsBox.replaceChildren(...rows.map(rowNode));
+  }
+
+  function rowNode(row) {
+    const tiles = row.entries.map(({ candidate }) => {
+      remember(candidate);
+      return h('a', { class: 'reco-tile', href: itemUrl(candidate), dataset: { key: keyOf(candidate) } },
+        poster(candidate),
+        h('span', { class: 'reco-tile__title' }, candidate.title),
+        h('span', { class: 'reco-tile__meta' }, [candidate.year, (candidate.genres || [])[0]].filter(Boolean).join(' · ')));
+    });
+    const sub = row.kind === 'themes' && row.themes?.length ? themesLine(row.themes) : null;
+    return h('section', { class: 'reco-row', dataset: { row: row.id }, 'aria-label': row.title },
+      h('h2', { class: 'reco-row__title' }, row.title),
+      ...(sub ? [sub] : []),
+      h('div', { class: 'reco-row__scroll' }, tiles));
+  }
+
+  /** « Autour de : voyage dans le temps, rêves » (les thèmes que j'aime le plus, traduits). */
+  function themesLine(themes) {
+    const spans = themes.map((keyword) => h('span', { class: 'reco__theme' }, themeLabel(keyword) || keyword));
+    themes.forEach((keyword, i) => { if (!themeLabel(keyword)) frenchTheme(keyword, signal).then((name) => { spans[i].textContent = name; }).catch(() => {}); });
+    const line = h('p', { class: 'reco-row__sub' }, 'Autour de : ');
+    spans.forEach((span, i) => line.append(i ? ', ' : '', span));
+    return line;
   }
 
   function skeletons() {
@@ -136,11 +193,18 @@ export function renderForYou(root) {
   function whyLine(entry) {
     const [first, second] = entry.reasons || [];
     if (!first) return [];
+    // une raison « même thème : … » : le thème est traduit en français (en anglais le temps de la traduction)
+    const text = (reason) => {
+      if (reason.kind !== 'themes') return [reason.text];
+      const span = h('span', { class: 'reco__theme' }, themeLabel(reason.keyword) || reason.keyword);
+      if (!themeLabel(reason.keyword)) frenchTheme(reason.keyword, signal).then((name) => { span.textContent = name; }).catch(() => {});
+      return ['même thème : ', span];
+    };
     const via = first.liked?.via;
-    const lead = !first.liked ? [first.text]
-      : via === 'plus' ? ['Dans l’esprit de ', h('em', {}, first.liked.title), ` (tu voulais « plus comme ça » ; ${first.text})`]
-        : ['Parce que tu as aimé ', h('em', {}, first.liked.title), ` (${first.text})`];
-    return [...lead, ...(second ? [` · ${second.text}`] : [])];
+    const lead = !first.liked ? text(first)
+      : via === 'plus' ? ['Dans l’esprit de ', h('em', {}, first.liked.title), ' (tu voulais « plus comme ça » ; ', ...text(first), ')']
+        : ['Parce que tu as aimé ', h('em', {}, first.liked.title), ' (', ...text(first), ')'];
+    return [...lead, ...(second ? [' · ', ...text(second)] : [])];
   }
 
   /** Le panneau « Pourquoi ? » : la part de chaque critère dans le score, sans rien inventer. */
@@ -368,6 +432,7 @@ export function renderForYou(root) {
   // Nettoyage quand on quitte la page.
   return () => {
     controller.abort();
+    start?.stop();
     observer.disconnect();
     if (cacheTimer) { clearTimeout(cacheTimer); if (candidates.length && seedsKey) saveCache(seedsKey, candidates, generatedAt || undefined); }
   };

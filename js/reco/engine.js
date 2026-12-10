@@ -13,6 +13,10 @@
 //  3. rank : classe les candidats avec le profil du moment (recalculé à
 //     chaque nouvelle note), en retirant ce que j'ai déjà vu, mis « à voir »
 //     ou refusé.
+//  3b.(V6 mission 3) AVEC une clé TMDB (js/config.js) : les œuvres enregistrées reçoivent leurs
+//     thèmes (mots-clés) et la note du public (js/reco/tmdb-source.js), de nouveaux candidats viennent
+//     de TMDB (œuvres proches, thèmes aimés, mieux notées de mes genres), et le score tient compte des
+//     thèmes. SANS clé, ou si TMDB est en panne : exactement le moteur d'avant.
 //  4. (V6) « Pour toi » ne se base QUE sur mes goûts. L'avis de mes amis a sa
 //     propre section (« Mes amis ont aimé », js/reco/friends.js) : il n'entre
 //     plus du tout dans le score ni dans le classement d'ici.
@@ -20,8 +24,12 @@
 import * as wikidata from '../api/wikidata.js';
 import * as tvmaze from '../api/tvmaze.js';
 import { normalize, isAbort, remembered } from '../utils.js';
-import { state, collection, updateItem, readSuggestionsCache, writeSuggestionsCache } from '../store.js';
-import { buildProfile, seedsOf, scoreCandidate, mmrOrder, withDiscoveries } from './profile.js';
+import { state, collection, updateItem, readSuggestionsCache, writeSuggestionsCache, loadTmdbRows } from '../store.js';
+import { buildProfile, seedsOf, scoreCandidate, mmrOrder, withDiscoveries, withCorpus } from './profile.js';
+import * as tmdb from '../api/tmdb.js';
+import { ensureTmdb, fetchTmdbCandidates, keywordsOf, knownTmdbIds } from './tmdb-source.js';
+import { mergeCandidates } from './merge.js';
+export { mergeCandidates }; // (calcul pur, gardé à part pour les tests)
 
 const CACHE_HOURS = 24;
 const FILM_POOL = 48; // nombre de films candidats dont on charge la fiche
@@ -40,8 +48,13 @@ export function currentProfile() {
     entries: collection(),
     watchlist: [...state.watchlist.keys()].map((id) => state.items.get(id)).filter(Boolean),
     dismissed: [...state.dismissed.values()],
+    keywordsOf, // thèmes TMDB des œuvres enregistrées (vide sans clé TMDB)
   });
 }
+
+/** TMDB est-il utilisable ? (clé en place, migration collée) — sinon le moteur d'avant. */
+export const tmdbActive = () => tmdb.isEnabled() && state.tmdb !== false;
+const seedsFor = (profile) => seedsOf(profile, wikidata.GENRE_IDS, { tmdb: tmdbActive() });
 
 // ---------------------------------------------------------------------------
 //  1. Réalisateurs / acteurs / identifiant Wikidata des œuvres enregistrées
@@ -123,8 +136,14 @@ async function completeCredits(signal, onProgress) {
 // ---------------------------------------------------------------------------
 
 /** Vrai si l'œuvre est déjà notée, déjà « à voir » ou déjà refusée. */
+let knownTmdb = { size: -1, set: new Set() }; // identifiants TMDB de mes œuvres (recalculé quand la table change)
 export function isExcluded(candidate) {
   if (state.dismissed.has(keyOf(candidate))) return true;
+  if (candidate.tmdb_id) {
+    const size = state.tmdbRows.size + state.dismissed.size;
+    if (knownTmdb.size !== size) knownTmdb = { size, set: knownTmdbIds() };
+    if (knownTmdb.set.has(`${candidate.type}:${candidate.tmdb_id}`)) return true;
+  }
   const title = normalize(candidate.title);
   for (const item of state.items.values()) {
     if (item.source === candidate.source && item.source_id === String(candidate.source_id)) return true;
@@ -295,6 +314,7 @@ function writeLocal(row) {
  * { candidates, generatedAt, seedsKey } ou null. Jamais d'erreur.
  */
 export async function cachedSuggestions() {
+  const themes = tmdb.isEnabled() ? loadTmdbRows() : null; // les thèmes de mes œuvres : pour classer d'emblée avec eux
   let row = readLocal();
   if (!row) {
     try {
@@ -302,6 +322,7 @@ export async function cachedSuggestions() {
       if (row?.payload?.candidates?.length) writeLocal(row); else row = null;
     } catch (error) { console.warn('[Suggestions] cache illisible :', error.message); row = null; }
   }
+  if (themes) await themes;
   return row ? { candidates: row.payload.candidates, generatedAt: row.generated_at, seedsKey: row.seeds_key } : null;
 }
 
@@ -313,7 +334,8 @@ export async function cachedSuggestions() {
 export async function isCacheFresh(cached, signal) {
   if (!cached) return false;
   await ensureCredits(signal);
-  const seeds = seedsOf(currentProfile(), wikidata.GENRE_IDS);
+  if (tmdb.isEnabled()) await loadTmdbRows();
+  const seeds = seedsFor(currentProfile());
   const age = (Date.now() - new Date(cached.generatedAt).getTime()) / 3600000;
   return age < CACHE_HOURS && cached.seedsKey === seeds.key;
 }
@@ -369,21 +391,33 @@ async function compute() {
   };
   await ensureCredits(signal, (done, total) => step(`Analyse de ta collection… ${done}/${total}`));
   const onStep = step;
+  // Avec TMDB : les thèmes de mes œuvres (les mieux notées d'abord). On attend 6 secondes au plus ; le reste se
+  // termine en arrière-plan et servira au prochain calcul.
+  if (tmdb.isEnabled()) {
+    await loadTmdbRows();
+    if (tmdbActive()) await Promise.race([ensureTmdb((done, total) => step(`Analyse des thèmes de ta collection… ${done}/${total}`)), wait(6000)]);
+  }
   const profile = currentProfile();
-  const seeds = seedsOf(profile, wikidata.GENRE_IDS);
+  const seeds = seedsFor(profile);
 
   onStep('Recherche de films et de séries qui pourraient te plaire…');
   let films = [];
   let series = [];
+  let tmdbList = [];
   let failures = 0;
+  const all = () => mergeCandidates([films, series, tmdbList]);
   const filmsJob = fetchFilms(profile, seeds, signal).catch((error) => {
     if (isAbort(error)) throw error;
     console.warn('[Suggestions] films indisponibles :', error.message);
     return { films: [], failures: 1 };
-  }).then((result) => { films = withDetails(result.films); failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
-  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = withDetails(result.series); failures += result.failures; onUpdate({ candidates: films.concat(series) }); });
-  await Promise.all([filmsJob, seriesJob]);
-  const candidates = films.concat(series);
+  }).then((result) => { films = withDetails(result.films); failures += result.failures; onUpdate({ candidates: all() }); });
+  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = withDetails(result.series); failures += result.failures; onUpdate({ candidates: all() }); });
+  // TMDB (si la clé et la migration sont en place) : œuvres proches, thèmes aimés, mieux notées de mes genres
+  const tmdbJob = (tmdbActive() ? fetchTmdbCandidates(profile, seeds, { signal, defaultGenres: DEFAULT_GENRES }) : Promise.resolve({ candidates: [], failures: 0 }))
+    .catch((error) => { if (isAbort(error)) throw error; console.warn('[Suggestions] TMDB indisponible :', error.message); return { candidates: [], failures: 1 }; })
+    .then((result) => { tmdbList = withDetails(result.candidates); failures += result.failures; if (tmdbList.length) onUpdate({ candidates: all() }); });
+  await Promise.all([filmsJob, seriesJob, tmdbJob]);
+  const candidates = all();
 
   const generatedAt = new Date().toISOString();
   if (candidates.length && state.user?.id === uid) await saveCache(seeds.key, candidates, generatedAt); // (pas si on s'est déconnecté entre-temps)
@@ -412,8 +446,8 @@ export async function saveCache(seedsKey, candidates, generatedAt = new Date().t
  * Les œuvres déjà vues, déjà dans « à voir » ou déjà refusées n'y sont jamais.
  */
 export function rank(candidates, { type = 'all', genre = '' } = {}) {
-  const profile = currentProfile();
   const available = candidates.filter((candidate) => !isExcluded(candidate));
+  const profile = withCorpus(currentProfile(), available); // rareté des thèmes : ma collection + les candidats
   const genres = [...new Set(available.flatMap((candidate) => candidate.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
   const scored = available
     .filter((candidate) => (type === 'all' || candidate.type === type) && (!genre || (candidate.genres || []).includes(genre)))

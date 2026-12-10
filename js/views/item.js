@@ -28,6 +28,7 @@ import { refreshItem, applyFresh, isStale } from '../refresh.js';
 import { addToListButton } from './lists.js';
 import { friendsRatingsBlock } from './friends.js';
 import { rateHint } from './ratehint.js';
+import { whereBlock } from '../watch.js';
 
 export function renderItem(root, { source, id, focusRating = false }) {
   const controller = new AbortController();
@@ -165,6 +166,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
           facts.length ? h('p', { class: 'item__facts' }, facts.join(' · ')) : null,
           item.genres?.length ? h('ul', { class: 'chips' }, item.genres.map((g) => h('li', { class: 'chip' }, g))) : null,
           h('div', { class: 'item__actions' }, watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : [])),
+          whereBlock(item, { signal: drawing.signal }), // « Où regarder en France » (rien sans clé TMDB)
           h('section', { class: 'item__summary' },
             h('h2', { class: 'sr-only' }, 'Résumé'),
             mainSummary(item, loading)))),

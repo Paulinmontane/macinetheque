@@ -34,3 +34,10 @@ export const VAPID_PUBLIC_KEY = '';
 // Protection → Captcha, fournisseur « Turnstile »). Voir le README, partie 5.5.
 // Laisse vide ('') pour ne pas utiliser de captcha.
 export const TURNSTILE_SITE_KEY = '0x4AAAAAAGew2PTh8ywKwIFE';
+
+// TMDB (The Movie Database) : thèmes des films et séries, note du public, et « où regarder » (Netflix, Prime…).
+// C'est la clé d'API « v3 » (32 caractères, lettres et chiffres), gratuite pour un usage personnel :
+// elle est faite pour être visible dans le code d'un site (lecture seule, révocable sur themoviedb.org).
+// Voir le README, partie « TMDB ». Laisse vide ('') : le site marche comme avant, sans thèmes ni « où regarder ».
+// ⛔ Ne mets PAS ici le long « jeton d'accès en lecture » (celui qui commence par eyJ…).
+export const TMDB_API_KEY = '';

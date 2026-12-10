@@ -11,6 +11,7 @@ import { logo } from '../ui/logo.js';
 import { privacyPanel } from './friends.js';
 import { goalSection, autoRefreshSection } from './extras-settings.js';
 import { notifySettingsSection } from './notify-settings.js';
+import { subscriptionsSection, aboutSection } from './watch-settings.js';
 
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 let saveTimer = null;
@@ -142,7 +143,9 @@ export function renderSettings(root) {
     privacyPanel(), // « Amis et confidentialité » (V4)
     goalSection(), // « Objectif de l'année » (V4)
     notifySettingsSection(), // « Notifications » (V5 : par type, heures calmes, résumé ; repli V4 sans migration)
-    autoRefreshSection()); // « Actualisation automatique » (V5)
+    autoRefreshSection(), // « Actualisation automatique » (V5)
+    ...[subscriptionsSection()].filter(Boolean), // « Mes abonnements » (V6 : seulement avec une clé TMDB)
+    aboutSection()); // « À propos et sources » (V6 : mentions TMDB / JustWatch)
   paint();
   return () => {};
 }

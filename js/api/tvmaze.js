@@ -61,6 +61,12 @@ export async function idFromImdb(imdbId, signal) {
   return String(show.id);
 }
 
+/** Identifiant TVMaze d'une série à partir d'un identifiant externe (`kind` : 'imdb' ou 'thetvdb'), ou null. */
+export async function lookupShowId(kind, value, signal) {
+  const show = await fetchJson(`${BASE}/lookup/shows?${kind}=${encodeURIComponent(value)}`, { signal });
+  return show?.id ? String(show.id) : null;
+}
+
 /** Épisode TVMaze → format du site (l'identifiant TVMaze sert aux numérotations alternatives). */
 function mapEpisode(ep, fallbackRuntime) {
   return {

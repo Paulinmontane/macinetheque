@@ -62,3 +62,74 @@
   .explain__row { grid-template-columns: 78px 1fr 36px; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .undo-bar { transition: none; } }
+
+/* ============================================================================
+   V6 mission 3 — TMDB : rangées d'affiches, écran « Choisis 5 films », où regarder, abonnements, À propos
+   ============================================================================ */
+.reco__theme { color: var(--accent-text); font-weight: 600; }
+
+/* rangées d'affiches (au-dessus de la liste) */
+.reco-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; margin: 4px 0 26px; } /* minmax(0, …) : une rangée ne doit jamais élargir la page */
+.reco-row { min-width: 0; }
+.reco-rows:empty { display: none; }
+.reco-row__title { font-size: 1.02rem; font-weight: 700; color: var(--title); margin: 0 0 4px; }
+.reco-row__sub { margin: 0 0 8px; color: var(--muted); font-size: 0.84rem; }
+.reco-row__scroll { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 10px; margin: 0 calc(var(--gutter) * -1); padding-inline: var(--gutter); scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.reco-tile { flex: none; width: 118px; display: grid; gap: 4px; align-content: start; scroll-snap-align: start; color: var(--text); text-decoration: none; }
+.reco-tile .poster { width: 118px; }
+.reco-tile__title { color: var(--title); font-size: 0.84rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.reco-tile__meta { color: var(--faint); font-size: 0.74rem; }
+.reco-tile:hover .poster { box-shadow: 0 8px 24px var(--shadow-color); }
+.reco-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius); }
+@media (min-width: 700px) { .reco-tile, .reco-tile .poster { width: 138px; } }
+
+/* écran de départ « Choisis 5 films ou séries que tu adores » */
+.reco-start:empty { display: none; }
+.start { display: grid; gap: 12px; margin-bottom: 22px; }
+.start__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.start__head .link { flex: none; }
+.start__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.start__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.start__tile { position: relative; display: grid; gap: 4px; align-content: start; padding: 0; border: 2px solid transparent; border-radius: calc(var(--radius) + 2px); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.start__tile.skeleton { aspect-ratio: 2 / 3; }
+.start__tile[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.start__tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.start__check { position: absolute; top: 6px; right: 6px; display: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.start__tile[aria-pressed="true"] .start__check { display: grid; }
+.start__title { padding: 0 4px 4px; font-size: 0.78rem; font-weight: 600; color: var(--title); line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.start__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.start__count { color: var(--muted); font-size: 0.86rem; font-weight: 600; }
+
+/* où regarder (fiche d'une œuvre) */
+.where { display: grid; gap: 8px; margin: 14px 0 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.where__title { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--title); }
+.where__body { display: grid; gap: 10px; }
+.where__group { display: grid; gap: 6px; }
+.where__label { color: var(--muted); font-size: 0.76rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.where__logos { display: flex; flex-wrap: wrap; gap: 8px; }
+.where__logo { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; background: var(--surface-2); border: 2px solid transparent; }
+.where__logo.is-mine { border-color: var(--accent); }
+.where__name { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.8rem; color: var(--text); }
+.where__unknown { margin: 0; color: var(--muted); font-size: 0.88rem; }
+.where__foot { margin: 0; font-size: 0.74rem; }
+.where__foot a { color: var(--accent-text); }
+
+/* pastille « où regarder » d'une carte de la liste À voir */
+.card__where { min-height: 0; }
+.card__where:empty { display: none; }
+.where__badge { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.where__badge .where__logo { width: 24px; height: 24px; border-radius: 6px; border-width: 2px; }
+.where__more, .where__free { color: var(--muted); font-size: 0.74rem; font-weight: 700; }
+.watch-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 14px; font-size: 0.86rem; }
+.watch-filter a { color: var(--accent-text); }
+
+/* Réglages : mes abonnements, à propos */
+.subs__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.subs__item { display: grid; justify-items: center; gap: 6px; padding: 10px 6px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.subs__item:hover { border-color: var(--line-strong); }
+.subs__item[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.subs__item .where__logo { width: 44px; height: 44px; }
+.subs__name { font-size: 0.72rem; font-weight: 600; text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
+.about__tmdb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 10px; }
+.about__logo { display: block; width: 110px; height: auto; } /* le logo de TMDB reste plus discret que celui du site */
+.about__text { margin: 0 0 8px; font-size: 0.86rem; text-wrap: pretty; }

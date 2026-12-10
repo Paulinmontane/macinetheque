@@ -35,6 +35,10 @@ export const state = {
   // Migration V6 (supabase/migration_v6_suggestions.sql) : types de refus (« pas mon genre », « plus comme ça »…),
   // amis v2. Sans elle, « Pour toi » garde le comportement d'avant (un seul bouton « Pas intéressé »).
   v6: false,
+  // Migration V6 « TMDB » (supabase/migration_v6_tmdb.sql : table item_tmdb = thèmes et note publique des œuvres).
+  // null = pas encore testé (la table n'est lue que par « Pour toi »), true / false ensuite.
+  tmdb: null,
+  tmdbRows: new Map(), // id de l'œuvre → { tmdb_id, keywords, rating_public, votes_public, checked_at }
   goals: [], // mes objectifs (table goals)
   notifyPrefs: null, // mes réglages de notifications (table notification_prefs), null = valeurs par défaut
   isAdmin: false,
@@ -78,9 +82,9 @@ export function subscribe(fn) { listeners.add(fn); return () => listeners.delete
 function emit() { state.rev += 1; for (const fn of listeners) fn(); }
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
-function check({ data, error }) {
+function check({ data, error }, quiet = false) {
   if (error) {
-    console.error('[Supabase]', error);
+    if (!quiet) console.error('[Supabase]', error); // (quiet : une table facultative absente n'est pas une erreur à signaler)
     // limite anti-abus de la base (audit de sécurité) : message lisible
     if (error.message === 'limite_atteinte') throw new Error(error.hint || 'Limite atteinte : réessaie plus tard.');
     throw new Error(error.message || 'Erreur de base de données');
@@ -96,12 +100,12 @@ function check({ data, error }) {
  */
 const PAGE_SIZE = 1000;
 const sizeKey = (table) => `macinetheque:taille:${state.user?.id}:${table}`;
-async function fetchAll(table, orderColumn) {
+async function fetchAll(table, orderColumn, { quiet = false } = {}) {
   let guess = 0;
   try { guess = Number(localStorage.getItem(sizeKey(table))) || 0; } catch { /* stockage indisponible */ }
   const read = (page, withCount) => sb.from(table).select('*', withCount ? { count: 'exact' } : undefined).order(orderColumn).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
   const firstRound = await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.ceil(guess / PAGE_SIZE), 40)) }, (_, page) => read(page, page === 0)));
-  const pages = firstRound.map((result) => check(result));
+  const pages = firstRound.map((result) => check(result, quiet));
   const total = firstRound[0].count ?? pages[0].length;
   const missing = Math.ceil(total / PAGE_SIZE) - pages.length; // la table a grossi depuis la dernière lecture : les pages en plus
   if (missing > 0) pages.push(...(await Promise.all(Array.from({ length: missing }, (_, i) => read(pages.length + i, false)))).map((result) => check(result)));
@@ -224,6 +228,9 @@ export function reset() {
   state.v5 = false;
   state.social = false;
   state.v6 = false;
+  state.tmdb = null;
+  state.tmdbRows = new Map();
+  tmdbLoading = null;
   state.goals = [];
   state.notifyPrefs = null;
   state.dataVersion = null;
@@ -409,6 +416,51 @@ export const updateItem = serial(async (id, patch) => {
   state.items.set(saved.id, saved);
   emit();
   return saved;
+});
+
+// ---------------------------------------------------------------------------
+//  V6 « TMDB » : thèmes (mots-clés) et note publique de chaque œuvre (table item_tmdb)
+//  Lue seulement quand on en a besoin (« Pour toi »), pas au démarrage du site.
+//  Sans la migration (supabase/migration_v6_tmdb.sql), state.tmdb vaut false : le site
+//  garde alors le moteur sans thèmes, rien ne casse.
+// ---------------------------------------------------------------------------
+let tmdbLoading = null;
+
+/** Lit la table item_tmdb une fois par visite. Renvoie state.tmdbRows (vide si la migration manque). */
+export function loadTmdbRows() {
+  if (!state.user) return Promise.resolve(state.tmdbRows);
+  if (!tmdbLoading) {
+    const uid = state.user.id;
+    tmdbLoading = fetchAll('item_tmdb', 'item_id', { quiet: true }).then((rows) => {
+      if (state.user?.id !== uid) return state.tmdbRows;
+      state.tmdb = true;
+      state.tmdbRows = new Map(rows.map((row) => [row.item_id, row]));
+      return state.tmdbRows;
+    }).catch((error) => {
+      // table absente (migration pas collée) : on s'en souvient (et on ne redemande plus) ; autre erreur (réseau) : on réessaiera
+      if (/item_tmdb|relation|schema cache|does not exist/i.test(String(error?.message))) state.tmdb = false;
+      else { tmdbLoading = null; console.warn('[TMDB] lecture impossible :', error.message); }
+      return state.tmdbRows;
+    });
+  }
+  return tmdbLoading;
+}
+
+/** Enregistre (ajoute ou met à jour) des lignes item_tmdb : [{ item_id, tmdb_id, keywords, rating_public, votes_public }]. */
+export const saveTmdbRows = serial(async (rows) => {
+  if (!rows.length || state.tmdb === false || !state.user) return;
+  const now = new Date().toISOString();
+  const clean = rows.filter((row) => state.items.has(row.item_id)).map((row) => ({
+    item_id: row.item_id,
+    tmdb_id: row.tmdb_id ?? null,
+    keywords: (row.keywords || []).slice(0, 40),
+    rating_public: row.rating_public ?? null,
+    votes_public: row.votes_public ?? null,
+    checked_at: now,
+  }));
+  if (!clean.length) return;
+  const saved = check(await sb.from('item_tmdb').upsert(clean, { onConflict: 'item_id' }).select());
+  for (const row of saved) state.tmdbRows.set(row.item_id, row);
 });
 
 // ---------------------------------------------------------------------------
@@ -671,6 +723,10 @@ export const dismissSuggestion = serial(async (candidate, kind = 'skip') => {
       actors: candidate.actors || [],
       runtime: candidate.runtime || null,
       poster_url: candidate.thumb_url || candidate.poster_url || null,
+      // avec TMDB : ses thèmes (pour « Plus comme ça »), son identifiant TMDB (pour ne plus la reproposer) et
+      // « start » = choisie dans l'écran « Choisis 5 films » (ce choix compte de moins en moins quand je note)
+      ...(candidate.tmdb_id ? { tmdb_id: candidate.tmdb_id, keywords: (candidate.keywords || []).slice(0, 12) } : {}),
+      ...(candidate.start ? { start: true } : {}),
     },
   };
   if (state.v6) row.kind = DISMISS_KINDS.includes(kind) ? kind : 'skip';
