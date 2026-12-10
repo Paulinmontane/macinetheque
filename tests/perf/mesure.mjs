@@ -139,11 +139,18 @@ await page.addInitScript(() => {
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__paint.lcp = e.startTime; }).observe({ type: 'largest-contentful-paint', buffered: true }); } catch { /* */ }
   /** Attend que la page soit « prête » puis « stable ». start() lance l'action (navigation, clic…). */
   // moment où le site est utilisable après un chargement de page (barre du haut + page affichée, sans rond qui tourne)
+  // « occupé » = un rond qui tourne VISIBLE (un rond caché ne compte pas ; la recherche des acteurs, qui continue en
+  // arrière-plan sous les chiffres de la page Stats, non plus : la page est déjà utilisable)
+  window.__busy = (v) => {
+    const on = [...v.querySelectorAll('.spinner, .skeleton, [aria-busy="true"]')].filter((e) => !e.closest('[hidden], .stats-progress, .panel__empty') && e.getClientRects().length > 0);
+    if (on.length) window.__busyWho = on.slice(0, 2).map((e) => (e.parentElement?.className || '') + ' « ' + (e.parentElement?.textContent || '').slice(0, 50) + ' »').join(' | ');
+    return on.length > 0;
+  };
   window.__boot = null;
   const bootCheck = () => {
     if (window.__boot !== null) return;
     const v = document.querySelector('#view');
-    if (document.querySelector('.topbar') && v && v.getElementsByTagName('*').length >= 10 && !v.querySelector('.spinner, .skeleton')) window.__boot = performance.now();
+    if (document.querySelector('.topbar') && v && v.getElementsByTagName('*').length >= 10 && !window.__busy(v)) window.__boot = performance.now();
   };
   document.addEventListener('DOMContentLoaded', () => new MutationObserver(bootCheck).observe(document.documentElement, { subtree: true, childList: true }));
   window.__watch = ({ start, readySel = null, minNodes = 10, quiet = 500, timeout = 60000, root = '#view' }) => new Promise((resolve) => {
@@ -153,16 +160,17 @@ await page.addInitScript(() => {
     const check = () => {
       if (ready !== null || mutations === 0) return; // « prêt » : après que la page a commencé à changer
       const v = view();
-      if (readySel ? v.querySelector(readySel) : (v.getElementsByTagName('*').length >= minNodes && !v.querySelector('.spinner, .skeleton, [aria-busy="true"]'))) ready = performance.now() - t0;
+      if (readySel ? v.querySelector(readySel) : (v.getElementsByTagName('*').length >= minNodes && !window.__busy(v))) ready = performance.now() - t0;
     };
     const mo = new MutationObserver(() => { last = performance.now(); mutations += 1; check(); });
     mo.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'src', 'style'] });
+    const now_ = () => performance.now();
     const done = () => {
       mo.disconnect();
       const tasks = window.__long.slice(long0).filter(([s]) => s >= t0);
       const view2 = view();
       resolve({ pret: ready === null ? null : Math.round(ready), stable: Math.round(last - t0 - 0), blocage: Math.round(tasks.reduce((a, [, d]) => a + Math.max(0, d - 50), 0)), plusLongue: Math.round(Math.max(0, ...tasks.map(([, d]) => d))),
-        elements: document.getElementsByTagName('*').length, elementsPage: view2.getElementsByTagName('*').length, mutations });
+        elements: document.getElementsByTagName('*').length, elementsPage: view2.getElementsByTagName('*').length, mutations, ...(now_() - t0 > 3000 && window.__busyWho ? { attendu: window.__busyWho } : {}) });
     };
     const tick = () => {
       check();
@@ -185,7 +193,10 @@ async function record(id, label, group, fn, { always = false } = {}) {
   if (!wanted(id)) { if (always) await fn().catch(() => {}); return null; } // les étapes de connexion se font toujours
   const from = Date.now();
   let res;
+  const prof = process.env.PROFIL_CPU === id; // PROFIL_CPU=<id> : enregistre où le processeur passe son temps pendant ce scénario
+  if (prof) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.start'); }
   try { res = await fn(); } catch (e) { res = { erreur: String(e.message).split('\n')[0] }; }
+  if (prof) { const { profile } = await cdp.send('Profiler.stop'); fs.writeFileSync(`/tmp/cpu-${id}.json`, JSON.stringify(profile)); }
   const row = { id, groupe: group, nom: label, ...res, ...(res?.sansReseau ? {} : summarize(from)) };
   if (process.env.DETAIL) { // liste des requêtes Supabase (chemin → nombre, durée cumulée)
     const d = {};
@@ -193,13 +204,17 @@ async function record(id, label, group, fn, { always = false } = {}) {
     row.detailSupabase = d;
   }
   if (process.env.EXT) { const d = {}; for (const r of reqs.filter((q) => q.t0 >= from && kind(q) === 'externe' && !q.cache)) { const k = r.host + r.path.replace(/\?.*$/, '').replace(/\d{4,}/g, 'N').slice(0, 60); d[k] = (d[k] || 0) + 1; } row.detailExterne = d; console.log(JSON.stringify(d)); }
+  if (process.env.JS) console.log(reqs.filter((q) => q.t0 >= from && !['supabase', 'externe', 'image'].includes(kind(q))).map((q) => `${q.path.replace(/^\/js\//, '')}@${q.t0 - from}+${(q.t1 || Date.now()) - q.t0}${q.cache ? 'c' : ''}`).join(' '));
   results.push(row);
   console.log(`${id.padEnd(22)} ${label.padEnd(46)} prêt ${String(row.pret ?? '-').padStart(6)} ms · stable ${String(row.stable ?? '-').padStart(6)} · blocage ${String(row.blocage ?? '-').padStart(5)} · req ${String(row.requetes ?? '-').padStart(3)} (supabase ${row.supabase ?? '-'}, ext ${row.externes ?? '-'}) · ${Math.round((row.octets || 0) / 1024)} Ko ${row.erreur ? '· ERREUR ' + row.erreur : ''}`);
   return row;
 }
 /** Navigue (changement de #) et mesure. */
 const go = (hash, extra = {}) => page.evaluate(({ hash, extra }) => window.__watch({ ...extra, start: () => { location.hash = hash; } }), { hash, extra });
-async function away() { await page.evaluate(() => { location.hash = '#/reglages'; }); await sleep(700); }
+async function away(...avoid) { // page « de passage » : jamais la page qu'on vient de mesurer ni la suivante (sinon rien ne change à l'écran)
+  const hash = ['#/importer', '#/compte', '#/reglages'].find((h) => !avoid.includes(h));
+  await page.evaluate((h) => { location.hash = h; }, hash); await sleep(700);
+}
 async function login() {
   await page.goto(SITE, { waitUntil: 'commit' });
   await page.waitForSelector('#auth-email', { timeout: 60000 });
@@ -257,9 +272,9 @@ const PAGES = [
 for (const [id, label, hash] of PAGES) {
   if (COMPTE === 'vide' && /^(fiche-serie|fiche-serie-longue|fiche-film|liste|profil-ami|admin)$/.test(id)) continue;
   await record(`${id}`, `${label}, 1re ouverture`, 'Pages', () => go(hash));
-  await away();
+  await away(hash, PAGES[PAGES.findIndex((p) => p[0] === id) + 1]?.[2]);
   await record(`${id}-2`, `${label}, 2e ouverture`, 'Pages (2e fois)', () => go(hash));
-  await away();
+  await away(hash, PAGES[PAGES.findIndex((p) => p[0] === id) + 1]?.[2]);
 }
 
 // ---- 3. Actions
@@ -321,6 +336,12 @@ if (COMPTE === 'plein' && wanted('import-5000')) {
 
 // ---- Sauvegarde
 const out = `/tmp/perf-${ETIQ}-${PROFIL}-${COMPTE}.json`;
-fs.writeFileSync(out, JSON.stringify({ profil: PROFIL, compte: COMPTE, etiquette: ETIQ, date: new Date().toISOString(), reseau: NET, cpu: CPU, elementsApresConnexion: stats.elements, resultats: results }, null, 1));
+let merged = results;
+if (ONLY && fs.existsSync(out)) { // rejeu partiel : on remplace seulement les lignes rejouées dans le fichier existant
+  const old = JSON.parse(fs.readFileSync(out, 'utf8')).resultats;
+  merged = old.map((r) => results.find((n) => n.id === r.id) || r);
+  for (const r of results) if (!merged.some((m) => m.id === r.id)) merged.push(r);
+}
+fs.writeFileSync(out, JSON.stringify({ profil: PROFIL, compte: COMPTE, etiquette: ETIQ, date: new Date().toISOString(), reseau: NET, cpu: CPU, elementsApresConnexion: stats.elements, resultats: merged }, null, 1));
 console.log(`\nRésultats : ${out}`);
 await browser.close();

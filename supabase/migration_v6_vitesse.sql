@@ -1,5 +1,5 @@
 -- ============================================================================
---  MaCinéthèque · V6, mission 2 (vitesse) : « Mes amis ont aimé » beaucoup plus rapide
+--  MaCinéthèque · V6, mission 2 (vitesse) : « Mes amis ont aimé » beaucoup plus rapide + 6 index
 --  À coller une fois dans Supabase (SQL Editor) ; rejouable, sans aucune perte de données.
 --
 --  Pourquoi : avec 1 500 œuvres notées et 12 amis qui partagent leurs notes (test de charge),
@@ -73,5 +73,15 @@ begin
 end $$;
 revoke all on function public.friends_loved() from public, anon;
 grant execute on function public.friends_loved() to authenticated;
+
+-- Index sur la 2e colonne des clés primaires « en paire » (conseils de performance Supabase, « unindexed foreign keys ») :
+-- chercher « toutes les amitiés / blocages / partages où JE suis le destinataire » ne parcourt plus toute la table
+-- (invisible avec quelques comptes, utile quand il y en aura des milliers ; supprimer un compte est aussi plus rapide).
+create index if not exists friendships_addressee_idx on public.friendships (addressee);
+create index if not exists friend_shares_friend_idx on public.friend_shares (friend);
+create index if not exists follows_followee_idx on public.follows (followee);
+create index if not exists blocks_blocked_idx on public.blocks (blocked);
+create index if not exists list_members_user_idx on public.list_members (user_id);
+create index if not exists challenge_members_user_idx on public.challenge_members (user_id);
 
 notify pgrst, 'reload schema';

@@ -309,18 +309,26 @@ function checkPendingPrivacy() { import('./views/privacy.js').then((m) => m.chec
 window.addEventListener('mc:friends', () => setTimeout(() => checkPendingPrivacy(), 400));
 
 /**
- * Pages les plus visitées, chargées en arrière-plan quand le navigateur n'a rien d'autre à faire
- * (une seule à la fois, jamais en mode « économie de données » ni en connexion très lente) :
- * le premier passage sur un onglet est alors instantané.
+ * Toutes les autres pages, préchargées en arrière-plan une fois la collection affichée (sans jamais gêner :
+ * priorité basse, pas en mode « économie de données » ni en connexion très lente). La liste vient de index.html
+ * (générée et vérifiée par tests/unit/modulepreload.test.mjs). Résultat : la première ouverture d'un onglet est
+ * instantanée, au lieu d'attendre le téléchargement de la page (jusqu'à 0,5 s sur un téléphone en 4G lent).
  */
 function prefetchPages() {
   const slow = navigator.connection?.saveData || /(^|-)2g$/.test(navigator.connection?.effectiveType || '');
   if (slow) return;
-  const queue = [() => import('./views/item.js'), () => import('./views/stats.js'), () => import('./views/foryou.js'), () => import('./views/friends.js'),
-    () => import('./views/watchlist.js'), () => import('./views/settings.js'), () => import('./views/results.js'), () => import('./views/profile.js'), () => import('./views/upcoming.js')];
+  let files = [];
+  try { files = JSON.parse(document.getElementById('pages-plus-tard')?.textContent || '[]'); } catch { files = []; }
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
-  const next = () => { const load = queue.shift(); if (load) load().catch(() => {}).finally(() => idle(next, { timeout: 4000 })); };
-  setTimeout(() => idle(next, { timeout: 4000 }), 2500);
+  setTimeout(() => idle(() => {
+    for (const href of files) {
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.href = href;
+      link.setAttribute('fetchpriority', 'low');
+      document.head.append(link);
+    }
+  }, { timeout: 4000 }), 2500);
 }
 
 // erreurs techniques : gardées anonymement pour le tableau de bord admin

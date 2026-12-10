@@ -161,4 +161,6 @@ sql(`
     select '${plein.id}', (array['series','releases','friends','recaps','goals','system'])[1 + g % 6], 'seed-' || g, 'Notification de test ' || g, 'Texte de la notification ' || g, '#/', now() - (g || ' hours')::interval,
            case when g > 20 then now() else null end from generate_series(1, 150) g;
 `);
+// compte « plein » = administrateur (pour mesurer la page d'administration) ; statistiques à jour pour que PostgreSQL choisisse comme en vrai
+sql(`insert into public.admins (user_id, permanent) values ('${plein.id}', true) on conflict do nothing; analyze;`);
 console.log('(les fonctions pg_temp ont disparu avec la session : le script est à rejouer tel quel)');
