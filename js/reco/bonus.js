@@ -28,6 +28,25 @@ export const MOODS = {
 };
 /** « À plusieurs » : les genres qui plaisent au plus grand nombre. */
 const GROUP_GENRES = ['Comédie', 'Action', 'Aventure', 'Animation', 'Super-héros', 'Fantasy', 'Famille', 'Science-fiction'];
+/**
+ * « Seul » : ce qu'on savoure mieux seul (et qu'on n'impose pas aux autres) : les histoires qui demandent
+ * de l'attention ou qui remuent (drame, thriller, horreur, science-fiction…), les documentaires, et les
+ * séries (un épisode, à son rythme). Les films « pour toute la famille » passent après.
+ */
+const SOLO_GENRES = ['Drame', 'Thriller', 'Horreur', 'Épouvante', 'Science-fiction', 'Mystère', 'Policier', 'Documentaire', 'Biographie', 'Histoire', 'Guerre', 'Film noir', 'Suspense'];
+const FAMILY_GENRES = ['Famille', 'Jeunesse', 'Animation'];
+
+/** Combien cette œuvre convient à la compagnie choisie ('seul' | 'groupe' | '') : 0 = pas particulièrement. */
+export function companyFit(candidate, company) {
+  const genres = candidate.genres || [];
+  if (company === 'groupe') return 0.5 * genres.filter((g) => GROUP_GENRES.includes(g)).length + (candidate.type === 'film' ? 0.25 : 0);
+  if (company === 'seul') {
+    const solo = 0.5 * genres.filter((g) => SOLO_GENRES.includes(g)).length + (candidate.type === 'serie' ? 0.5 : 0);
+    const family = genres.length && genres.every((g) => FAMILY_GENRES.includes(g) || GROUP_GENRES.includes(g)) && genres.some((g) => FAMILY_GENRES.includes(g));
+    return Math.max(0, solo - (family ? 0.5 : 0));
+  }
+  return 0;
+}
 
 const lower = (list) => (list || []).map((x) => String(x).toLowerCase());
 
@@ -52,17 +71,17 @@ export function moodFit(candidate, mood) {
  *   short : seulement ce qui dure moins de 1 h 40 (un épisode de série compte)
  *   mood  : 'rire' | 'frissons' | 'reflechir' | 'reconfort' | ''
  *   company : 'seul' | 'groupe' | ''
+ *             seul   : séries et genres « à savourer seul » (drame, thriller, horreur, science-fiction, documentaire…)
+ *             groupe : genres « grand public » et films (une série se regarde rarement d'une traite à plusieurs)
  * Ce qui correspond passe devant (dans l'ordre de mes goûts), le reste suit : rien n'est inventé,
  * seul l'ordre change (le filtre « court » retire ce qui est trop long). Renvoie { list, matched }.
  */
 export function tonightOrder(list, { short = false, mood = '', company = '' } = {}) {
   const kept = short ? list.filter((entry) => fitsShort(entry.candidate)) : list;
-  if (!mood && company !== 'groupe') return { list: kept, matched: kept.length };
+  if (!mood && !company) return { list: kept, matched: kept.length };
   const scored = kept.map((entry, index) => {
     const c = entry.candidate;
-    let fit = mood ? moodFit(c, mood) : 0;
-    // à plusieurs : les genres « grand public » et les films (une série se regarde rarement d'une traite à plusieurs)
-    if (company === 'groupe') fit += 0.5 * (c.genres || []).filter((g) => GROUP_GENRES.includes(g)).length + (c.type === 'film' ? 0.25 : 0);
+    const fit = (mood ? moodFit(c, mood) : 0) + companyFit(c, company);
     return { entry, index, fit };
   });
   // avec une humeur, seules les œuvres de cette humeur comptent comme « trouvées »

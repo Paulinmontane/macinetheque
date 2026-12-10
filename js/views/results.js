@@ -4,7 +4,7 @@
 // ============================================================================
 import { h, isAbort } from '../utils.js';
 import { searchAll, thumbnail } from '../catalog.js';
-import { card, grid, skeletonGrid, emptyState, pageHeader, poster } from '../ui/cards.js';
+import { card, grid, skeletonGrid, emptyState, pageHeader, poster, nearLoader } from '../ui/cards.js';
 import { findItem, getRating, state } from '../store.js';
 import { addToListButton } from './lists.js';
 
@@ -14,6 +14,10 @@ export function renderResults(root, query) {
   const body = h('div', {}, skeletonGrid(8));
   const note = h('p', { class: 'muted', hidden: true });
   root.replaceChildren(pageHeader(`Résultats pour « ${query} »`), note, body);
+  // (après la V6) les cartes déjà dessinées sont gardées d'une source à l'autre (pas d'affiche
+  // redemandée) et les affiches ne sont chargées qu'à l'approche de l'écran
+  const near = nearLoader();
+  const drawn = new Map(); // « source:id|titre|année|affiche » → carte
 
   const show = ({ results, pending, failed }) => {
     if (signal.aborted) return;
@@ -33,13 +37,18 @@ export function renderResults(root, query) {
     body.replaceChildren(grid(results.map((item) => {
       const saved = findItem(item.source, item.source_id);
       const mine = saved && getRating(saved.id)?.rating;
-      const node = card(item, { badge: mine ? `★ ${mine}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · '), action: state.v4 ? addToListButton(item, { compact: true }) : null });
-      if (!item.thumb_url && !item.poster_url) {
-        // film Wikidata : l'affiche arrive de Wikipédia un instant plus tard
-        thumbnail(item, signal).then((url) => {
-          if (url) node.querySelector('.poster')?.replaceWith(poster({ ...item, thumb_url: url }));
-        }).catch(() => {});
+      const key = [item.source, item.source_id, item.title, item.year, item.thumb_url || item.poster_url || '', mine || ''].join('|');
+      if (drawn.has(key)) return drawn.get(key);
+      const node = card(item, { defer: true, badge: mine ? `★ ${mine}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · '), action: state.v4 ? addToListButton(item, { compact: true }) : null });
+      const box = node.querySelector('.poster');
+      if (box?.load) near.watch(box, box.load);
+      else if (!item.thumb_url && !item.poster_url && box) {
+        // film Wikidata : l'affiche vient de Wikipédia, demandée quand la carte approche de l'écran
+        near.watch(box, () => thumbnail(item, signal).then((url) => {
+          if (url && box.isConnected) box.replaceWith(poster({ ...item, thumb_url: url }));
+        }).catch(() => {}));
       }
+      drawn.set(key, node);
       return node;
     })), ...(pending ? [h('p', { class: 'muted results__pending' }, h('span', { class: 'spinner' }), 'Recherche en cours…')] : []));
   };
@@ -53,5 +62,5 @@ export function renderResults(root, query) {
     }));
   });
 
-  return () => controller.abort();
+  return () => { controller.abort(); near.stop(); };
 }

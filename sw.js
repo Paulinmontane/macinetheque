@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v15'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v16'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -44,6 +44,8 @@ const SHELL = [
   'js/api/tmdb.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
   // V6 idées bonus : Ce soir, Explorer (week-end, la suite, pépites, rattrapage), carte des goûts, soirée à deux
   'js/reco/bonus.js', 'js/views/explorer.js', 'js/views/tastemap.js', 'js/views/duo.js',
+  // après la V6 : copie des données sur l'appareil (ouverture instantanée)
+  'js/localdata.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

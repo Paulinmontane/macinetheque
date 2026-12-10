@@ -10,7 +10,7 @@ import { h, icon, toast, formatDate, todayISO, shiftDate, isAbort } from '../uti
 import { state, findItem, ratingsOf, isInWatchlist, addToWatchlist, removeFromWatchlist, subscribe } from '../store.js';
 import { loadItem, thumbnail } from '../catalog.js';
 import { poster, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
-import { upcomingFilms, upcomingPremieres, nextEpisode, releaseDates, kept, keep, isRecent } from '../api/upcoming.js';
+import { upcomingFilms, upcomingPremieres, nextEpisode, showUpdates, releaseDates, kept, keep, isRecent } from '../api/upcoming.js';
 import { onPageRefresh } from '../live.js';
 import { getFilmsFacts, getCredits, upcomingByPeople } from '../api/wikidata.js';
 import { catchUpPeople } from '../reco/bonus.js';
@@ -67,7 +67,7 @@ export function renderUpcoming(root) {
       b.addEventListener('click', () => {
         filter = key;
         for (const other of tabs.children) other.setAttribute('aria-pressed', String(other.dataset.filter === key));
-        draw();
+        drawNow();
       });
       return b;
     }));
@@ -162,7 +162,27 @@ export function renderUpcoming(root) {
   };
 
   // -------------------------------------------------------------- dessin
+  // (après la V6) Les réponses arrivent par dizaines : les redessins sont regroupés, et l'écart entre deux
+  // redessins vaut 4 fois le temps du dernier (de 16 à 400 ms) : la page ne passe jamais plus d'un cinquième
+  // de son temps à se redessiner (sur téléphone, redessiner à chaque réponse la bloquait 2 à 4 s en tout),
+  // et un ordinateur rapide redessine presque aussitôt.
+  let drawTimer = null;
+  let lastDraw = 0;
+  let drawCost = 0;
   function draw() {
+    if (drawTimer) return;
+    const gap = Math.min(400, Math.max(16, drawCost * 4));
+    drawTimer = setTimeout(() => { drawTimer = null; if (!signal.aborted) drawNow(); }, Math.max(0, gap - (performance.now() - lastDraw)));
+  }
+  function drawNow() {
+    clearTimeout(drawTimer);
+    drawTimer = null;
+    const started = performance.now();
+    paint();
+    lastDraw = performance.now();
+    drawCost = lastDraw - started;
+  }
+  function paint() {
     syncs.clear();
     const parts = [];
     // Pour toi
@@ -216,7 +236,8 @@ export function renderUpcoming(root) {
 
   // ---------------------------------------------------------- chargements
   // Durées de validité des copies gardées (en heures)
-  const FRESH = { films: 12, premieres: 6, mine: 6, foryou: 6 };
+  // (après la V6) premières : 12 h (les séries très attendues sont annoncées des semaines à l'avance)
+  const FRESH = { films: 12, premieres: 12, mine: 6, foryou: 6 };
 
   async function loadFilms({ force = false } = {}) {
     data.filmsError = null;
@@ -262,20 +283,27 @@ export function renderUpcoming(root) {
   /**
    * Prochains épisodes de mes séries (commencées ou « à voir ») : seules les
    * séries pas vérifiées depuis 6 h sont redemandées à TVMaze, 4 à la fois.
+   * (après la V6) Avant cela, une seule requête demande à TVMaze quelles séries ont changé
+   * depuis la dernière vérification : les autres gardent leur réponse, sans requête.
    */
   async function loadMine({ force = false } = {}) {
     const started = new Set(state.ratings.filter((r) => r.episode != null).map((r) => r.item_id));
     const shows = [...state.items.values()].filter((it) => it.type === 'serie' && it.source === 'tvmaze' && it.status !== 'abandoned'
       && (started.has(it.id) || state.watchlist.has(it.id))).slice(0, 60);
     const cache = { ...(kept(`mine:${me}`)?.value || {}) };
-    const limit = Date.now() - FRESH.mine * 3600000;
-    const todo = shows.filter((saved) => force || !cache[saved.id] || cache[saved.id].t < limit);
+    const now = Date.now();
+    const limit = now - FRESH.mine * 3600000;
+    const stale = (saved) => force || !cache[saved.id] || cache[saved.id].t < limit;
+    await confirmUnchanged(shows.filter(stale), cache, now, { force });
+    const todo = shows.filter(stale);
     const rebuild = () => {
       data.mine = shows.map((saved) => cache[saved.id]).filter((e) => e?.next).map((e) => ({ show: e.show, next: e.next, mine: true }));
     };
     rebuild();
     let next = 0;
-    let lastDraw = 0;
+    let lastDrawn = 0;
+    // plus de pause entre deux séries : en cas de « trop de demandes » (429), TVMaze conseille
+    // simplement d'attendre un peu et de réessayer (c'est ce que fait nextEpisode)
     const worker = async () => {
       while (next < todo.length && !signal.aborted) {
         const saved = todo[next++];
@@ -284,8 +312,7 @@ export function renderUpcoming(root) {
           cache[saved.id] = { t: Date.now(), show: { ...show, id: saved.id }, next: ep };
         } catch (error) { if (isAbort(error)) return; /* cette série : on garde l'ancienne réponse */ }
         rebuild();
-        if (!signal.aborted && Date.now() - lastDraw > 400) { lastDraw = Date.now(); draw(); }
-        await new Promise((r) => setTimeout(r, 150));
+        if (!signal.aborted && Date.now() - lastDrawn > 400) { lastDrawn = Date.now(); draw(); }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -293,6 +320,32 @@ export function renderUpcoming(root) {
     keep(`mine:${me}`, cache);
     data.mineLoading = false;
     if (!signal.aborted) draw();
+  }
+
+  /**
+   * (après la V6) Copies à revérifier : TVMaze dit en une requête quelles séries ont changé
+   * depuis un jour ou une semaine. Une série qui n'a pas changé depuis sa dernière vérification,
+   * et dont l'épisode annoncé n'est pas encore passé, garde sa réponse (marquée vérifiée maintenant).
+   * En cas d'échec, rien n'est marqué : chaque série est revérifiée comme avant.
+   */
+  async function confirmUnchanged(staleShows, cache, now, { force }) {
+    const today = todayISO();
+    const checkable = staleShows.filter((saved) => {
+      const entry = cache[saved.id];
+      return !force && entry && entry.t > now - 6.5 * 86400000 && (!entry.next || entry.next.date >= today);
+    });
+    if (checkable.length < 2) return; // une ou deux séries : autant les redemander directement
+    try {
+      const since = checkable.every((saved) => cache[saved.id].t > now - 23 * 3600000) ? 'day' : 'week';
+      const updates = await showUpdates(since, signal);
+      for (const saved of checkable) {
+        const changed = Number(updates?.[saved.source_id] || 0) * 1000;
+        if (changed < cache[saved.id].t) cache[saved.id] = { ...cache[saved.id], t: now };
+      }
+    } catch (error) {
+      if (isAbort(error)) return;
+      // TVMaze ne répond pas à cette question : on revérifie série par série
+    }
   }
 
   async function loadPremieres({ force = false } = {}) {
@@ -396,7 +449,7 @@ export function renderUpcoming(root) {
   }
 
   const unsubscribe = subscribe(() => { for (const sync of syncs) sync(); });
-  draw();
+  drawNow();
   loadFilms();
   loadPremieres();
   loadMine();

@@ -109,6 +109,15 @@ if (want(1)) {
   await p.click('#reco-tonight [data-company="groupe"]');
   after = await titles(p);
   check('Ce soir « À plusieurs » : des films grand public (comédie, action, science-fiction) en tête', after.slice(0, 3).every((t) => !/Série|Burning|Old/.test(t)), JSON.stringify(after.slice(0, 5)));
+  // (après la V6) « Seul » : séries et films prenants (drame, thriller, série) devant les comédies familiales
+  const groupOrder = after;
+  await p.click('#reco-tonight [data-company="seul"]');
+  after = await titles(p);
+  const seulNote = await p.locator('.tonight__note').innerText();
+  check('Ce soir « Seul » : la phrase le dit (« à savourer seul »)', /à savourer seul en tête de liste/.test(seulNote), seulNote);
+  check('Ce soir « Seul » : la liste change vraiment (séries, drames, thrillers devant), rien n’est retiré', JSON.stringify(after) !== JSON.stringify(groupOrder) && after.length === groupOrder.length
+    && after.slice(0, 4).some((t) => /^Série (Sombre|Drôle) Test$/.test(t)) && !after.slice(0, 3).includes('Annie Test'), JSON.stringify(after.slice(0, 6)));
+  await p.click('#reco-tonight [data-company="seul"]'); // on enlève le choix
   check('Ce soir : rien d’enregistré dans la base (simple tri à l’écran)', !('tonight' in await prefsOf(u)));
   check('Pour toi : lien « Ma carte des goûts »', await p.locator('a[href="#/gouts"]').count() >= 1);
   check('Ce soir : sans TMDB, pas de filtre plateformes', await p.locator('.reco-bar__mine').count() === 0);
@@ -299,6 +308,12 @@ if (want(5)) {
   check('Prochainement : le prochain film de Villeneuve (année seule : « En 2028 »)', people.some((t) => t.includes('Rama Test') && t.includes('En 2028') && t.includes('Nouveau film de Denis Villeneuve')), JSON.stringify(people));
   check('Prochainement : le prochain film de Bong (date exacte)', people.some((t) => t.includes('Mickey Test') && t.includes('Nouveau film de Bong Test')), JSON.stringify(people));
   check('Prochainement : l’explication du rappel (« À voir » → prévenu le jour de la sortie)', /prévenu le jour de leur sortie/.test(await p.locator('.up-people').innerText()));
+  // (après la V6) le site s'ouvre tout de suite (copie sur l'appareil) : la question « Qu'est-ce que … pourra voir ? »
+  // pour l'ami ajouté plus haut (choix pas encore fait, c'est normal) peut maintenant arriver avant ce clic → « Plus tard »
+  // (une question par ami en attente : Léa et l'ami qui a trop peu de notes)
+  const later = p.locator('.fullsheet.is-visible button', { hasText: 'Plus tard' });
+  await later.first().waitFor({ timeout: 5000 }).catch(() => {});
+  for (let i = 0; i < 5 && await later.count(); i += 1) { await later.first().click().catch(() => {}); await p.waitForTimeout(900); }
   await p.locator('.up-people .up-card', { hasText: 'Mickey Test' }).locator('.up-card__btn').click();
   await p.waitForSelector('.up-people .up-card__btn.btn--active', { timeout: 10000 }).catch(() => {});
   check('Prochainement : « À voir » sur un film à venir (rappel le jour de sa sortie)', await p.locator('.up-people .up-card__btn.btn--active').count() === 1);

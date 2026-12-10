@@ -43,6 +43,35 @@ export function score(candidate, work, wanted = work.title) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * (après la V6) File d'attente : au plus `max` demandes à la fois vers une source.
+ * Une place libérée passe directement à la demande suivante (jamais plus de `max`).
+ */
+function limiter(max) {
+  let active = 0;
+  const waiting = [];
+  const release = () => { const next = waiting.shift(); if (next) next(); else active -= 1; };
+  return async (fn) => {
+    if (active < max) active += 1;
+    else await new Promise((resolve) => waiting.push(resolve));
+    try { return await fn(); } finally { release(); }
+  };
+}
+// L'import cherche 5 œuvres à la fois, mais jamais plus de 2 demandes à TVMaze (sa recherche
+// n'est pas en cache : 20 demandes par 10 s au plus) ni plus de 4 à Wikidata (5 au plus par adresse).
+const tvmazeTurn = limiter(2);
+const wikidataTurn = limiter(4);
+const WORKERS = 5;
+/** Demande à TVMaze ; « trop de demandes » (429) : on patiente puis on réessaie (conseil de TVMaze). */
+async function askTvmaze(fn, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await tvmazeTurn(fn); } catch (error) {
+      if (error?.status === 429 && attempt < 2 && !signal?.aborted) { await wait(1500 * (attempt + 1)); continue; }
+      throw error;
+    }
+  }
+}
 const exact = (c, work) => [c.item.title, ...(c.item.altTitles || [])].some((t) => titleKey(t) === titleKey(work.title)) && c.item.type === work.kind;
 
 /**
@@ -62,7 +91,7 @@ async function decide(work, ranked, signal) {
     let best = null;
     for (const c of twins) {
       if (c.item.source !== 'tvmaze') continue;
-      const show = await tvmaze.getShow(c.item.source_id, signal).catch(() => null); // (titres : la numérotation n'importe pas ici)
+      const show = await askTvmaze(() => tvmaze.getShow(c.item.source_id, signal), signal).catch(() => null); // (titres : la numérotation n'importe pas ici)
       const hits = (show?.seasons || []).flatMap((s) => s.episodes).filter((e) => titles.has(titleKey(e.title))).length;
       if (hits && (!best || hits > best.hits)) best = { item: c.item, hits };
     }
@@ -82,10 +111,10 @@ export async function lookup(title, kind, signal) {
   const ask = (fn) => fn().catch((error) => { if (isAbort(error)) throw error; failed = true; return []; });
   let list = [];
   if (kind !== 'film') {
-    list = await ask(() => tvmaze.searchShows(title, signal));
-    if (!list.some((c) => titleKey(c.title) === titleKey(title))) list = list.concat(await ask(() => wikidata.searchTitles(title, signal)));
+    list = await ask(() => askTvmaze(() => tvmaze.searchShows(title, signal), signal));
+    if (!list.some((c) => titleKey(c.title) === titleKey(title))) list = list.concat(await ask(() => wikidataTurn(() => wikidata.searchTitles(title, signal))));
   } else {
-    list = await ask(() => wikidata.searchTitles(title, signal));
+    list = await ask(() => wikidataTurn(() => wikidata.searchTitles(title, signal)));
   }
   return { list, failed };
 }
@@ -120,7 +149,8 @@ async function candidatesFor(work, signal) {
 }
 
 /**
- * Cherche toutes les œuvres, deux à la fois (Wikidata limite les demandes).
+ * Cherche toutes les œuvres, cinq à la fois (après la V6 ; deux avant), sans dépasser
+ * les limites de TVMaze et de Wikidata (files d'attente ci-dessus).
  *   onProgress(done, total) après chaque œuvre
  * Complète chaque œuvre : candidates (3 propositions max), match, status :
  *   'sure' (titre identique, bon type), 'check' (à vérifier), 'missing' (non reconnue).
@@ -171,6 +201,6 @@ export async function matchAll(works, signal, onProgress = () => {}) {
       onProgress(done, works.length);
     }
   };
-  await Promise.all([worker(), worker()]);
+  await Promise.all(Array.from({ length: WORKERS }, worker));
   return works;
 }

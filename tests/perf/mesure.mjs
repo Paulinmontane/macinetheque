@@ -20,6 +20,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import https from 'node:https';
+import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 const { chromium, devices } = createRequire('/opt/node22/lib/node_modules/')('playwright');
 
@@ -110,7 +111,9 @@ if (!REELLES) {
       const enCache = e.resourceType === 'Image' && imagesVues.has(e.request.url);
       const rep = await askStub(e.request.url, e.request.method, e.request.headers.Accept || e.request.headers.accept);
       if (e.resourceType === 'Image') imagesVues.add(e.request.url);
-      const octets = enCache ? 0 : rep.body.length + 300; // + en-têtes
+      // + en-têtes ; le JSON des vraies sources arrive compressé (gzip) : on compte sa taille compressée
+      const json = /json/.test(rep.headers['content-type'] || '');
+      const octets = enCache ? 0 : (json ? zlib.gzipSync(rep.body).length : rep.body.length) + 300;
       if (enCache) simule.cache.add(e.networkId);
       else {
         const debut = Math.max(Date.now() + NET.latency, tuyau);
@@ -242,6 +245,9 @@ await sleep(400);
 await record('connexion', 'Connexion → collection prête (compte ' + COMPTE + ')', 'Démarrage', () => page.evaluate(() => window.__watch({ root: '#app', readySel: '.topbar ~ .view .toolbar, .topbar ~ .view .empty', quiet: 800, start: () => document.querySelector('button[type=submit]').click() })), { always: true });
 await page.waitForSelector('.topbar', { timeout: 60000 }).catch(() => {});
 const stats = await page.evaluate(() => ({ elements: document.getElementsByTagName('*').length }));
+// on « utilise » le site quelques secondes avant de le fermer : le temps que la copie des données soit
+// gardée sur l'appareil (après la V6 ; sans effet sur une version qui n'en garde pas)
+await sleep(4000);
 
 /** Recharge la page et mesure : du début de la navigation jusqu'au moment où le site est utilisable. */
 async function reloaded() {
@@ -306,6 +312,41 @@ if (COMPTE === 'plein' || true) {
   await go('#/'); await sleep(500);
   await record('barre-recherche', 'Barre de recherche : taper « matrix »', 'Actions', () => page.evaluate(() => window.__watch({ root: '.search', readySel: '.search__item, .search__row, li[role=option]', quiet: 600, timeout: 20000, start: () => { const i = document.querySelector('.search__input'); i.focus(); i.value = 'matrix'; i.dispatchEvent(new Event('input', { bubbles: true })); } })));
   await page.evaluate(() => { const i = document.querySelector('.search__input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); });
+}
+// (après la V6) le geste le plus courant : taper un titre puis Entrée tout de suite → page de résultats complète
+// (toutes les sources ont répondu). Mesuré à la main : la page de résultats n'a pas de « rond » au départ.
+if (wanted('recherche-entree')) {
+  await go('#/'); await sleep(500);
+  await record('recherche-entree', 'Barre puis Entrée : « inception » → tous les résultats', 'Actions', () => page.evaluate(() => new Promise((resolve) => {
+    const t0 = performance.now(); let pret = null; let premiers = null;
+    const i = document.querySelector('.search__input'); i.focus(); i.value = 'inception'; i.dispatchEvent(new Event('input', { bubbles: true }));
+    setTimeout(() => i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 450); // Entrée juste après les suggestions
+    const tick = () => {
+      const page = (document.querySelector('#view .page-title')?.textContent || '').startsWith('Résultats pour') && document.querySelector('#view .card:not(.card--skeleton)');
+      if (page && premiers === null) premiers = Math.round(performance.now() - t0);
+      if (page && !document.querySelector('#view .results__pending')) { pret = Math.round(performance.now() - t0); return resolve({ pret, stable: pret, premiers }); }
+      if (performance.now() - t0 > 30000) return resolve({ pret: null, stable: null, premiers });
+      setTimeout(tick, 30);
+    };
+    tick();
+  })));
+  await page.evaluate(() => { const i = document.querySelector('.search__input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); });
+}
+// (après la V6) Prochainement quand on revient 7 h plus tard : les copies gardées ont vieilli, il faut revérifier
+if (wanted('prochainement-lendemain')) {
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith('macinetheque:prochainement:')) continue;
+      const copy = JSON.parse(localStorage.getItem(key));
+      copy.time -= 7 * 3600000;
+      if (key.includes(':mine:')) for (const entry of Object.values(copy.value || {})) if (entry?.t) entry.t -= 7 * 3600000;
+      localStorage.setItem(key, JSON.stringify(copy));
+    }
+  });
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.reload({ waitUntil: 'commit' }); // mémoire du site vidée, comme une nouvelle visite
+  await page.waitForSelector('.topbar', { timeout: 60000 }); await sleep(2500);
+  await record('prochainement-lendemain', 'Prochainement, 7 h plus tard (copies à revérifier)', 'Pages', () => go('#/prochainement'));
 }
 if (COMPTE === 'plein') {
   // noter un film depuis sa fiche

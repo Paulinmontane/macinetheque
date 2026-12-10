@@ -18,7 +18,9 @@ import { sb } from './supabase.js';
 import { state, syncAll } from './store.js';
 import { h, toast } from './utils.js';
 
-const AUTO_AFTER = 60 * 1000; // retour sur le site : actualiser si plus vieux que 60 s
+// retour sur le site : vérifier s'il y a du nouveau (autre appareil) si la dernière vérification date de plus de 15 s
+// (une toute petite requête : l'empreinte des données ; seules les différences sont ensuite téléchargées)
+const AUTO_AFTER = 15 * 1000;
 const LOCAL_KEY = 'macinetheque:auto-refresh';
 
 let rerender = () => {}; // fourni par app.js : redessine la page affichée à la même position
@@ -87,8 +89,9 @@ export function busy() {
 // ---------------------------------------------------------------------------
 /**
  * Actualise les données.
- *   source : 'auto' (retour sur le site), 'pull' (tirer), 'button' (⟳, Ctrl+R)
- * Renvoie { ok, changed, offline, updated }.
+ *   source : 'auto' (retour sur le site), 'boot' (vérification de la copie de l'appareil à l'ouverture),
+ *            'pull' (tirer), 'button' (⟳, Ctrl+R)
+ * Renvoie { ok, changed, offline, updated, suspended }.
  */
 export function refreshNow({ source = 'auto' } = {}) {
   if (running) return running;
@@ -97,7 +100,7 @@ export function refreshNow({ source = 'auto' } = {}) {
 }
 
 async function run(source) {
-  const manual = source !== 'auto';
+  const manual = source !== 'auto' && source !== 'boot';
   if (!state.user || !state.loaded) return { ok: false };
   if (manual && await applyUpdate()) return { ok: true, updated: true };
   if (!navigator.onLine) {
@@ -106,17 +109,20 @@ async function run(source) {
   }
   bar.hidden = false;
   try {
-    const changed = await syncAll({ force: manual });
-    if (page?.refresh) await Promise.resolve(page.refresh({ force: manual })).catch(() => {});
+    const changed = await syncAll({ force: manual, boot: source === 'boot' });
+    // ouverture : la page vient d'être dessinée avec la copie de l'appareil ; si la base a changé ailleurs, on la
+    // redessine, fiche d'une œuvre comprise (ses étoiles et le bandeau « Tu as vu S01E05 ? » en dépendent)
+    if (source === 'boot') { if (changed) rerender({ evenItem: true }); }
+    else if (page?.refresh) await Promise.resolve(page.refresh({ force: manual })).catch(() => {});
     else if (changed) rerender();
     else if (manual) rerender();
-    showStatus();
+    if (source !== 'boot') showStatus();
     if (manual) toast('À jour');
     return { ok: true, changed };
   } catch (error) {
-    if (/compte_suspendu/.test(error?.message || '')) { window.dispatchEvent(new Event('mc:suspendu')); return { ok: false }; }
+    if (/compte_suspendu/.test(error?.message || '')) { window.dispatchEvent(new Event('mc:suspendu')); return { ok: false, suspended: true }; }
     if (manual) toast(navigator.onLine ? 'Actualisation impossible pour le moment' : 'Pas de connexion', 'error');
-    return { ok: false };
+    return { ok: false, offline: !navigator.onLine };
   } finally {
     bar.hidden = true;
   }
@@ -207,7 +213,7 @@ export function stopLive() {
 let started = false;
 /** À appeler une fois le compte chargé. `redraw` redessine la page à la même position. */
 export function startLive(redraw) {
-  rerender = () => { if (!busy()) redraw(); };
+  rerender = (options) => { if (!busy()) redraw(options); };
   startRealtime();
   if (started) return;
   started = true;

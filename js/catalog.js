@@ -27,6 +27,55 @@ const SOURCES = [
 
 // Résultats déjà obtenus pendant cette visite : « source|recherche » → résultats.
 const searchCache = new Map();
+// (après la V6) Recherches en cours, partagées : « source|recherche » → { promise, controller, users, timer, settled }.
+// Taper un titre puis Entrée ne relance plus les 4 recherches : la page de résultats reprend celles
+// que la barre a déjà lancées (sur un téléphone en 4G, on gagne une à deux secondes).
+const inflight = new Map();
+const HANDOFF_MS = 1500; // délai laissé à la page de résultats pour reprendre une recherche de la barre
+
+/**
+ * Lance (ou rejoint) la recherche d'une source. Chaque appelant a son propre `signal` :
+ * s'il abandonne, la recherche continue pour les autres ; quand plus personne ne l'attend,
+ * elle est annulée tout de suite, ou un peu plus tard si l'appelant a marqué son signal
+ * `handoff` (la barre de recherche qui passe la main à la page de résultats).
+ */
+function sharedSearch(source, q, key, signal) {
+  let entry = inflight.get(key);
+  if (!entry || entry.controller.signal.aborted) {
+    const controller = new AbortController();
+    const fresh = { controller, users: 0, timer: null, settled: false };
+    fresh.promise = source.search(q, controller.signal).then((list) => { searchCache.set(key, list); return list; });
+    fresh.promise.catch(() => {}).finally(() => {
+      fresh.settled = true;
+      clearTimeout(fresh.timer);
+      if (inflight.get(key) === fresh) inflight.delete(key);
+    });
+    inflight.set(key, fresh);
+    entry = fresh;
+  }
+  const current = entry;
+  current.users += 1;
+  clearTimeout(current.timer);
+  return new Promise((resolve, reject) => {
+    let left = false;
+    const leave = (grace) => {
+      if (left) return;
+      left = true;
+      signal?.removeEventListener('abort', onAbort);
+      current.users -= 1;
+      if (current.users > 0 || current.settled) return;
+      if (grace) current.timer = setTimeout(() => { if (current.users <= 0) current.controller.abort(); }, grace);
+      else current.controller.abort();
+    };
+    function onAbort() {
+      leave(signal?.handoff ? HANDOFF_MS : 0);
+      reject(new DOMException('Annulé', 'AbortError'));
+    }
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    current.promise.then((list) => { current.settled = true; leave(0); resolve(list); }, (error) => { current.settled = true; leave(0); reject(error); });
+  });
+}
 // Œuvres déjà vues passer (suggestions, fiches) : « source:id » → œuvre.
 const known = new Map();
 
@@ -169,8 +218,8 @@ export async function searchAll(query, signal, onUpdate = () => {}) {
   await Promise.all(SOURCES.map(async (source) => {
     const key = `${source.name}|${normalize(q)}`;
     try {
-      if (!searchCache.has(key)) searchCache.set(key, await source.search(q, signal));
-      lists.push(searchCache.get(key).map((item) => ({ ...item })));
+      const list = searchCache.get(key) || await sharedSearch(source, q, key, signal);
+      lists.push(list.map((item) => ({ ...item })));
     } catch (error) {
       if (isAbort(error) || signal?.aborted) return;
       console.warn(`[Recherche] ${source.label} indisponible :`, error.message);

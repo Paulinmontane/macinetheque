@@ -212,6 +212,8 @@ export function createSearch() {
         if (open && active >= 0 && results[active]) go(results[active]);
         else if (input.value.trim().length >= MIN_CHARS) {
           const query = input.value.trim();
+          // la page de résultats reprend les recherches déjà lancées pour ce texte (voir catalog.js)
+          if (controller) controller.signal.handoff = true;
           close(false);
           location.hash = `#/recherche/${encodeURIComponent(query)}`;
         }

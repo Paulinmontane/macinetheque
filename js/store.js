@@ -12,12 +12,24 @@ import { setRemoteCache } from './api/translate.js';
 import { todayISO } from './utils.js';
 import { summarizeRatings, finishTransitions } from './stats/core.js';
 import { makeIndex } from './identity.js';
+import { readCopy, writeCopy, clearCopies } from './localdata.js';
+
+/**
+ * (après la V6) Liste des œuvres (id → œuvre) qui compte ses changements : findItem s'en sert
+ * pour garder un index à jour au lieu de parcourir les milliers d'œuvres à chaque appel
+ * (Prochainement, résultats de recherche et suggestions l'appellent des centaines de fois).
+ */
+class ItemMap extends Map {
+  set(key, value) { super.set(key, value); this.changes = (this.changes || 0) + 1; return this; }
+  delete(key) { const done = super.delete(key); this.changes = (this.changes || 0) + 1; return done; }
+  clear() { super.clear(); this.changes = (this.changes || 0) + 1; }
+}
 
 export { summarizeRatings }; // (le calcul est centralisé dans js/stats/core.js)
 
 export const state = {
   user: null,
-  items: new Map(), // id → œuvre enregistrée
+  items: new ItemMap(), // id → œuvre enregistrée
   ratings: [], // toutes les notes / visionnages
   watchlist: new Map(), // id de l'œuvre → date d'ajout
   dismissed: new Map(), // « source:id » → suggestion refusée
@@ -50,6 +62,10 @@ export const state = {
   loaded: false,
   rev: 0, // augmente à chaque changement des données (sert aux calculs mis en mémoire)
   syncedAt: 0, // dernière lecture complète des données dans Supabase (millisecondes)
+  // Données affichées depuis la copie gardée sur l'appareil (js/localdata.js), pas encore comparées à
+  // Supabase : vrai pendant la fraction de seconde de vérification qui suit l'ouverture du site.
+  fromDevice: false,
+  copySavedAt: 0, // date d'enregistrement de cette copie (millisecondes)
 };
 
 // Colonnes de la table « items » qu'on a le droit d'écrire.
@@ -79,7 +95,7 @@ export function seasonsMetaOf(seasons) {
 // ---------------------------------------------------------------------------
 const listeners = new Set();
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-function emit() { state.rev += 1; for (const fn of listeners) fn(); }
+function emit() { state.rev += 1; for (const fn of listeners) fn(); saveCopySoon(); }
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
 function check({ data, error }, quiet = false) {
@@ -113,10 +129,13 @@ async function fetchAll(table, orderColumn, { quiet = false } = {}) {
   return pages.flat();
 }
 
-/** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */
-async function readAll(user) {
-  const [items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6] = await Promise.all([
-    fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'),
+/**
+ * Lit dans Supabase les « petites » données de l'utilisateur (refus, récaps, réglages, profil, badges,
+ * objectifs, notifications), l'empreinte des grosses tables (migration V5), le statut d'administrateur
+ * et les tests des migrations. Tout part en même temps (un seul aller-retour réseau).
+ */
+async function readSmall(user) {
+  const [probe, probe3, probe4, probe5, probeS, probe6, admin] = await Promise.all([
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
       sb.from('items').select('credits_at').limit(1),
@@ -146,15 +165,28 @@ async function readAll(user) {
     ]),
     // … et celles de la V6 (migration_v6_suggestions.sql : type de refus) ?
     sb.from('dismissed_suggestions').select('kind').limit(1),
+    // administrateur nommé (table « admins », migration V4, vérifiée par la base) : en même temps que le reste
+    // (avant : une requête de plus APRÈS tout le reste, soit un aller-retour réseau d'attente en plus)
+    user.app_metadata?.role === 'admin' ? Promise.resolve({ data: { admin: true } }) : sb.rpc('my_admin_status'),
   ]);
-  return { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6 };
+  // Une erreur de RÉSEAU n'est pas une migration manquante : on ne doit surtout pas en conclure que les
+  // tables n'existent pas (les données seraient vidées) ; on s'arrête et on réessaiera plus tard.
+  const results = [...probe, ...probe3, ...probe4, ...probe5, ...probeS, probe6, admin];
+  const offline = results.find((result) => result?.error && /failed to fetch|networkerror|load failed|network request failed|timeout|aborted/i.test(`${result.error.message} ${result.error.details || ''}`));
+  if (offline) throw new Error(`Connexion impossible : ${offline.error.message}`);
+  return { probe, probe3, probe4, probe5, probeS, probe6, admin };
 }
 
-/** Range dans `state` ce que readAll a lu. */
-function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5, probeS, probe6 }) {
-  state.items = new Map(items.map((item) => [item.id, item]));
-  state.ratings = ratings;
-  state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
+/** Lit tout : les trois grosses tables (œuvres, notes, liste à voir) et les petites données. */
+async function readAll(user) {
+  const [items, ratings, watchlist, small] = await Promise.all([
+    fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'), readSmall(user),
+  ]);
+  return { big: { items, ratings, watchlist }, small };
+}
+
+/** Range dans `state` les petites données lues par readSmall. */
+function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, admin }) {
   state.v2 = !probe[0].error && !probe[1].error;
   state.dismissed = new Map((state.v2 ? probe[1].data : []).map((row) => [`${row.source}:${row.source_id}`, row]));
   state.v3 = state.v2 && probe3.every((result) => !result.error);
@@ -162,7 +194,8 @@ function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5,
   state.settings = state.v3 ? probe3[2].data : null;
   state.v4 = state.v3 && probe4.every((result) => !result.error);
   state.profile = state.v4 ? probe4[0].data : null;
-  state.prefs = (state.v4 && probe4[1].data?.prefs) || {};
+  // (mes changements de réglages pas encore enregistrés restent par-dessus la version en ligne)
+  state.prefs = Object.assign({}, (state.v4 && probe4[1].data?.prefs) || {}, ...pendingPrefs);
   state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
   state.v5 = state.v4 && probe5.every((result) => !result.error);
   state.dataVersion = state.v5 ? probe5[1].data : null;
@@ -170,56 +203,302 @@ function apply(user, { items, ratings, watchlist, probe, probe3, probe4, probe5,
   state.goals = state.social ? probeS[0].data || [] : [];
   state.notifyPrefs = state.social ? probeS[1].data : null;
   state.v6 = state.v2 && !probe6.error;
-  state.syncedAt = Date.now();
+  // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer), ou table « admins »
+  state.isAdmin = user.app_metadata?.role === 'admin' || (state.v4 && !admin?.error && !!admin?.data?.admin);
 }
 
-/** Charge toutes les données de l'utilisateur connecté. */
+/** Range dans `state` les trois grosses tables (une table absente de `big` n'a pas changé). */
+function applyBig({ items, ratings, watchlist }) {
+  if (items) state.items = new ItemMap(items.map((item) => [item.id, item]));
+  if (ratings) state.ratings = ratings;
+  if (watchlist) state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
+}
+
+/** Charge toutes les données de l'utilisateur connecté (depuis Supabase). */
 export async function loadAll(user) {
+  const generation = loadGeneration;
   state.user = user;
-  apply(user, await readAll(user));
-  // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer)
-  state.isAdmin = user.app_metadata?.role === 'admin';
-  if (state.v4 && !state.isAdmin) { // table « admins » (vérifiée par la base)
-    const { data: st } = await sb.rpc('my_admin_status');
-    state.isAdmin = !!st?.admin;
-  }
+  const { big, small } = await readAll(user);
+  if (generation !== loadGeneration) return; // déconnecté pendant le chargement
+  applyBig(big);
+  applySmall(user, small);
+  state.syncedAt = Date.now();
+  state.fromDevice = false;
   state.loaded = true;
   emit();
+  saveCopySoon(1500); // la copie sur l'appareil : juste après le premier affichage, au calme, sans le retarder
+}
+
+// ---------------------------------------------------------------------------
+//  Copie des données sur l'appareil (js/localdata.js) : ouverture instantanée
+// ---------------------------------------------------------------------------
+let loadGeneration = 0; // augmente à chaque déconnexion : une lecture lancée pour l'ancien compte est ignorée
+
+/** Ce qui est gardé sur l'appareil : exactement ce que readAll aurait lu. */
+function snapshot() {
+  return {
+    items: [...state.items.values()],
+    ratings: state.ratings,
+    watchlist: [...state.watchlist.entries()],
+    dismissed: [...state.dismissed.values()],
+    recaps: [...state.recaps.values()],
+    badges: [...state.badges.entries()],
+    settings: state.settings, profile: state.profile, prefs: state.prefs, goals: state.goals, notifyPrefs: state.notifyPrefs,
+    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, admin: state.isAdmin },
+    dataVersion: state.dataVersion,
+  };
+}
+
+/** Remet en mémoire une copie lue sur l'appareil (lève une erreur si elle est abîmée). */
+function applyCopy(data) {
+  if (!Array.isArray(data.items) || !Array.isArray(data.ratings) || !Array.isArray(data.watchlist)) throw new Error('copie incomplète');
+  state.items = new ItemMap(data.items.map((item) => [item.id, item]));
+  state.ratings = data.ratings;
+  state.watchlist = new Map(data.watchlist);
+  state.dismissed = new Map((data.dismissed || []).map((row) => [`${row.source}:${row.source_id}`, row]));
+  state.recaps = new Map((data.recaps || []).map((row) => [`${row.kind}:${row.period}`, row]));
+  state.badges = new Map(data.badges || []);
+  state.settings = data.settings ?? null;
+  state.profile = data.profile ?? null;
+  state.prefs = data.prefs || {};
+  state.goals = data.goals || [];
+  state.notifyPrefs = data.notifyPrefs ?? null;
+  const flags = data.flags || {};
+  for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6']) state[key] = !!flags[key];
+  state.isAdmin = !!flags.admin;
+  state.dataVersion = data.dataVersion ?? null;
 }
 
 /**
- * Actualisation silencieuse (retour sur le site, tirer pour actualiser…).
- * Avec la migration V5, on demande d'abord l'« empreinte » des données (une
- * toute petite requête) : si rien n'a changé, on s'arrête là. Sinon (ou sans
- * la migration), on relit tout. `force` relit tout dans tous les cas.
- * Renvoie true si des données ont changé. Lève une erreur sans connexion.
+ * Affiche tout de suite la copie gardée sur cet appareil (si elle existe et appartient à ce compte).
+ * Les données sont alors marquées « à vérifier » (state.fromDevice) : syncAll({ boot: true }) les compare
+ * ensuite à Supabase, et aucune modification ne part avant la fin de cette vérification.
+ * Renvoie true si la copie est affichée.
  */
-export async function syncAll({ force = false } = {}) {
+export async function loadFromDevice(user) {
+  const generation = loadGeneration;
+  const copy = await readCopy(user?.id);
+  if (!copy || generation !== loadGeneration || state.loaded || (state.user && state.user.id !== user.id)) return false;
+  try { applyCopy(copy.data); } catch { reset(); return false; } // copie abîmée : lecture en ligne normale
+  state.user = user;
+  state.fromDevice = true;
+  state.copySavedAt = copy.savedAt || 0;
+  state.syncedAt = 0; // (à vérifier dès que possible)
+  state.loaded = true;
+  emit();
+  return true;
+}
+
+/** Efface les copies de cet appareil (déconnexion : rien ne reste sur un ordinateur partagé). */
+export function forgetDevice() {
+  clearTimeout(saveTimer);
+  return clearCopies();
+}
+
+// Enregistrement de la copie : regroupé (une seule écriture pour plusieurs changements rapprochés),
+// au calme (requestIdleCallback) pour ne jamais ralentir l'écran, et jamais tant que les données
+// affichées n'ont pas été vérifiées auprès de Supabase.
+let saveTimer = null;
+let saveWanted = false;
+function saveCopySoon(delay = 1500) {
+  if (!state.user || !state.loaded || state.fromDevice) return;
+  saveWanted = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 0));
+    idle(saveCopyNow, { timeout: 5000 });
+  }, delay);
+}
+function saveCopyNow() {
+  clearTimeout(saveTimer);
+  if (!saveWanted || !state.user || !state.loaded || state.fromDevice) return;
+  saveWanted = false;
+  writeCopy(state.user.id, snapshot());
+}
+// le site est quitté (onglet fermé, appli mise en arrière-plan) : la copie en attente est écrite tout de suite
+globalThis.addEventListener?.('pagehide', saveCopyNow);
+globalThis.document?.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveCopyNow(); });
+
+// ---------------------------------------------------------------------------
+//  Synchronisation : ne relire que ce qui a changé
+//  L'empreinte de la base (my_data_version, migration V5) donne pour chaque grosse table son nombre de
+//  lignes, sa dernière modification et (notes, liste à voir) la somme de ses identifiants. On calcule la
+//  même chose sur les données en mémoire : si c'est pareil, rien à télécharger. Sinon, seulement les lignes
+//  modifiées depuis la dernière modification connue (avec 2 minutes de marge) ; s'il manque encore quelque
+//  chose (lignes effacées sur un autre appareil), la liste des identifiants, puis les lignes manquantes.
+//  Dernier recours : relecture complète de la table. Résultat garanti identique à une relecture complète.
+// ---------------------------------------------------------------------------
+const MARGIN = 2 * 60 * 1000;
+
+/** Date de la base ramenée à une forme comparable : « 2026-12-10T13:42:49.123456 » (heure UTC, microsecondes). */
+export function stampKey(value) {
+  if (!value) return '';
+  const text = String(value).replace(' ', 'T');
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d(?::?\d\d)?)?$/.exec(text);
+  if (!match) return text;
+  const utc = !match[3] || match[3] === 'Z' || /^\+00(?::?00)?$/.test(match[3]);
+  const base = utc ? match[1] : new Date(`${match[1]}${match[3].length === 3 ? `${match[3]}:00` : match[3]}`).toISOString().slice(0, 19);
+  return `${base}.${(match[2] || '').padEnd(6, '0').slice(0, 6)}`;
+}
+const latest = (rows, column) => rows.reduce((max, row) => { const key = stampKey(row[column]); return key > max ? key : max; }, '');
+const total = (values) => values.reduce((sum, value) => sum + (Number(value) || 0), 0);
+
+/** Empreinte des données en mémoire, au même format que my_data_version (dates comparables). */
+export function localVersion() {
+  const items = [...state.items.values()];
+  const watch = [...state.watchlist.entries()];
+  return {
+    items: [items.length, latest(items, 'updated_at')],
+    ratings: [state.ratings.length, latest(state.ratings, 'updated_at'), total(state.ratings.map((row) => row.id))],
+    watchlist: [watch.length, watch.reduce((max, [, at]) => (stampKey(at) > max ? stampKey(at) : max), ''), total(watch.map(([id]) => id))],
+  };
+}
+/** Même empreinte pour une table ? (local : calculé par localVersion ; server : réponse de my_data_version) */
+export function sameTable(local, server) {
+  if (!Array.isArray(local) || !Array.isArray(server)) return false;
+  return Number(local[0]) === Number(server[0]) && local[1] === stampKey(server[1])
+    && (local.length < 3 || Number(local[2]) === Number(server[2] ?? 0));
+}
+
+/** Lignes d'une table modifiées depuis `since` (date ISO), par paquets de 1 000. */
+async function readSince(table, since) {
+  const rows = [];
+  for (let page = 0; ; page += 1) {
+    const part = check(await sb.from(table).select('*').gte('updated_at', since).order('id').range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1));
+    rows.push(...part);
+    if (part.length < PAGE_SIZE) return rows;
+  }
+}
+
+/** Tous les identifiants d'une table (paquets lus en parallèle, comme fetchAll). */
+async function readIds(table, count) {
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const read = (page) => sb.from(table).select('id').order('id').range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1).then((r) => check(r));
+  const parts = await Promise.all(Array.from({ length: pages }, (_, page) => read(page)));
+  while (parts.at(-1).length === PAGE_SIZE) parts.push(await read(parts.length)); // (la table a grossi entre-temps)
+  return parts.flat().map((row) => row.id);
+}
+
+/**
+ * Met une grosse table (items ou ratings) à jour par différence. Renvoie la nouvelle liste de lignes
+ * (triée par identifiant, comme fetchAll) ou null si rien n'a changé.
+ *   rows : lignes en mémoire ; server : empreinte de la base pour cette table
+ */
+async function syncTable(table, rows, server, versionOf) {
+  if (sameTable(versionOf(rows), server)) return null;
+  if (!rows.length || !Number(server?.[0])) return fetchAll(table, 'id'); // rien en mémoire (ou plus rien en ligne) : lecture simple
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const done = () => [...byId.values()].sort((a, b) => a.id - b.id);
+  // 1) les lignes modifiées ou ajoutées depuis la dernière modification connue
+  const since = new Date(Date.parse(`${latest(rows, 'updated_at').slice(0, 23)}Z`) - MARGIN).toISOString();
+  for (const row of await readSince(table, since)) byId.set(row.id, row);
+  if (sameTable(versionOf(done()), server)) return done();
+  // 2) encore une différence : des lignes ont été effacées (ou ajoutées avec une date plus ancienne)
+  const ids = await readIds(table, Number(server[0]));
+  const online = new Set(ids);
+  for (const id of [...byId.keys()]) if (!online.has(id)) byId.delete(id);
+  const missing = ids.filter((id) => !byId.has(id));
+  for (let i = 0; i < missing.length; i += 200) {
+    for (const row of check(await sb.from(table).select('*').in('id', missing.slice(i, i + 200)))) byId.set(row.id, row);
+  }
+  if (sameTable(versionOf(done()), server)) return done();
+  // 3) dernier recours (modification simultanée sur deux appareils…) : relecture complète
+  return fetchAll(table, 'id');
+}
+const itemsVersion = (rows) => [rows.length, latest(rows, 'updated_at')];
+const ratingsVersion = (rows) => [rows.length, latest(rows, 'updated_at'), total(rows.map((row) => row.id))];
+
+/** Les grosses tables, par différence avec l'empreinte `server` (une table inchangée vaut null). */
+async function readDelta(server) {
+  const local = localVersion();
+  const [items, ratings, watchlist] = await Promise.all([
+    syncTable('items', [...state.items.values()], server.items, itemsVersion),
+    syncTable('ratings', state.ratings, server.ratings, ratingsVersion),
+    // liste à voir : petite, et ses lignes ne sont jamais modifiées (ajout / retrait) : relue entière si elle a changé
+    sameTable(local.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at'),
+  ]);
+  return { items, ratings, watchlist };
+}
+
+/** Résumé court des petites données (pour savoir s'il faut redessiner la page après une vérification). */
+function smallSignature() {
+  return JSON.stringify([[...state.dismissed.keys()], [...state.recaps.values()], state.settings, state.profile, state.prefs,
+    [...state.badges.keys()], state.goals, state.notifyPrefs, state.isAdmin, state.v2, state.v3, state.v4, state.v5, state.social, state.v6]);
+}
+
+/**
+ * Actualisation silencieuse (retour sur le site, tirer pour actualiser…), et vérification de la copie
+ * gardée sur l'appareil (boot) :
+ *   - normal : on demande d'abord l'« empreinte » des données (une toute petite requête) ; si elle est
+ *     identique à celle des données en mémoire, on s'arrête là ;
+ *   - boot : petites données relues, grosses tables comparées à l'empreinte (seules les différences sont
+ *     téléchargées) ; les modifications attendent la fin de cette vérification ;
+ *   - force (⟳, tirer pour actualiser) : tout est relu (répare une copie qui aurait dérivé).
+ * Sans la migration V5 (pas d'empreinte) : tout est relu. Renvoie true si des données ont changé.
+ * Lève une erreur sans connexion.
+ */
+export function syncAll({ force = false, boot = false } = {}) {
+  const run = syncNow({ force, boot });
+  if (boot || state.fromDevice) holdWrites(run);
+  return run;
+}
+async function syncNow({ force, boot }) {
   if (!state.user || !state.loaded) return false;
-  if (state.v5 && !force) {
+  const user = state.user;
+  const generation = loadGeneration;
+  if (state.v5 && !force && !boot && !state.fromDevice) {
     const { data, error } = await sb.rpc('my_data_version');
     if (error) throw new Error(error.message);
-    if (JSON.stringify(data) === JSON.stringify(state.dataVersion)) { state.syncedAt = Date.now(); return false; }
+    const local = localVersion();
+    if (data && ['items', 'ratings', 'watchlist'].every((table) => sameTable(local[table], data[table]))) { state.dataVersion = data; state.syncedAt = Date.now(); return false; }
   }
   const before = signature();
-  const fresh = await readAll(state.user);
-  apply(state.user, fresh);
-  const changed = force || signature() !== before;
+  const beforeSmall = smallSignature();
+  let big;
+  let small;
+  if (force) ({ big, small } = await readAll(user));
+  else {
+    small = await readSmall(user);
+    const server = small.probe5?.[1]?.data;
+    const deltaReady = !small.probe5.some((result) => result.error) && server?.items && server?.ratings && server?.watchlist;
+    big = deltaReady ? await readDelta(server) : (await readAll(user)).big;
+  }
+  if (generation !== loadGeneration || state.user?.id !== user.id) return false; // déconnecté entre-temps
+  applyBig(big);
+  applySmall(user, small);
+  const wasFromDevice = state.fromDevice;
+  state.fromDevice = false;
+  state.syncedAt = Date.now();
+  const changed = force || signature() !== before || smallSignature() !== beforeSmall;
   if (changed) emit();
+  if (changed || wasFromDevice) saveCopySoon();
   return changed;
+}
+
+/**
+ * Les écritures (file d'attente « serial ») attendent la fin de `promise` (10 s au plus) :
+ * pendant la vérification de la copie de l'appareil, rien ne part d'après des données peut-être anciennes.
+ */
+function holdWrites(promise) {
+  const limit = new Promise((resolve) => setTimeout(resolve, 10000));
+  queue = queue.then(() => Promise.race([promise.catch(() => {}), limit]));
 }
 
 /** Résumé court des données en mémoire (nombre de lignes, dernières modifications). */
 function signature() {
-  const latest = (rows) => rows.reduce((max, row) => (String(row.updated_at || row.added_at || '') > max ? String(row.updated_at || row.added_at || '') : max), '');
-  return [state.items.size, latest([...state.items.values()]), state.ratings.length, latest(state.ratings), state.watchlist.size, [...state.watchlist.values()].sort().at(-1) || ''].join('|');
+  const last = (rows) => rows.reduce((max, row) => (String(row.updated_at || row.added_at || '') > max ? String(row.updated_at || row.added_at || '') : max), '');
+  return [state.items.size, last([...state.items.values()]), state.ratings.length, last(state.ratings), total(state.ratings.map((row) => row.id)),
+    state.watchlist.size, [...state.watchlist.values()].sort().at(-1) || '', total([...state.watchlist.keys()])].join('|');
 }
 
 /** Oublie tout (à la déconnexion). */
 export function reset() {
+  loadGeneration += 1;
+  clearTimeout(saveTimer);
+  saveWanted = false;
   state.user = null;
   pendingPrefs.length = 0; // (changements de réglages du compte précédent : jamais mêlés à ceux du suivant)
-  state.items = new Map();
+  state.items = new ItemMap();
   state.ratings = [];
   state.watchlist = new Map();
   state.dismissed = new Map();
@@ -237,13 +516,42 @@ export function reset() {
   state.dataVersion = null;
   state.recaps = new Map();
   state.settings = null;
+  state.profile = null;
+  state.prefs = {};
+  state.badges = new Map();
+  state.isAdmin = false;
+  state.fromDevice = false;
   state.loaded = false;
 }
 
 // ---------------------------------------------------------------------------
 //  Lecture (en mémoire)
 // ---------------------------------------------------------------------------
+let itemsIndexed = null; // liste des œuvres indexée, et son nombre de changements à ce moment-là
+let itemsChanges = -1;
+let bySource = new Map(); // « source|identifiant » → œuvre
+let byWikidata = new Map(); // identifiant Wikidata → œuvre (film enregistré depuis iTunes, par exemple)
+/** Met l'index à jour si la liste a changé ; faux si la liste ne sait pas compter ses changements. */
+function indexItems() {
+  const items = state.items;
+  if (!(items instanceof ItemMap)) return false;
+  if (itemsIndexed === items && itemsChanges === (items.changes || 0)) return true;
+  bySource = new Map();
+  byWikidata = new Map();
+  for (const item of items.values()) {
+    const key = `${item.source}|${item.source_id}`;
+    if (!bySource.has(key)) bySource.set(key, item); // la première trouvée, comme le parcours ci-dessous
+    if (item.wikidata_id && !byWikidata.has(String(item.wikidata_id))) byWikidata.set(String(item.wikidata_id), item);
+  }
+  itemsIndexed = items;
+  itemsChanges = items.changes || 0;
+  return true;
+}
+
 export function findItem(source, sourceId) {
+  if (indexItems()) {
+    return bySource.get(`${source}|${String(sourceId)}`) || (source === 'wikidata' ? byWikidata.get(String(sourceId)) : null) || null;
+  }
   for (const item of state.items.values()) {
     if (item.source === source && item.source_id === String(sourceId)) return item;
   }
