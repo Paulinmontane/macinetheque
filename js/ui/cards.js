@@ -23,7 +23,7 @@ export function typeLabel(item) {
 // vignette, on prend la version moyenne (210 × 295 px, environ 30 Ko).
 const smallPoster = (url) => (url ? url.replace('static.tvmaze.com/uploads/images/original_untouched/', 'static.tvmaze.com/uploads/images/medium_portrait/') : url);
 
-export function poster(item, { size = 'thumb', lazy = true } = {}) {
+export function poster(item, { size = 'thumb', lazy = true, defer = false } = {}) {
   const url = size === 'full' ? (item.poster_url || item.thumb_url) : smallPoster(item.thumb_url || item.poster_url);
   const box = h('div', { class: 'poster' });
   const placeholder = () => {
@@ -32,19 +32,42 @@ export function poster(item, { size = 'thumb', lazy = true } = {}) {
   };
   if (!url) { placeholder(); return box; }
   // `loading` AVANT `src` : sinon le navigateur télécharge l'image tout de suite (même hors de l'écran)
-  const img = h('img', { loading: lazy ? 'lazy' : 'eager', decoding: 'async', alt: `Affiche de ${item.title}`, src: url });
+  // defer (après la V6) : l'image n'est demandée qu'à l'appel de box.load() (voir nearLoader)
+  const img = h('img', { loading: lazy ? 'lazy' : 'eager', decoding: 'async', alt: `Affiche de ${item.title}`, ...(defer ? {} : { src: url }) });
   img.addEventListener('load', () => box.classList.add('is-loaded'));
   img.addEventListener('error', placeholder);
+  if (defer) box.load = () => { if (!img.getAttribute('src')) img.src = url; };
   box.append(img);
   return box;
 }
 
+/**
+ * (après la V6) Charge les affiches seulement quand elles approchent de l'écran (250 px).
+ * Le chargement « paresseux » du navigateur les demande jusqu'à 2 500 px à l'avance : sur un
+ * téléphone en 4G, ces images en trop passaient avant les réponses des sources de recherche.
+ *   const near = nearLoader(); near.watch(élément, () => …); near.stop() en quittant la page
+ */
+export function nearLoader(margin = '250px 0px') {
+  if (typeof IntersectionObserver !== 'function') return { watch: (node, fn) => fn(), stop: () => {} };
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      entry.target.__near?.();
+    }
+  }, { rootMargin: margin });
+  return {
+    watch(node, fn) { node.__near = fn; observer.observe(node); },
+    stop: () => observer.disconnect(),
+  };
+}
+
 /** Carte d'une grille : affiche + (pastille de note) + titre + ligne d'infos. */
-export function card(item, { badge = null, meta = '', action = null } = {}) {
+export function card(item, { badge = null, meta = '', action = null, defer = false } = {}) {
   return h('article', { class: 'card' },
     h('a', { class: 'card__link', href: itemUrl(item), 'aria-label': `${item.title}${item.year ? ` (${item.year})` : ''}` },
       h('div', { class: 'card__poster' },
-        poster(item),
+        poster(item, { defer }),
         badge && h('span', { class: `card__badge${String(badge).startsWith('≈') ? ' card__badge--indicative' : ''}`, title: String(badge).startsWith('≈') ? 'Moyenne indicative (pas de note directe)' : null }, badge),
         h('span', { class: 'card__type' }, typeLabel(item))),
       h('h2', { class: 'card__title' }, item.title),
