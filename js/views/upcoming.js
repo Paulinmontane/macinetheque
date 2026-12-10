@@ -409,7 +409,7 @@ export function renderUpcoming(root) {
   function score(candidate, profile) {
     const result = scoreCandidate(candidate, profile);
     const reason = result.reasonKey === 'populaire' ? null
-      : `${result.reason.liked ? `Parce que tu as aimé ${result.reason.liked} · ` : ''}${result.reason.text}`;
+      : `${result.reason.liked?.title ? `Parce que tu as aimé ${result.reason.liked.title} · ` : ''}${result.reason.text}`;
     return { value: result.score - result.parts.popularity, reason };
   }
 
