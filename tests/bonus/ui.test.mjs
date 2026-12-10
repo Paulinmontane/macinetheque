@@ -310,9 +310,10 @@ if (want(5)) {
   check('Prochainement : l’explication du rappel (« À voir » → prévenu le jour de la sortie)', /prévenu le jour de leur sortie/.test(await p.locator('.up-people').innerText()));
   // (après la V6) le site s'ouvre tout de suite (copie sur l'appareil) : la question « Qu'est-ce que … pourra voir ? »
   // pour l'ami ajouté plus haut (choix pas encore fait, c'est normal) peut maintenant arriver avant ce clic → « Plus tard »
-  await p.waitForTimeout(1500);
+  // (une question par ami en attente : Léa et l'ami qui a trop peu de notes)
   const later = p.locator('.fullsheet.is-visible button', { hasText: 'Plus tard' });
-  if (await later.count()) { await later.click(); await p.waitForTimeout(400); }
+  await later.first().waitFor({ timeout: 5000 }).catch(() => {});
+  for (let i = 0; i < 5 && await later.count(); i += 1) { await later.first().click().catch(() => {}); await p.waitForTimeout(900); }
   await p.locator('.up-people .up-card', { hasText: 'Mickey Test' }).locator('.up-card__btn').click();
   await p.waitForSelector('.up-people .up-card__btn.btn--active', { timeout: 10000 }).catch(() => {});
   check('Prochainement : « À voir » sur un film à venir (rappel le jour de sa sortie)', await p.locator('.up-people .up-card__btn.btn--active').count() === 1);

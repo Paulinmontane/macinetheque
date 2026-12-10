@@ -162,18 +162,27 @@ export function renderUpcoming(root) {
   };
 
   // -------------------------------------------------------------- dessin
-  // (après la V6) Les réponses arrivent par dizaines : on redessine au plus toutes les 250 ms
-  // (redessiner à chaque réponse bloquait un téléphone 2 à 4 s en tout).
+  // (après la V6) Les réponses arrivent par dizaines : les redessins sont regroupés, et l'écart entre deux
+  // redessins vaut 4 fois le temps du dernier (de 16 à 400 ms) : la page ne passe jamais plus d'un cinquième
+  // de son temps à se redessiner (sur téléphone, redessiner à chaque réponse la bloquait 2 à 4 s en tout),
+  // et un ordinateur rapide redessine presque aussitôt.
   let drawTimer = null;
   let lastDraw = 0;
+  let drawCost = 0;
   function draw() {
     if (drawTimer) return;
-    drawTimer = setTimeout(() => { drawTimer = null; if (!signal.aborted) drawNow(); }, Math.max(0, 250 - (Date.now() - lastDraw)));
+    const gap = Math.min(400, Math.max(16, drawCost * 4));
+    drawTimer = setTimeout(() => { drawTimer = null; if (!signal.aborted) drawNow(); }, Math.max(0, gap - (performance.now() - lastDraw)));
   }
   function drawNow() {
     clearTimeout(drawTimer);
     drawTimer = null;
-    lastDraw = Date.now();
+    const started = performance.now();
+    paint();
+    lastDraw = performance.now();
+    drawCost = lastDraw - started;
+  }
+  function paint() {
     syncs.clear();
     const parts = [];
     // Pour toi
