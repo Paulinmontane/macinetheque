@@ -328,7 +328,7 @@ function prefetchPages() {
       link.setAttribute('fetchpriority', 'low');
       document.head.append(link);
     }
-  }, { timeout: 4000 }), 2500);
+  }, { timeout: 3000 }), 800);
 }
 
 // erreurs techniques : gardées anonymement pour le tableau de bord admin

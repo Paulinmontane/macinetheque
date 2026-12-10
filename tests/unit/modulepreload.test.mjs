@@ -1,4 +1,4 @@
-// Vérifie que la liste « modulepreload » de index.html est exactement l'ensemble des fichiers
+// Vérifie que la liste de préchargement (#modules-demarrage) de index.html est exactement l'ensemble des fichiers
 // chargés au démarrage (app.js et tout ce qu'il importe directement). Sans ce préchargement, le
 // navigateur découvre les fichiers de proche en proche (un aller-retour réseau par niveau) ;
 // une liste incomplète ralentit le démarrage, une liste en trop télécharge pour rien.
@@ -36,7 +36,7 @@ const LEND = '<!-- pages-plus-tard:fin -->';
 const laterBlock = `${LBEGIN}\n  <script type="application/json" id="pages-plus-tard">${JSON.stringify(laterList)}</script>\n  ${LEND}`;
 const BEGIN = '<!-- modulepreload:début -->';
 const END = '<!-- modulepreload:fin -->';
-const block = `${BEGIN}\n${wanted.map((f) => `  <link rel="modulepreload" href="${f}">`).join('\n')}\n  ${END}`;
+const block = `${BEGIN}\n  <script type="application/json" id="modules-demarrage">${JSON.stringify(wanted)}</script>\n  ${END}`;
 let html = fs.readFileSync(root + 'index.html', 'utf8');
 if (process.argv.includes('--ecrire')) {
   const re = new RegExp(`${BEGIN}[\\s\\S]*?${END}`);
@@ -47,7 +47,9 @@ if (process.argv.includes('--ecrire')) {
   console.log(`${wanted.length} fichiers de démarrage + ${laterList.length} fichiers de pages écrits dans index.html`);
   process.exit(0);
 }
-const listed = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1]).sort();
+const listed = JSON.parse(html.match(/id="modules-demarrage">([^<]*)</)?.[1] || '[]').sort();
+if (/<link rel="modulepreload"/.test(html)) console.log('❌ des <link modulepreload> traînent dans index.html (ils doivent passer par js/preload.js)');
+if (!/<script src="js\/preload.js"><\/script>/.test(html)) console.log('❌ js/preload.js n’est pas appelé par index.html');
 const missing = wanted.filter((f) => !listed.includes(f));
 const extra = listed.filter((f) => !wanted.includes(f));
 console.log(`${wanted.length} fichiers au démarrage, ${listed.length} préchargés`);
@@ -59,6 +61,6 @@ const laterExtra = laterListed.filter((f) => !laterList.includes(f));
 console.log(`${laterList.length} fichiers de pages chargées plus tard, ${laterListed.length} listés`);
 if (laterMissing.length) console.log('❌ pages manquantes :', laterMissing.join(', '));
 if (laterExtra.length) console.log('❌ pages en trop :', laterExtra.join(', '));
-const ok = !missing.length && !extra.length && !laterMissing.length && !laterExtra.length;
+const ok = !missing.length && !extra.length && !laterMissing.length && !laterExtra.length && !/<link rel="modulepreload"/.test(html) && /<script src="js\/preload.js"><\/script>/.test(html);
 console.log(ok ? '✅ liste de préchargement exacte' : '❌ lance : node tests/unit/modulepreload.test.mjs --ecrire');
 process.exit(ok ? 0 : 1);
