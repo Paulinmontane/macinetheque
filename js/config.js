@@ -40,4 +40,4 @@ export const TURNSTILE_SITE_KEY = '0x4AAAAAAGew2PTh8ywKwIFE';
 // elle est faite pour être visible dans le code d'un site (lecture seule, révocable sur themoviedb.org).
 // Voir le README, partie « TMDB ». Laisse vide ('') : le site marche comme avant, sans thèmes ni « où regarder ».
 // ⛔ Ne mets PAS ici le long « jeton d'accès en lecture » (celui qui commence par eyJ…).
-export const TMDB_API_KEY = '';
+export const TMDB_API_KEY = 'f802923228081216f8729403c8aec3db';

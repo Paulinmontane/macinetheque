@@ -204,7 +204,7 @@ if (want(3)) {
   await p.waitForFunction(() => /1 abonnement enregistré/.test(document.querySelector('.subs__grid')?.parentElement?.innerText || ''), null, { timeout: 8000 });
   check('un clic sur Netflix : abonnement enregistré dans mes réglages (prefs.providers)', JSON.stringify((await rest(u, 'user_settings?select=prefs')).data[0]?.prefs?.providers?.map((x) => x.name)) === '["Netflix"]', JSON.stringify((await rest(u, 'user_settings?select=prefs')).data));
   const about = await p.locator('.about').innerText();
-  check('À propos : phrase obligatoire de TMDB, logo TMDB, mention de JustWatch', /This product uses the TMDB API but is not endorsed or certified by TMDB\./.test(about) && (await p.locator('.about__logo').count()) === 1 && /JustWatch/.test(about), about);
+  check('À propos : phrase obligatoire de TMDB, logo TMDB, mention de JustWatch', /This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB\./.test(about) && (await p.locator('.about__logo').count()) === 1 && /JustWatch/.test(about), about);
   check('le logo TMDB s’affiche vraiment (image chargée)', await p.locator('.about__logo').evaluate((img) => img.complete && img.naturalWidth > 0));
 
   await p.goto(`${SITE}#/a-voir`);
