@@ -137,6 +137,7 @@ export function renderForYou(root) {
       h('input', { type: 'checkbox', class: 'switch__input', checked: filters.mine || null, onChange: (event) => { filters.mine = event.target.checked; visible = STEP; redraw(); } }),
       h('span', { class: 'switch__label' }, 'Seulement sur mes plateformes'))
     : null;
+  if (!mineToggle) filters.mine = false; // plus d'interrupteur (abonnements retirés) : le filtre ne doit pas rester actif sans moyen de l'enlever
   const refused = h('a', { class: 'reco-bar__refused', href: '#/refus' });
   const countRefused = () => { refused.textContent = state.dismissed.size ? `Mes refus (${state.dismissed.size})` : 'Mes refus'; };
   countRefused();
@@ -414,8 +415,10 @@ export function renderForYou(root) {
       // le profil vient de changer (nouvelle note, ajout, refus) : on reclasse ce qui reste
       const result = ranked();
       syncChrome(result);
+      drawRows(result); // (une œuvre ajoutée, notée ou refusée quitte aussi les rangées d'affiches)
       shown = shown.filter((k) => k !== key);
-      const next = result.list.find((entry) => !shown.includes(keyOf(entry.candidate)));
+      // la suivante respecte les filtres en cours (« Ce soir… », « Seulement sur mes plateformes »)
+      const next = arranged(result.list).find((entry) => !shown.includes(keyOf(entry.candidate)));
       if (next) {
         const fresh = card(next);
         fresh.classList.add('is-entering');

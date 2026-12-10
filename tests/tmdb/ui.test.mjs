@@ -258,6 +258,18 @@ if (want(5)) {
   check('sans clé : « À voir » sans filtre de plateformes', (await p.locator('.watch-filter').count()) === 0);
   check('aucun texte « null/undefined/NaN », aucune erreur JavaScript', !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));
   await p.context().close();
+  // le long « jeton » (eyJ…) collé à la place de la clé de 32 caractères : TMDB reste éteint (au lieu d'échouer partout)
+  const counts2 = {};
+  const p2 = await page({}, 'jeton', counts2);
+  const warnings = [];
+  p2.on('console', (msg) => { if (msg.type() === 'warning') warnings.push(msg.text()); });
+  await login(p2, u);
+  await p2.goto(`${SITE}#/pour-toi`);
+  await p2.waitForSelector('.reco-bar, .cold, .reco-note, .reco', { timeout: 30000 });
+  await p2.waitForTimeout(1500);
+  check('mauvaise clé (jeton eyJ…) : aucune requête vers TMDB, ni écran de départ, ni rangées', !counts2.total && (await p2.locator('.start').count()) === 0 && (await p2.locator('.reco-row').count()) === 0, JSON.stringify(counts2));
+  check('mauvaise clé : un avertissement clair dans la console', warnings.some((w) => /TMDB_API_KEY/.test(w)), warnings.join(' | '));
+  await p2.context().close();
 }
 
 // =================================================================== 6. iPhone + mode clair

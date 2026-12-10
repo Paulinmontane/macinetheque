@@ -771,8 +771,10 @@ export async function sagasOf(qids, signal) {
         ${LABELS}
       } LIMIT 600`, signal, 20000, { queued: true }).catch((error) => { if (isAbort(error)) throw error; return []; }),
     ]);
-    const size = new Map();
-    for (const row of sagas) size.set(row.saga, (size.get(row.saga) || 0) + 1);
+    // taille d'une saga = nombre de FILMS différents (pas de lignes : chaque film aimé de la saga en ajoute N-1)
+    const members = new Map();
+    for (const row of sagas) { if (!members.has(row.saga)) members.set(row.saga, new Set()); members.get(row.saga).add(row.film).add(row.src); }
+    const size = new Map([...members].map(([saga, films]) => [saga, films.size]));
     return [
       ...direct.map((row) => ({ from: qidOf(row.src), qid: qidOf(row.film), rel: row.rel, saga: null })),
       ...sagas.filter((row) => size.get(row.saga) <= 15 && !/^Q\d+$/.test(row.sagaLabel || ''))
@@ -789,10 +791,15 @@ export async function upcomingByPeople(ids, signal) {
   const people = [...new Set(ids.filter((q) => /^Q\d+$/.test(q)))].sort().slice(0, 16);
   if (!people.length) return [];
   const today = new Date().toISOString().slice(0, 10);
+  const year = today.slice(0, 4);
+  // 1re date de sortie (tous pays) : un film déjà sorti ailleurs (ou en France) n'est pas « à venir » parce qu'il sort plus tard au Japon.
+  // (filtre sur l'année seulement dans la requête : une date « 2027 » seule vaut 2027-01-01 et reste à venir toute l'année)
+  const upcoming = (date) => date >= today || (date.slice(0, 4) === year && date.endsWith('-01-01')) || (date.slice(0, 7) === today.slice(0, 7) && date.endsWith('-01'));
   return remembered(`wikidata:avenir:${today}:${people.join(',')}`, 1, async () => (await sparql(`SELECT ?film ?p ?prop (MIN(?d) AS ?date) WHERE {
     VALUES ?p { ${people.map((q) => `wd:${q}`).join(' ')} } VALUES ?prop { wdt:P57 wdt:P161 }
-    ?film ?prop ?p. ?film wdt:P577 ?d. FILTER(?d >= "${today}T00:00:00Z"^^xsd:dateTime)
+    ?film ?prop ?p. ?film wdt:P577 ?d.
     FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} } }
-  } GROUP BY ?film ?p ?prop`, signal, 20000))
-    .map((row) => ({ qid: qidOf(row.film), person: qidOf(row.p), role: row.prop.endsWith('P57') ? 'realisateur' : 'acteur', date: String(row.date).slice(0, 10) })), { failHours: 2 });
+  } GROUP BY ?film ?p ?prop HAVING (MIN(?d) >= "${year}-01-01T00:00:00Z"^^xsd:dateTime)`, signal, 20000))
+    .map((row) => ({ qid: qidOf(row.film), person: qidOf(row.p), role: row.prop.endsWith('P57') ? 'realisateur' : 'acteur', date: String(row.date).slice(0, 10) }))
+    .filter((row) => upcoming(row.date)), { failHours: 2 });
 }

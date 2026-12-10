@@ -12,6 +12,7 @@ import * as watch from '../watch.js';
 // « Seulement mes abonnements » : gardé tant que l'onglet reste ouvert
 let onlyMine = false;
 let leavePrevious = null; // nettoyage du dessin précédent (la page se redessine après « Retirer »)
+let shownCount = 0; // cartes déjà dessinées : on en redessine autant (après « Retirer », au retour d'une fiche) pour garder la position
 
 export function renderWatchlist(root) {
   leavePrevious?.();
@@ -33,7 +34,7 @@ export function renderWatchlist(root) {
         action: h('button', { class: 'btn btn--primary', type: 'button', onClick: () => document.querySelector('.search__input')?.focus() }, 'Rechercher une œuvre'),
       }));
     leavePrevious = () => controller.abort();
-    return leavePrevious;
+    return leaveLatest;
   }
 
   // ---- où regarder (avec TMDB) : pastille de plateformes sur chaque carte, et filtre « Seulement mes abonnements »
@@ -122,7 +123,7 @@ export function renderWatchlist(root) {
   function drawGrid() {
     drawn?.stop();
     built.clear();
-    drawn = lazyGrid(entries, buildCard);
+    drawn = lazyGrid(entries, buildCard, { startAt: shownCount, onShown: (n) => { shownCount = n; } });
     grid.replaceChildren(...drawn.nodes);
   }
 
@@ -151,11 +152,14 @@ export function renderWatchlist(root) {
     paintHead(`${entries.length} œuvre${entries.length > 1 ? 's' : ''} que tu peux regarder`);
     drawGrid();
   }
-  toggle.addEventListener('click', () => { onlyMine = !onlyMine; apply().catch((error) => { if (!isAbort(error)) console.warn('[À voir] filtre impossible :', error.message); }); });
+  toggle.addEventListener('click', () => { onlyMine = !onlyMine; shownCount = 0; apply().catch((error) => { if (!isAbort(error)) console.warn('[À voir] filtre impossible :', error.message); }); });
 
   paintHead();
   root.replaceChildren(head, ...(filterBar ? [filterBar] : []), note, grid);
   if (onlyMine && mine.length) apply().catch(() => {}); else { onlyMine = false; drawGrid(); }
   leavePrevious = () => { controller.abort(); near?.disconnect(); drawn?.stop(); };
-  return leavePrevious;
+  return leaveLatest;
 }
+
+/** Nettoyage donné au routeur : il garde la fonction du 1er dessin, mais la page a pu se redessiner (« Retirer ») depuis. */
+function leaveLatest() { leavePrevious?.(); leavePrevious = null; }

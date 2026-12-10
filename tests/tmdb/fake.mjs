@@ -115,7 +115,9 @@ export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } 
     await page.route(/\/js\/config\.js(\?.*)?$/, async (route) => {
       // on part du config.js que sert le serveur de test (Supabase local, captcha de test), et on y met la fausse clé
       const response = await route.fetch();
-      const text = (await response.text()).replace(/export const TMDB_API_KEY = '';/, `export const TMDB_API_KEY = '${KEY}';`);
+      // mode « jeton » : le long jeton « eyJ… » collé à la place de la clé (erreur facile) → TMDB doit rester éteint
+      const key = mode === 'jeton' ? 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmYXV4In0.faux-jeton-de-lecture' : KEY;
+      const text = (await response.text()).replace(/export const TMDB_API_KEY = '';/, `export const TMDB_API_KEY = '${key}';`);
       await route.fulfill({ response, body: text });
     });
   }

@@ -14,7 +14,11 @@ import * as config from '../config.js';
 import { fetchJson, normalize, isAbort, countryName } from '../utils.js';
 
 const BASE = 'https://api.themoviedb.org/3';
-const KEY = typeof config.TMDB_API_KEY === 'string' ? config.TMDB_API_KEY.trim() : '';
+const RAW_KEY = typeof config.TMDB_API_KEY === 'string' ? config.TMDB_API_KEY.trim() : '';
+// La clé v3 = 32 caractères (chiffres et lettres a à f). Un autre texte (le long « jeton » eyJ…, une faute de copie)
+// ferait échouer chaque appel : on fait alors comme s'il n'y avait pas de clé, et on le signale dans la console.
+const KEY = /^[0-9a-f]{32}$/i.test(RAW_KEY) ? RAW_KEY : '';
+if (RAW_KEY && !KEY) console.warn('[TMDB] TMDB_API_KEY (js/config.js) n’a pas la forme d’une clé v3 (32 caractères 0-9 a-f) : TMDB reste désactivé.');
 export const REGION = 'FR';
 export const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
 
@@ -113,9 +117,10 @@ const lower = (text) => String(text || '').trim().toLowerCase();
  *           rating, votes, popularity, keywords, directors, actors, imdb_id, wikidata_id, original_language }
  * ou lève une erreur (404 : TMDB ne connaît pas cet identifiant).
  */
-export async function getDetails(type, id, { signal } = {}) {
+export async function getDetails(type, id, { signal, credits = true } = {}) {
   const film = type !== 'serie';
-  const data = await call(`/${film ? 'movie' : 'tv'}/${encodeURIComponent(id)}`, { append_to_response: 'keywords,credits,external_ids' }, { signal });
+  // credits = distribution et équipe (souvent la plus grosse partie de la réponse) : inutiles pour les seuls thèmes
+  const data = await call(`/${film ? 'movie' : 'tv'}/${encodeURIComponent(id)}`, { append_to_response: credits ? 'keywords,credits,external_ids' : 'keywords,external_ids' }, { signal });
   const rawKeywords = film ? data.keywords?.keywords : data.keywords?.results;
   const cast = (data.credits?.cast || []).filter((person) => person.name).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
   const crew = data.credits?.crew || [];

@@ -117,13 +117,15 @@ function showShell() {
 //    #/recherche/<texte>    → résultats
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
-let currentHash = null;
+let shownHash = null; // page réellement affichée (une page encore en chargement n'a pas de position à retenir)
+const readyModules = new Map(); // page → son fichier déjà chargé : redessin immédiat, sans écran vide d'un instant
 let routeToken = 0; // numéro de la navigation en cours (une page chargée en retard ne s'affiche pas si on a déjà changé de page)
 function route({ keepScroll = false } = {}) {
   if (!state.user || !view) return;
   const token = ++routeToken;
   const y = window.scrollY;
-  if (currentHash !== null) scrollMemory.set(currentHash, y);
+  if (shownHash !== null) scrollMemory.set(shownHash, y);
+  shownHash = null;
   leaveView?.();
   leaveView = null;
   pageChanged(); // la nouvelle page dira elle-même comment elle s'actualise
@@ -132,7 +134,6 @@ function route({ keepScroll = false } = {}) {
   const [path, query = ''] = hash.split('?');
   const parts = path.split('/').filter(Boolean).map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
   const page = parts[0] || '';
-  currentHash = location.hash;
 
   // page d'un groupe (Pour toi, Statistiques) : sous-onglets + zone de la page
   let root = view;
@@ -192,6 +193,7 @@ function route({ keepScroll = false } = {}) {
       if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     }
     window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
+    shownHash = here;
   };
   const mount = (module) => {
     if (token !== routeToken) return; // on est déjà passé à une autre page
@@ -200,18 +202,20 @@ function route({ keepScroll = false } = {}) {
     finish();
   };
   if (!target.load) { mount(null); return; }
+  if (readyModules.has(page)) { mount(readyModules.get(page)); return; } // déjà chargée : dessin dans le même instant
   // page déjà chargée : dessin immédiat (au tout prochain instant) ; sinon un petit « Chargement… » si ça traîne
   let mounted = false;
   const waiting = setTimeout(() => {
     if (token === routeToken && !mounted) root.replaceChildren(h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Chargement…'));
   }, 250);
-  target.load().then((module) => { mounted = true; clearTimeout(waiting); mount(module); }).catch((error) => {
+  target.load().then((module) => { mounted = true; clearTimeout(waiting); readyModules.set(page, module); mount(module); }).catch((error) => {
     clearTimeout(waiting);
     if (token !== routeToken) return;
     logError(`Chargement de la page : ${error?.message || error}`);
     root.replaceChildren(h('div', { class: 'empty' }, h('h2', { class: 'empty__title' }, 'Cette page n’a pas pu se charger'),
       h('p', { class: 'empty__text' }, 'Vérifie ta connexion internet puis réessaie.'),
-      h('button', { class: 'btn btn--primary', type: 'button', onClick: () => route({ keepScroll }) }, 'Réessayer')));
+      // (rechargement complet : Safari garde en mémoire un fichier de page qui a échoué, un simple nouvel essai échouerait encore)
+      h('button', { class: 'btn btn--primary', type: 'button', onClick: () => location.reload() }, 'Réessayer')));
   });
 }
 
@@ -255,7 +259,7 @@ async function onSession(session) {
     leaveView?.();
     leaveView = null;
     view = null;
-    currentHash = null;
+    shownHash = null;
     reset();
     signedOut = true;
     if (showPublicList()) return; // lien de liste partagée : lisible sans compte

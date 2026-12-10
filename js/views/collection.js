@@ -153,6 +153,7 @@ export function renderCollection(root, { query = '' } = {}) {
   update(true);
   // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
   onPageRefresh(null, { every: 5 * 60 * 1000 });
+  return () => stopGrid?.(); // page quittée : on arrête de surveiller le défilement (sinon la grille reste en mémoire)
 }
 
 /** Nombre d'œuvres dans la collection (affiché sur la page Compte). */

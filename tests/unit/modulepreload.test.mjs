@@ -10,7 +10,8 @@ const root = new URL('../../', import.meta.url).pathname;
 function deps(file) {
   const src = fs.readFileSync(root + file, 'utf8').replace(/import\(\s*['"][^'"]+['"]\s*\)/g, ''); // import() dynamique = chargé plus tard
   const out = [];
-  for (const m of src.matchAll(/(?:^|\n)\s*(?:import|export)[^'"\n]*?from\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g)) {
+  // (un import peut tenir sur plusieurs lignes : « import {\n a,\n b\n} from '…' »)
+  for (const m of src.matchAll(/(?:^|\n)\s*(?:import|export)[^'";]*?from\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g)) {
     const spec = m[1] || m[2];
     if (spec.startsWith('.')) out.push(path.normalize(path.join(path.dirname(file), spec)));
   }

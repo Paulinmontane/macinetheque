@@ -218,6 +218,7 @@ function signature() {
 /** Oublie tout (à la déconnexion). */
 export function reset() {
   state.user = null;
+  pendingPrefs.length = 0; // (changements de réglages du compte précédent : jamais mêlés à ceux du suivant)
   state.items = new Map();
   state.ratings = [];
   state.watchlist = new Map();
@@ -647,8 +648,11 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
     state.ratings = state.ratings.filter((row) => !ids.has(row.id)).concat(saved);
   }
   // dates à compléter : une requête par date (et non par ligne), 6 à la fois
+  // (deux lignes pour le même épisode déjà vu, sans date : la dernière l'emporte, comme avant)
+  const dateOf = new Map();
+  for (const [current, date] of toDate) dateOf.set(current.id, date);
   const byDate = new Map();
-  for (const [current, date] of toDate) { if (!byDate.has(date)) byDate.set(date, []); byDate.get(date).push(current.id); }
+  for (const [id, date] of dateOf) { if (!byDate.has(date)) byDate.set(date, []); byDate.get(date).push(id); }
   const dateJobs = [...byDate].flatMap(([date, ids]) => { const jobs = []; for (let i = 0; i < ids.length; i += 200) jobs.push([date, ids.slice(i, i + 200)]); return jobs; });
   let nextJob = 0;
   await Promise.all(Array.from({ length: Math.min(6, dateJobs.length) }, async () => {
@@ -663,7 +667,7 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
   if (state.watchlist.has(item.id) && (item.type === 'film' || fresh.some((row) => row.season == null))) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
   afterFinish(item, before);
-  return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: toDate.length };
+  return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: dateOf.size };
 });
 
 export const addToWatchlist = serial(async (itemData) => {
@@ -884,11 +888,50 @@ export function logError(message) {
   sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});
 }
 
-/** Enregistre les préférences (objectif de l'année, notifications…). */
-export async function savePrefs(patch) {
-  state.prefs = { ...state.prefs, ...patch };
-  if (!state.v4) return state.prefs;
-  check(await sb.from('user_settings').upsert({ user_id: state.user.id, prefs: state.prefs }, { onConflict: 'user_id' }).select().single());
-  emit();
+// Préférences : changements pas encore enregistrés (dans l'ordre), et file d'attente des écritures (une à la fois)
+const pendingPrefs = [];
+let prefsQueue = Promise.resolve();
+
+/** Préférences enregistrées en ligne (un autre appareil a pu les changer depuis l'ouverture du site), + mes changements en cours. */
+async function readPrefs(uid) {
+  const { data, error } = await sb.from('user_settings').select('prefs').eq('user_id', uid).maybeSingle();
+  if (error || !data?.prefs || typeof data.prefs !== 'object' || Array.isArray(data.prefs)) return null;
+  return data.prefs;
+}
+
+/** Relit les préférences en ligne (ex. playlist du week-end déjà choisie sur un autre appareil). Jamais d'erreur. */
+export async function reloadPrefs() {
+  if (!state.v4 || !state.user) return state.prefs;
+  const uid = state.user.id;
+  const online = await readPrefs(uid).catch(() => null);
+  if (online && state.user?.id === uid) state.prefs = Object.assign({}, online, ...pendingPrefs);
   return state.prefs;
+}
+
+/**
+ * Enregistre les préférences (objectif de l'année, notifications…). Le changement compte tout de suite
+ * sur cet appareil ; en ligne, il est ajouté à la version enregistrée relue juste avant (et non à la
+ * copie chargée à l'ouverture du site) : un réglage changé entre-temps sur un autre appareil n'est pas écrasé.
+ */
+export function savePrefs(patch) {
+  state.prefs = { ...state.prefs, ...patch };
+  if (!state.v4) return Promise.resolve(state.prefs);
+  const uid = state.user.id;
+  pendingPrefs.push(patch);
+  const run = prefsQueue.then(async () => {
+    try {
+      const online = await readPrefs(uid);
+      const merged = { ...(online || state.prefs), ...patch };
+      check(await sb.from('user_settings').upsert({ user_id: uid, prefs: merged }, { onConflict: 'user_id' }).select().single());
+      pendingPrefs.splice(pendingPrefs.indexOf(patch), 1);
+      if (state.user?.id === uid) state.prefs = Object.assign({}, merged, ...pendingPrefs);
+      emit();
+      return state.prefs;
+    } finally {
+      const at = pendingPrefs.indexOf(patch);
+      if (at >= 0) pendingPrefs.splice(at, 1);
+    }
+  });
+  prefsQueue = run.catch(() => {}); // une erreur ne bloque pas les écritures suivantes
+  return run;
 }

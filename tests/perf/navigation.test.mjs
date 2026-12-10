@@ -41,11 +41,13 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   const failText = await page.locator('#view').innerText();
   check(`${tag} page qui ne charge pas : message clair + bouton « Réessayer »`, /n’a pas pu se charger/.test(failText) && /Réessayer/.test(failText), JSON.stringify(failText.slice(0, 100)));
   blocked = false;
-  await page.getByRole('button', { name: 'Réessayer' }).click();
-  await page.waitForTimeout(1500);
+  // « Réessayer » recharge tout le site (Safari garde en mémoire un fichier de page qui a échoué) : on attend le rechargement
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Réessayer' }).click()]);
+  await page.waitForFunction(() => /mport/.test(document.querySelector('#view')?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
   const okText = await page.locator('#view').innerText();
-  check(`${tag} « Réessayer » → la page s'affiche`, !/n’a pas pu se charger/.test(okText) && /mport/.test(okText), JSON.stringify(okText.slice(0, 80)));
+  check(`${tag} « Réessayer » → la page s'affiche (même adresse, après rechargement)`, !/n’a pas pu se charger/.test(okText) && /mport/.test(okText) && page.url().includes('#/importer'), JSON.stringify(okText.slice(0, 80)));
   await page.unroute('**/js/views/import.js*');
+  scripts.clear(); // (le rechargement voulu retélécharge tout : on compte les doublons à partir d'ici)
 
   // ---- 1. toutes les pages
   const ROUTES = [

@@ -156,6 +156,13 @@ export function isExcluded(candidate) {
   return false;
 }
 
+/** Recherche facultative en panne : liste vide, sans compter comme une source manquante (une annulation reste une annulation). */
+function extraFailed(error) {
+  if (isAbort(error)) throw error;
+  console.warn('[Suggestions] rangée en plus indisponible :', error?.message);
+  return [];
+}
+
 /** Lance plusieurs recherches en parallèle ; une recherche en panne ne bloque pas les autres. */
 async function settle(tasks, signal) {
   const results = await Promise.allSettled(tasks);
@@ -177,8 +184,9 @@ async function fetchFilms(profile, seeds, signal) {
     wikidata.filmsBySeeds('director', seeds.directors, signal, { minLinks: 10, limit: 50 }),
     wikidata.filmsBySeeds('actor', seeds.actors, signal, { minLinks: 20, limit: 50 }),
     // (V6 bonus) films du pays et de la décennie que j'aime : les rangées « Cinéma coréen… », « Classiques des années 70 »
-    seeds.country ? wikidata.filmsByFacet({ country: seeds.country }, signal) : Promise.resolve([]),
-    seeds.decade ? wikidata.filmsByFacet({ decade: seeds.decade }, signal) : Promise.resolve([]),
+    // (rangées en plus : leur panne ne déclenche pas l'avertissement « une source n'a pas répondu »)
+    seeds.country ? wikidata.filmsByFacet({ country: seeds.country }, signal).catch(extraFailed) : Promise.resolve([]),
+    seeds.decade ? wikidata.filmsByFacet({ decade: seeds.decade }, signal).catch(extraFailed) : Promise.resolve([]),
     ...genreNames.map((name) => wikidata.filmsBySeeds('genre', [wikidata.GENRE_IDS[name]], signal, { minLinks: BIG_GENRES.has(name) ? 80 : 55, limit: 30 })),
   ], signal);
 
@@ -338,7 +346,8 @@ export async function cachedSuggestions() {
       if (row?.payload?.candidates?.length) writeLocal(row); else row = null;
     } catch (error) { console.warn('[Suggestions] cache illisible :', error.message); row = null; }
   }
-  if (themes) await themes;
+  // (au plus 1,5 s : sur un téléphone lent, les suggestions gardées s'affichent sans attendre toute la table des thèmes)
+  if (themes) await Promise.race([themes, new Promise((resolve) => setTimeout(resolve, 1500))]);
   return row ? { candidates: row.payload.candidates, generatedAt: row.generated_at, seedsKey: row.seeds_key } : null;
 }
 

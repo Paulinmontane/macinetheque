@@ -64,6 +64,18 @@ const page = async (opts = {}, { tmdb = false, wd = {} } = {}) => {
   await cutOthers(p);
   await installFake(p, { mode: tmdb ? 'ok' : 'absent' });
   await installFakeWikidata(p, wd);
+  // faux TVMaze pour « Série Suite Test » (8899…) : saison 1 (3 ép.) et saison 2 déjà diffusées, S2E3 annoncé pour plus tard
+  await p.route(/^https:\/\/api\.tvmaze\.com\/shows\/8899\d+/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/alternatelists')) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    const id = Number(url.pathname.split('/')[2]);
+    const ep = (season, number, airdate) => ({ id: id * 100 + season * 10 + number, season, number, name: `Épisode ${season}.${number}`, airdate, runtime: 45, summary: null });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      id, name: 'Série Suite Test', type: 'Scripted', genres: ['Drama'], premiered: '2018-01-01', averageRuntime: 45, weight: 50, rating: { average: 8 }, image: null, summary: null,
+      _embedded: { seasons: [{ number: 1, premiereDate: '2018-01-01' }, { number: 2, premiereDate: '2026-01-05' }],
+        episodes: [ep(1, 1, '2018-01-01'), ep(1, 2, '2018-01-08'), ep(1, 3, '2018-01-15'), ep(2, 1, '2026-01-05'), ep(2, 2, '2026-01-12'), ep(2, 3, '2099-01-01')] },
+    }) });
+  });
   return p;
 };
 const titles = (p, sel = '.reco .reco__title') => p.locator(sel).allInnerTexts();
@@ -221,9 +233,13 @@ if (want(4)) {
   check('Carte : mes réalisateurs préférés (Bong Test, Denis Villeneuve) avec leur nombre d’œuvres', directors.length === 2 && directors.some((t) => t.includes('Denis Villeneuve') && t.includes('3 œuvres')) && directors.some((t) => t.includes('Bong Test')), JSON.stringify(directors));
   check('Carte : ce que j’aime moins (Comédie)', (await p.locator('[data-kind="genres"] .taste__less').innerText()).includes('Comédie'));
   check('Carte : l’onglet « Pour toi » reste actif dans la navigation', await p.locator('.nav--top .nav__link.is-active[href="#/pour-toi"]').count() === 1);
+  // un AUTRE appareil change un réglage pendant que cette page est ouverte (objectif de l'année)
+  const other = await prefsOf(u);
+  await rest(u, 'user_settings', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { user_id: u.id, prefs: { ...other, goal: { films: 42 } } } });
   await p.click(`[data-kind="directors"] .taste__row[data-key="${P.villeneuve.id}"] .taste__remove`);
   await p.waitForSelector('.taste__muted', { timeout: 10000 });
   let prefs = await prefsOf(u);
+  check('Retirer : le réglage changé entre-temps sur un autre appareil n’est pas écrasé (objectif 42 gardé)', prefs.goal?.films === 42, JSON.stringify(prefs));
   check('Retirer : enregistré dans mes réglages (tasteMuted)', prefs.tasteMuted?.directors?.includes(P.villeneuve.id) && prefs.tasteNames?.[P.villeneuve.id] === 'Denis Villeneuve', JSON.stringify(prefs));
   check('Retirer : il disparaît de la carte et apparaît dans « Retirés de tes goûts »', !(await p.locator('[data-kind="directors"]').innerText().catch(() => '')).includes('Denis Villeneuve') && (await p.locator('.taste__muted').innerText()).includes('Réalisateurs : Denis Villeneuve'));
   // effet sur les autres pages : le rattrapage ne propose plus Villeneuve
