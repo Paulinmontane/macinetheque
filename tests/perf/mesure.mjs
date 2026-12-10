@@ -242,6 +242,9 @@ await sleep(400);
 await record('connexion', 'Connexion → collection prête (compte ' + COMPTE + ')', 'Démarrage', () => page.evaluate(() => window.__watch({ root: '#app', readySel: '.topbar ~ .view .toolbar, .topbar ~ .view .empty', quiet: 800, start: () => document.querySelector('button[type=submit]').click() })), { always: true });
 await page.waitForSelector('.topbar', { timeout: 60000 }).catch(() => {});
 const stats = await page.evaluate(() => ({ elements: document.getElementsByTagName('*').length }));
+// on « utilise » le site quelques secondes avant de le fermer : le temps que la copie des données soit
+// gardée sur l'appareil (après la V6 ; sans effet sur une version qui n'en garde pas)
+await sleep(4000);
 
 /** Recharge la page et mesure : du début de la navigation jusqu'au moment où le site est utilisable. */
 async function reloaded() {

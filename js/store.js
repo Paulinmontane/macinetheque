@@ -215,7 +215,7 @@ export async function loadAll(user) {
   state.fromDevice = false;
   state.loaded = true;
   emit();
-  saveCopySoon(3000); // la copie sur l'appareil : juste après le premier affichage, sans le retarder
+  saveCopySoon(1500); // la copie sur l'appareil : juste après le premier affichage, au calme, sans le retarder
 }
 
 // ---------------------------------------------------------------------------
