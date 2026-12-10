@@ -102,6 +102,20 @@ if (want(1)) {
   const copy2 = await waitCopy(p, u.id, (c) => c?.ratings === 30 && c?.items === 30);
   check('la copie de l’appareil est mise à jour (30 notes : +1 −1)', copy2?.ratings === 30 && copy2?.items === 30, JSON.stringify(copy2));
 
+  // fiche d'une œuvre ouverte directement (lien, rechargement) : dessinée avec la copie, puis redessinée si la
+  // note a changé ailleurs (avant la correction, la fiche gardait l'ancienne note jusqu'au changement de page)
+  const fiche = films[4];
+  await rest(u, `ratings?id=eq.${fiche.r.id}`, { method: 'PATCH', body: { rating: 2 } });
+  await p.goto(`${SITE}#/oeuvre/wikidata/${fiche.it.source_id}`);
+  await p.reload();
+  let starsOn = -1;
+  for (let i = 0; i < 40 && starsOn !== 2; i += 1) {
+    await p.waitForTimeout(250);
+    starsOn = await p.locator('.stars--input').first().locator('.star.is-on').count().catch(() => -1);
+  }
+  check('fiche ouverte directement : la note changée sur l’autre appareil s’affiche (2★)', starsOn === 2, `${starsOn} étoiles (avant : ${fiche.r.rating})`);
+  await p.goto(`${SITE}#/`); await p.waitForTimeout(500);
+
   // retour sur l'onglet après un changement ailleurs (sans recharger)
   await rest(u, `ratings?id=eq.${films[3].r.id}`, { method: 'PATCH', body: { rating: 5, comment: 'retour onglet' } });
   await p.waitForTimeout(15500);

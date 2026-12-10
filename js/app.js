@@ -221,9 +221,10 @@ function route({ keepScroll = false } = {}) {
 }
 
 /** Redessine la page affichée sans bouger (actualisation automatique). */
-function redrawInPlace() {
-  // une fiche ou une page « personne » ne dépend pas de mes données relues : on la laisse
-  if (/^#\/(oeuvre|personne)\//.test(location.hash) || /^#\/profil\/[^/]+\/oeuvre\//.test(location.hash)) return;
+function redrawInPlace({ evenItem = false } = {}) {
+  // une fiche ou une page « personne » ne dépend pas de mes données relues : on la laisse, sauf juste après
+  // l'ouverture du site avec la copie de l'appareil (evenItem : elle a pu être dessinée avec des notes d'avant)
+  if (!evenItem && (/^#\/(oeuvre|personne)\//.test(location.hash) || /^#\/profil\/[^/]+\/oeuvre\//.test(location.hash))) return;
   route({ keepScroll: true });
 }
 

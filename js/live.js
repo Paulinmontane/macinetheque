@@ -110,7 +110,9 @@ async function run(source) {
   bar.hidden = false;
   try {
     const changed = await syncAll({ force: manual, boot: source === 'boot' });
-    if (source === 'boot') { if (changed) rerender(); } // (ouverture : la page vient d'être dessinée, ses propres sources aussi)
+    // ouverture : la page vient d'être dessinée avec la copie de l'appareil ; si la base a changé ailleurs, on la
+    // redessine, fiche d'une œuvre comprise (ses étoiles et le bandeau « Tu as vu S01E05 ? » en dépendent)
+    if (source === 'boot') { if (changed) rerender({ evenItem: true }); }
     else if (page?.refresh) await Promise.resolve(page.refresh({ force: manual })).catch(() => {});
     else if (changed) rerender();
     else if (manual) rerender();
@@ -211,7 +213,7 @@ export function stopLive() {
 let started = false;
 /** À appeler une fois le compte chargé. `redraw` redessine la page à la même position. */
 export function startLive(redraw) {
-  rerender = () => { if (!busy()) redraw(); };
+  rerender = (options) => { if (!busy()) redraw(options); };
   startRealtime();
   if (started) return;
   started = true;
