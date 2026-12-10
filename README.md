@@ -354,13 +354,28 @@ La version 6 est faite en plusieurs missions. La **mission 1** ajoute :
 - **de vraies réactions** : sur chaque suggestion, **Réagir** propose **Pas intéressé**, **Pas mon genre** (moins de ce genre), **Plus comme ça** et **Vu, je ne note pas** ; une barre **Annuler** reste 8 secondes. **Mes refus** (lien en haut de Pour toi) liste tout ce que tu as écarté, avec **Annuler le refus** ;
 - **« Mes amis ont aimé »** : une section à part (onglet à côté de **Suggestions**) avec ce que tes amis ont noté 4 ou 5★ et que tu n'as pas vu. Elle dit **qui** l'a aimé (« Romain et Léa : 5★ ») et signale quand un ami qui te ressemble n'a **pas** aimé. Seuls les amis qui partagent leurs notes avec toi y figurent. **Avis des amis** : *Coupé*, *Faible* (amis très proches de tes goûts), *Normal*, *Fort* (tous). **Pour toi** ne dépend plus que de **tes** goûts.
 
-Pas dans cette mission : les notes de TMDB, le bouton « note prévue » et la vitesse générale (prochaines missions).
+Pas dans la mission 1 : les notes de TMDB et le bouton « note prévue » (missions suivantes).
+
+La **mission 2** rend le site **plus rapide et plus fluide**, surtout sur téléphone en 4G lente et avec un compte très rempli (1 560 œuvres, 10 946 notes, 12 amis dans nos tests). Rien ne change à l'écran, tout va plus vite :
+- **le site démarre avec deux fois moins de code** (210 Ko au lieu de 394 Ko) : les pages (Stats, Amis, Réglages…) ne sont chargées qu'à la première visite, puis préchargées en arrière-plan sans te gêner ; **la police est hébergée sur le site** (plus de connexion à Google Fonts). Page de connexion, 1re visite, iPhone en 4G lente : **4,1 s → 2,6 s**, ordinateur : **0,9 s → 0,3 s** ;
+- **les affiches ne se téléchargent plus toutes d'un coup** : avant, revenir sur le site faisait **1 391 requêtes** (882 Ko, surtout des affiches) ; maintenant seulement ce qu'on voit à l'écran (33 requêtes). Retour sur le site avec un compte rempli sur iPhone : **4,9 s → 2,5 s** ;
+- **la collection et « À voir » s'affichent par paliers** (60 titres, puis la suite pendant que tu défiles) : 12 400 éléments à dessiner → 700. Filtrer, trier, revenir à « Tout » : **de 0,2 à 0,7 s → moins de 0,1 s** ;
+- **les données se chargent en parallèle** (les 11 000 notes arrivent par paquets simultanés), la page d'une liste demande tout en même temps (0,9 s → 0,6 s), l'import écrit les dates en groupe ;
+- **« Mes amis ont aimé »** : le calcul comparait chaque note de chaque ami à chacune des tiennes (4 millions de comparaisons avec 12 amis) : de **0,8 à 6,4 s → 0,1 s**, avec exactement les mêmes résultats.
+
+Détail, méthode et mesures page par page : voir « Vitesse et fluidité » plus bas et `tests/perf/RESULTATS.md`.
 
 ### 6.1 Le SQL (2 minutes)
 1. Supabase → **SQL Editor** → **+** → **Create a new snippet**.
 2. Colle tout le fichier [`supabase/migration_v6_suggestions.sql`](supabase/migration_v6_suggestions.sql) (**après** celui de la 5.5) → **Run** → « Success ». Rien n'est effacé, relançable sans danger.
 
 Tant que ce n'est pas fait, le site marche comme avant : seul **Pas intéressé** est proposé (pas les autres réactions) et « Mes amis ont aimé » garde l'ancien calcul de compatibilité.
+
+### 6.2 Le SQL de la mission 2 (1 minute, conseillé)
+1. Supabase → **SQL Editor** → **+** → **Create a new snippet**.
+2. Colle tout le fichier [`supabase/migration_v6_vitesse.sql`](supabase/migration_v6_vitesse.sql) (**après** celui de la 6.1) → **Run** → « Success ». Rien n'est effacé, relançable sans danger.
+
+Il remplace le calcul de « Mes amis ont aimé » par une version bien plus rapide (mêmes résultats) et ajoute 6 index conseillés par Supabase (recherches côté « destinataire » des amitiés, partages, blocages, listes et défis : invisible avec quelques comptes, utile avec des milliers). Tant que ce n'est pas fait, tout marche ; seule la page « Mes amis ont aimé » reste lente quand on a beaucoup de notes et d'amis.
 
 ## Utilisation
 
@@ -437,6 +452,7 @@ macinetheque/
 ├── manifest.webmanifest    description de l'application installable (PWA)
 ├── sw.js                   service worker : installation + ouverture hors-ligne
 ├── css/style.css           toute la mise en forme (couleurs via variables de thème, responsive)
+├── css/fonts.css           police Manrope hébergée sur le site (fonts/*.woff2)
 ├── icons/                  icônes (favicon, iPhone, Android)
 ├── lib/supabase.js         bibliothèque officielle Supabase (copie locale, v2.119.0)
 ├── supabase/
@@ -446,6 +462,7 @@ macinetheque/
 └── js/
     ├── config.js           ← LE fichier à remplir (URL + clé Supabase)
     ├── theme.js            thèmes de couleurs, appliqués avant l'affichage (pas de flash)
+    ├── preload.js          précharge les fichiers du démarrage après la 1re image (liste dans index.html)
     ├── app.js              démarrage, connexion, navigation entre les pages
     ├── supabase.js         connexion à Supabase
     ├── store.js            lecture / écriture des données de l'utilisateur
@@ -541,6 +558,35 @@ Toutes les API utilisées autorisent les appels depuis un site web : **aucun ser
 | MyMemory `api.mymemory.translated.net` | Traduction anglais → français | Aucune | ✅ vérifié |
 | Jikan `api.jikan.moe` (MyAnimeList) | Animes : recherche (titres japonais, anglais, français), épisodes récap / hors-série, films et suites liés | Aucune | ✅ d'après sa documentation (pas joignable depuis l'environnement de test) |
 
+### Vitesse et fluidité (V6, mission 2)
+
+**Comment c'est fait**
+- **Pages à la demande** (`js/app.js`, fonction `route`) : seules l'authentification, la collection et la barre de recherche sont dans le code de démarrage ; chaque autre page est un `import()` chargé à la première visite (« Chargement… » seulement si ça traîne plus de 0,25 s, bouton **Réessayer** si le réseau coupe). 2,5 s après l'affichage, `prefetchPages()` demande **toutes** les autres pages en arrière-plan (priorité basse, rien en mode « économie de données » ni en connexion 2G) : la 1re ouverture d'un onglet est instantanée.
+- **Fichiers du démarrage demandés ensemble** (`js/preload.js`) : au lieu de découvrir les fichiers un niveau après l'autre (un aller-retour réseau par niveau), la liste complète (`#modules-demarrage` dans `index.html`) est demandée d'un coup juste après la 1re image (sinon elle ralentissait la mise en page de 0,9 s sur téléphone). **Si tu ajoutes ou retires un fichier JavaScript** : `node tests/unit/modulepreload.test.mjs --ecrire` met les deux listes (`#modules-demarrage`, `#pages-plus-tard`) à jour dans `index.html` ; sans argument, il vérifie qu'elles sont exactes.
+- **Affiches** : `loading="lazy"` ne marche que si l'attribut est posé **avant** `src` (`js/ui/cards.js`) ; sinon le navigateur télécharge tout de suite. Collection et « À voir » : `lazyGrid` dessine 60 cartes puis la suite quand on approche du bas.
+- **Données** : `fetchAll` (`js/store.js`) lit les paquets de 1 000 lignes en parallèle ; `loadCast` aussi ; la page d'une liste demande liste, œuvres, membres et amis ensemble.
+- **Police** : `css/fonts.css` + `fonts/` (Manrope, licence SIL OFL) ; la règle de sécurité (CSP) n'autorise plus aucun serveur de polices.
+- **Base** : `friends_loved()` sans `OU` dans les jointures (`supabase/migration_v6_vitesse.sql`) ; temps de chaque requête de démarrage vérifié avec `EXPLAIN ANALYZE` (5 à 6 ms pour 1 560 œuvres et 10 946 notes : les index existants suffisent) ; conseils de performance de Supabase lus : 8 clés étrangères sans index (6 ajoutées, les 2 autres ne servent presque jamais) et 5 index « inutilisés » (conservés : ils ne coûtent presque rien et servent aux suppressions et aux pages rarement visitées).
+
+**Mesurer** (pile locale uniquement, jamais de vraies données) : `bash up.sh <dépôt>` (pile de test), puis
+```
+KEYS_FILE=…/keys.env node tests/perf/seed.mjs                 # comptes perf-vide / perf-plein + 12 amis
+KEYS_FILE=…/keys.env node tests/perf/serve.mjs &              # site en HTTP/2 + gzip, cache 10 min, comme GitHub Pages (https://localhost:8443/)
+PROFIL=iphone COMPTE=plein ETIQUETTE=apres node tests/perf/mesure.mjs
+node tests/perf/tableau.mjs plein                              # tableau avant → après (fichiers /tmp/perf-<avant|apres>-<profil>-<compte>.json)
+```
+`PROFIL=iphone` = iPhone 13, 4G lente (150 ms, 1,6 Mbit/s), processeur 4 fois plus lent ; `ordinateur` = 20 Mbit/s, 20 ms. `COMPTE=vide|plein`. Les sources de films (TVMaze, iTunes, Wikidata, Wikipédia) sont **simulées** (réponses fixes, même latence et même débit) pour que deux mesures soient comparables ; `SOURCES=reelles` pour les vraies. « Avant » = le site de la version précédente servi sur https://localhost:8444/ (`REPO=<dossier> PORT=8444 NO_GATEWAY=1 node tests/perf/serve.mjs`), puis `bash tests/perf/tout.sh avant`. Variables utiles : `SEULEMENT=a,b` (rejouer ces scénarios seulement, ajoutés au fichier existant), `DETAIL=1` (requêtes Supabase par scénario), `CHRONO=1` (leur ordre dans le temps), `PROFIL_CPU=<id>` (où le processeur passe son temps). **Prêt** = plus de rond qui tourne visible et du contenu à l'écran.
+
+**Ce qui reste lent, et pourquoi** (compte très rempli, iPhone 4G lente, sauf mention)
+- **Ouvrir le site avec un compte de 1 560 œuvres et 10 946 notes : 3,4 s (connexion) et 2,5 s (retour)** : 266 Ko de données à télécharger à 1,6 Mbit/s = 1,3 s au minimum, plus l'analyse. Le site garde tout sur l'appareil pour calculer vite stats, suggestions et filtres ; un cache des données sur l'appareil (qui ne téléchargerait que ce qui a changé) ferait passer le retour sous 1 s mais change la façon dont les données sont conservées : à décider avant de le faire. Avec un petit compte : 1,4 s (connexion), 0,8 s (retour).
+- **Page de connexion, 1re visite : 2,6 s** : 299 Ko à télécharger (dont 210 Ko de code) ; sur ordinateur 0,34 s. Les visites suivantes viennent du cache.
+- **Prochainement, 1re ouverture : 7,5 s** (ordinateur 2,9 s) : 14 jours de programmes TVMaze (2 listes par jour) et le prochain épisode de chacune des séries suivies (89 requêtes en tout, 4 à la fois). Les cartes s'affichent au fur et à mesure ; les ouvertures suivantes : 24 ms.
+- **Recherche (« matrix ») : 2,7 s** (ordinateur 0,8 s) : dépend de la réponse de Wikidata/TVMaze et de 16 affiches (435 Ko) fournies par ces sites ; le site ne peut pas les alléger.
+- **Fiche d'une série de 1 100 épisodes : 1,7 s** : TVMaze envoie toute la série d'un coup (278 Ko). Une saison de 52 épisodes s'ouvre ensuite en 0,13 s.
+- **Import d'un historique Netflix de 5 000 lignes : 43 s** (ordinateur 26 s) : chaque titre est cherché sur TVMaze et Wikidata, **deux à la fois** volontairement (ces services bloquent au-delà).
+- **Amis, Confidentialité : 0,4 s** : deux aller-retours réseau d'affilée (les amis, puis leurs pseudos) à 150 ms chacun.
+- **Pour toi, 1re ouverture : 0,19 s** (le temps de charger la page si elle n'est pas encore préchargée), puis instantané ; le premier calcul de suggestions dépend de Wikidata (voir « Limites »).
+
 ## Limites à connaître
 
 - **Films** : l'API iTunes ne renvoie aujourd'hui presque plus de films (« Inception » y est introuvable) et bloque au-delà d'une vingtaine de recherches par minute. Le site l'interroge toujours en premier, mais c'est **Wikidata + Wikipédia** qui fournit la plupart des films. Conséquences : les affiches venant de Wikipédia sont de petite taille, et le « résumé » est l'introduction de l'article Wikipédia plutôt qu'un vrai synopsis.
@@ -606,6 +652,7 @@ Le site a été testé dans un vrai navigateur (Chromium piloté automatiquement
 | **V5 — bandeau de notation, admin (navigateur)** — 23 contrôles | `tests/admin/ui.test.mjs` sur *Dark* (iPhone 13, ordinateur, mode clair) : « Tu as vu S01E03 ? » → un appui enregistre 4★ à la date du jour → S01E04 → « Vu, sans note » → « Noter la saison 1 ? » → « Tu as vu S02E01 ? » (le même dans « À reprendre ») → « Noter Dark ? » ; « Plus tard » revient à la visite suivante, « Ne plus proposer » jamais ; admin : recherche dès 1 caractère ; bannissement en deux confirmations avec motif → la personne connectée est renvoyée sur « Ton compte a été suspendu », ne peut plus se reconnecter, puis débannie se reconnecte. Anciens tests rejoués : amis 67 + 32, objectifs 48, notifications 46, sans migration 21 ; `schema.sql` installé sur une base neuve puis la migration rejouée. |
 | **V6 mission 1 — import sans doublon** — 28 + 77 contrôles | `node tests/unit/backup-import.test.mjs` (sans navigateur) : mêmes œuvres reconnues par identifiant, *Dune* 1984 ≠ *Dune* 2021, une œuvre iTunes retrouvée par son identifiant Wikidata, fichier avec doublons internes, compte vide, compte rempli, double import (0 changement), conflits selon la règle, numérotations de série différentes (notes d'épisode ignorées et signalées). Dans le navigateur (`tests/reco/ui.test.mjs`) : export réel d'un compte → import dans un compte vide (5 œuvres, 5 notes, 1 « à voir », épisodes S1E1 et S1E2 bien rattachés) → même fichier réimporté : « rien à importer » → note modifiée dans le fichier : 1 différence, règles « plus récente » / « la mienne », sauvegarde de sécurité créée → fichier avec doublons : comptés une fois. iPhone en mode clair sans débordement. |
 | **V6 mission 1 — Pour toi, réactions, Mes refus, Mes amis ont aimé** — 77 + 71 + 28 contrôles | `node tests/reco/engine.test.mjs` (profil, MMR, découvertes, raisons) ; `node tests/reco/db.test.mjs` (base : compatibilité lissée, avis négatifs, ami qui ne partage pas / non ami / bloqué / banni, visiteur refusé, quota de 120 appels par heure, 4 types de refus, refus d'un autre compte invisible et intouchable) ; navigateur : 8e carte = découverte, « Pourquoi ? », les 4 réactions écrites en base avec le bon type, **Annuler** dans les 8 secondes, Mes refus, onglet amis (niveaux Coupé / Faible / Normal / Fort, filtre par ami, avis négatif), **base sans la migration V6** (seul « Pas intéressé », tout le reste marche), ordinateur et iPhone en mode clair, aucun texte « null / undefined / NaN », aucune erreur JavaScript. Deux défauts trouvés et corrigés grâce à l'iPhone : le menu **Réagir** sortait de l'écran, puis passait sous la barre du bas. Anciennes suites rejouées : unitaires, amis 67, objectifs 48 (adapté : la rangée « Tes amis ont adoré » est devenue la section à part), sans migration 21, sécurité 133 + 19, admin 30 + 23. |
+| **V6 mission 2 — vitesse et fluidité** — 73 contrôles + 65 mesures | **Navigation** (`node tests/perf/navigation.test.mjs`, ordinateur sombre et iPhone 13 clair) : 21 pages s'ouvrent sans erreur et sans « null / undefined » ; une page dont le fichier est bloqué affiche « n'a pas pu se charger » + **Réessayer**, qui la charge ; navigation très rapide (seule la dernière page reste), retour et avance du navigateur ; position de défilement retrouvée dans une collection de 150 œuvres affichée par paliers, sans doublon ; page d'une liste + invitation d'un ami ; lien de liste publique ouvert sans connexion (et faux lien) ; aucun fichier JavaScript téléchargé deux fois. **Mesures** (`tests/perf`, 65 scénarios × iPhone 13 en 4G lente et ordinateur × compte vide et compte de 1 560 œuvres / 10 946 notes / 12 amis, sources de films simulées pour comparer à l'identique, site servi en HTTP/2 + gzip comme GitHub Pages) : tableau avant → après dans `tests/perf/RESULTATS.md` et résumé plus haut. **Base** : `friends_loved()` renvoie exactement les mêmes 480 lignes avant et après sur 13 comptes (comparaison dans les deux sens), 0,8 à 6,4 s → 0,06 à 0,15 s ; `EXPLAIN ANALYZE` des requêtes de démarrage (5 à 6 ms) ; conseils de performance Supabase lus. `node tests/unit/modulepreload.test.mjs` : listes de fichiers préchargés exactes. Anciennes suites rejouées avec le code final : unitaires 28 + 31 + 19 + 46 + 14 482 palettes, Pour toi 71 + 28 + 78, amis 67 + 32, objectifs 48, notifications 102, sans migration 21, sécurité 133 + 19 (test anti-injection adapté : il ignore les 2 blocs de données JSON de `index.html`, jamais exécutés) + 39 captcha, admin 30 + 23. |
 | **V2 — migration** | Script appliqué deux fois sur une base remplie : toutes les données identiques avant / après ; le site fonctionne aussi tant que le script n'est pas collé. |
 
 | **Audit de sécurité (décembre 2026)** — 133 + 19 contrôles | Attaques contrôlées contre l'API comme un utilisateur malveillant (`node tests/security/attaques.test.mjs`) : sans connexion, aucune table lisible ni modifiable et seules 4 fonctions publiques appelables ; un inconnu ne lit, ne modifie, ne supprime rien d'un autre compte (16 tables) et ne tire rien des fonctions en passant l'identifiant d'un autre ; impossible de deviner qui est ami avec qui ou qui a bloqué qui ; impossible de devenir admin (table, métadonnées, fonctions) ; compte banni bloqué ; textes de 100 000 caractères à 3 Mo refusés ; 201 listes, 3 001 traductions ou 20 001 acteurs d'un coup refusés ; rafale de 40 commentaires freinée à 20 ; date d'ajout impossible à antidater ; journal d'erreurs protégé ; import de 1 000 œuvres d'un coup toujours possible ; fonctions serveur (notifications, santé) refusées sans jeton, avec la clé publique ou un faux secret, et 15 notifications test en boucle ramenées à 10. Dans le navigateur (`node tests/security/ui.test.mjs`, ordinateur et iPhone en mode clair) : du code HTML/JavaScript écrit par un « ami » malveillant dans 9 champs s'affiche comme du texte sur 18 écrans sans jamais s'exécuter ; aucune violation de la règle de sécurité ; site refusé dans la page d'un autre site. Toutes les anciennes suites rejouées. |
