@@ -45,7 +45,8 @@ export function renderUpcoming(root) {
   // puis remplacées en silence quand les sources ont répondu.
   const me = state.user?.id || '';
   const keptMine = kept(`mine:${me}`)?.value || {};
-  const keptForYou = kept(`foryou:${me}`);
+  try { localStorage.removeItem(`macinetheque:prochainement:foryou:${me}`); } catch { /* indisponible */ } // ancienne copie (raisons « [object Object] » d'avant le correctif)
+  const keptForYou = kept(`foryou2:${me}`);
   const data = {
     films: kept('films')?.value || null, filmsError: null, // sorties de films (null = chargement)
     mine: Object.values(keptMine).filter((e) => e.next).map((e) => ({ show: e.show, next: e.next, mine: true })), mineLoading: true, // prochains épisodes de mes séries
@@ -371,7 +372,7 @@ export function renderUpcoming(root) {
     // on attend les deux sources ; une source en panne compte comme une liste vide
     // (sinon la section « Pour toi » chercherait sans fin)
     if ((data.films === null && !data.filmsError) || data.premieres === null) return;
-    if (!force && data.forYouState === 'ok' && isRecent(kept(`foryou:${me}`), FRESH.foryou)) return; // sélection récente gardée
+    if (!force && data.forYouState === 'ok' && isRecent(kept(`foryou2:${me}`), FRESH.foryou)) return; // sélection récente gardée
     const run = ++forYouRun;
     const profile = currentProfile();
     if (profile.rated < MIN_RATED) { data.forYouState = 'cold'; draw(); return; }
@@ -399,7 +400,7 @@ export function renderUpcoming(root) {
       }
       data.forYou = scored.filter((s) => s.value >= 0.3).sort((a, b) => b.value - a.value).slice(0, 8);
       data.forYouState = 'ok';
-      keep(`foryou:${me}`, data.forYou);
+      keep(`foryou2:${me}`, data.forYou);
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       data.forYouState = 'none'; // calcul impossible : on n'affiche pas la section
