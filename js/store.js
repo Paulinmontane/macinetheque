@@ -14,11 +14,22 @@ import { summarizeRatings, finishTransitions } from './stats/core.js';
 import { makeIndex } from './identity.js';
 import { readCopy, writeCopy, clearCopies } from './localdata.js';
 
+/**
+ * (après la V6) Liste des œuvres (id → œuvre) qui compte ses changements : findItem s'en sert
+ * pour garder un index à jour au lieu de parcourir les milliers d'œuvres à chaque appel
+ * (Prochainement, résultats de recherche et suggestions l'appellent des centaines de fois).
+ */
+class ItemMap extends Map {
+  set(key, value) { super.set(key, value); this.changes = (this.changes || 0) + 1; return this; }
+  delete(key) { const done = super.delete(key); this.changes = (this.changes || 0) + 1; return done; }
+  clear() { super.clear(); this.changes = (this.changes || 0) + 1; }
+}
+
 export { summarizeRatings }; // (le calcul est centralisé dans js/stats/core.js)
 
 export const state = {
   user: null,
-  items: new Map(), // id → œuvre enregistrée
+  items: new ItemMap(), // id → œuvre enregistrée
   ratings: [], // toutes les notes / visionnages
   watchlist: new Map(), // id de l'œuvre → date d'ajout
   dismissed: new Map(), // « source:id » → suggestion refusée
@@ -198,7 +209,7 @@ function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, admin
 
 /** Range dans `state` les trois grosses tables (une table absente de `big` n'a pas changé). */
 function applyBig({ items, ratings, watchlist }) {
-  if (items) state.items = new Map(items.map((item) => [item.id, item]));
+  if (items) state.items = new ItemMap(items.map((item) => [item.id, item]));
   if (ratings) state.ratings = ratings;
   if (watchlist) state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
 }
@@ -241,7 +252,7 @@ function snapshot() {
 /** Remet en mémoire une copie lue sur l'appareil (lève une erreur si elle est abîmée). */
 function applyCopy(data) {
   if (!Array.isArray(data.items) || !Array.isArray(data.ratings) || !Array.isArray(data.watchlist)) throw new Error('copie incomplète');
-  state.items = new Map(data.items.map((item) => [item.id, item]));
+  state.items = new ItemMap(data.items.map((item) => [item.id, item]));
   state.ratings = data.ratings;
   state.watchlist = new Map(data.watchlist);
   state.dismissed = new Map((data.dismissed || []).map((row) => [`${row.source}:${row.source_id}`, row]));
@@ -487,7 +498,7 @@ export function reset() {
   saveWanted = false;
   state.user = null;
   pendingPrefs.length = 0; // (changements de réglages du compte précédent : jamais mêlés à ceux du suivant)
-  state.items = new Map();
+  state.items = new ItemMap();
   state.ratings = [];
   state.watchlist = new Map();
   state.dismissed = new Map();
@@ -516,7 +527,31 @@ export function reset() {
 // ---------------------------------------------------------------------------
 //  Lecture (en mémoire)
 // ---------------------------------------------------------------------------
+let itemsIndexed = null; // liste des œuvres indexée, et son nombre de changements à ce moment-là
+let itemsChanges = -1;
+let bySource = new Map(); // « source|identifiant » → œuvre
+let byWikidata = new Map(); // identifiant Wikidata → œuvre (film enregistré depuis iTunes, par exemple)
+/** Met l'index à jour si la liste a changé ; faux si la liste ne sait pas compter ses changements. */
+function indexItems() {
+  const items = state.items;
+  if (!(items instanceof ItemMap)) return false;
+  if (itemsIndexed === items && itemsChanges === (items.changes || 0)) return true;
+  bySource = new Map();
+  byWikidata = new Map();
+  for (const item of items.values()) {
+    const key = `${item.source}|${item.source_id}`;
+    if (!bySource.has(key)) bySource.set(key, item); // la première trouvée, comme le parcours ci-dessous
+    if (item.wikidata_id && !byWikidata.has(String(item.wikidata_id))) byWikidata.set(String(item.wikidata_id), item);
+  }
+  itemsIndexed = items;
+  itemsChanges = items.changes || 0;
+  return true;
+}
+
 export function findItem(source, sourceId) {
+  if (indexItems()) {
+    return bySource.get(`${source}|${String(sourceId)}`) || (source === 'wikidata' ? byWikidata.get(String(sourceId)) : null) || null;
+  }
   for (const item of state.items.values()) {
     if (item.source === source && item.source_id === String(sourceId)) return item;
   }

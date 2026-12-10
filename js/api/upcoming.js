@@ -139,6 +139,16 @@ async function tvmaze(path, signal) {
   }
 }
 
+/**
+ * (après la V6) Séries modifiées chez TVMaze depuis un jour (`day`) ou une semaine (`week`) :
+ * { identifiant TVMaze: horodatage en secondes }. Ajouter, déplacer ou annoncer un épisode
+ * compte comme une modification de la série (documentation TVMaze) : une seule requête
+ * (~3 Ko par jour, ~13 Ko par semaine) dit donc quelles séries revérifier.
+ */
+export function showUpdates(since, signal) {
+  return tvmaze(`/updates/shows?since=${since === 'day' ? 'day' : 'week'}`, signal);
+}
+
 /** Prochain épisode d'une série : { show (format du site), next: { season, number, name, date } | null }. */
 export async function nextEpisode(showId, signal) {
   const data = await tvmaze(`/shows/${encodeURIComponent(showId)}?embed[]=nextepisode`, signal);
@@ -154,13 +164,18 @@ const NOT_SCRIPTED = new Set(['Talk Show', 'News', 'Sports', 'Variety', 'Game Sh
  * Premières (saison 1, épisode 1) des séries très attendues (popularité TVMaze
  * ≥ 80) des `days` prochains jours : programmes web, puis télévision française.
  * `onPart(liste)` est appelé au fur et à mesure. Renvoie [{ show, next }] triés.
+ * (après la V6) Programmes web : plateformes mondiales (Netflix, Prime Video, Apple TV,
+ * Disney+…), américaines et britanniques seulement, au lieu de tous les pays : ~22 Ko par jour
+ * au lieu de ~38 Ko (les séries web coréennes, finlandaises… n'intéressaient pas ici).
+ * Ces programmes sont en cache chez TVMaze (pas de limite de débit) : plus de pause entre deux.
  */
+export const WEB_COUNTRIES = ['', 'US', 'GB']; // '' = plateformes mondiales
 export async function upcomingPremieres(signal, days = 14, onPart = () => {}) {
   const today = todayISO();
   const found = new Map();
   let failures = 0;
   const dates = Array.from({ length: days }, (_, i) => shiftDate(today, i));
-  const jobs = dates.flatMap((date) => [`/schedule/web?date=${date}`, `/schedule?country=FR&date=${date}`]);
+  const jobs = dates.flatMap((date) => [...WEB_COUNTRIES.map((c) => `/schedule/web?date=${date}&country=${c}`), `/schedule?country=FR&date=${date}`]);
   let next = 0;
   const worker = async () => {
     while (next < jobs.length && !signal?.aborted) {
@@ -178,10 +193,9 @@ export async function upcomingPremieres(signal, days = 14, onPart = () => {}) {
         if (error?.name === 'AbortError') return;
         failures += 1;
       }
-      await wait(250);
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all(Array.from({ length: 6 }, worker));
   if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
   if (failures === jobs.length) throw new Error('TVMaze ne répond pas');
   return [...found.values()].sort((a, b) => a.next.date.localeCompare(b.next.date));
