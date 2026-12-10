@@ -62,14 +62,15 @@ async function enrich(onProgress) {
   const buffer = [];
   const flush = async () => { const rows = buffer.splice(0); if (rows.length) await saveTmdbRows(rows).catch((error) => console.warn('[TMDB] fiches non enregistrées :', error.message)); };
   onProgress(0, todo.length);
+  const uid = state.user?.id; // déconnexion (ou autre compte) pendant l'enrichissement : on s'arrête
   const worker = async () => {
-    while (next < todo.length && !stop) {
+    while (next < todo.length && !stop && state.user?.id === uid) {
       const item = todo[next++];
       try {
         const found = await tmdb.findId(item);
         let row = { item_id: item.id, tmdb_id: null, keywords: [], rating_public: null, votes_public: null };
         if (found) {
-          const details = await tmdb.getDetails(found.type, found.id);
+          const details = await tmdb.getDetails(found.type, found.id, { credits: false }); // (thèmes et note seulement)
           const qid = item.wikidata_id || (item.source === 'wikidata' ? item.source_id : null);
           // les deux sources donnent un identifiant Wikidata et ils diffèrent : ce n'est pas la même œuvre
           if (!(qid && details.wikidata_id && details.wikidata_id !== qid)) {
@@ -286,8 +287,10 @@ export async function fetchTmdbCandidates(profile, seeds, { signal, rng = Math.r
 export async function popularPicks(genre = '', { signal } = {}) {
   if (!tmdb.isEnabled()) return [];
   const load = async (type, pages) => {
+    const genreId = genre ? tmdb.genreId(genre, type) : undefined;
+    if (genre && !genreId) return []; // genre sans équivalent TMDB de ce côté (Horreur, Thriller, Romance en séries) : pas de liste « tous genres » à la place
     const lists = await Promise.all(Array.from({ length: pages }, (_, i) => tmdb.discover(type, {
-      genre: genre ? tmdb.genreId(genre, type) : undefined, minVotes: type === 'film' ? 3000 : 1000, sort: 'vote_count.desc', page: i + 1,
+      genre: genreId, minVotes: type === 'film' ? 3000 : 1000, sort: 'vote_count.desc', page: i + 1,
     }, { signal }).catch((error) => { if (isAbort(error) && signal?.aborted) throw error; return []; })));
     const seen = new Set(); // (le classement peut bouger entre deux pages : une œuvre peut revenir)
     return lists.flat().filter((entry) => !seen.has(entry.tmdb_id) && seen.add(entry.tmdb_id));

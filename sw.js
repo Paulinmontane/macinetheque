@@ -51,7 +51,7 @@ const SHELL = [
 
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))) /* sans le cache HTTP du navigateur : jamais un vieux fichier mêlé aux nouveaux */).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

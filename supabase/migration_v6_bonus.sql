@@ -21,6 +21,8 @@ returns table (k text, match smallint)
 declare
   me uuid := auth.uid();
   sees_notes boolean;
+  min_genre integer;
+  min_dir integer;
   f_mean numeric;
   f_count integer;
 begin
@@ -38,6 +40,11 @@ begin
     raise exception 'pas_ami' using errcode = 'P0001', hint = 'Cette personne n’est pas (ou plus) ton amie.';
   end if;
   sees_notes := public.can_see(p_friend, me, 'notes');
+  -- ami qui ne me montre PAS ses notes : seulement des tendances (un genre compte s'il a noté au moins 3 œuvres
+  -- de ce genre, un réalisateur au moins 2), et un accord arrondi à 5 près : impossible de retrouver la note
+  -- d'une œuvre précise en proposant des œuvres inventées (un seul genre, un seul réalisateur…)
+  min_genre := case when sees_notes then 1 else 3 end;
+  min_dir := case when sees_notes then 1 else 2 end;
   select avg(r.rating), count(*) into f_mean, f_count
   from public.ratings r
   where r.user_id = p_friend and r.season is null and r.episode is null and r.rating is not null;
@@ -52,11 +59,11 @@ begin
     where r.user_id = p_friend and r.season is null and r.episode is null and r.rating is not null
   ), by_genre as (
     select g as genre, sum(n.w) / (count(*) + 2) as aff
-    from notes n cross join lateral unnest(n.genres) g group by g
+    from notes n cross join lateral unnest(n.genres) g group by g having count(*) >= min_genre
   ), by_director as (
     select x ->> 'id' as did, sum(n.w) / (count(*) + 2) as aff
     from notes n cross join lateral jsonb_array_elements(case when jsonb_typeof(n.directors) = 'array' then n.directors else '[]'::jsonb end) x
-    group by 1
+    group by 1 having count(*) >= min_dir
   ), seen as (   -- tout ce que l'ami a vu ou noté (utilisé seulement s'il me montre ses notes)
     select distinct i.source || ':' || i.source_id as k, coalesce(i.wikidata_id, case when i.source = 'wikidata' then i.source_id end) as qid
     from public.items i
@@ -68,12 +75,15 @@ begin
     from jsonb_array_elements(p_works) w
     where jsonb_typeof(w) = 'object' and coalesce(w ->> 'k', '') <> ''
   )
-  select w.k,
-    greatest(0, least(100, round(50
-      + 30 * coalesce((select avg(coalesce(bg.aff, 0)) from unnest(w.genres) gg left join by_genre bg on bg.genre = gg), 0)
-      + 20 * coalesce((select max(bd.aff) from by_director bd where bd.did = any (w.dirs)), 0))))::smallint
-  from works w
-  where not exists (select 1 from seen s where s.k = w.k or (w.q is not null and s.qid = w.q));
+  select s.k, (case when sees_notes then s.m else round(s.m / 5.0) * 5 end)::smallint
+  from (
+    select w.k,
+      greatest(0, least(100, round(50
+        + 30 * coalesce((select avg(coalesce(bg.aff, 0)) from unnest(w.genres) gg left join by_genre bg on bg.genre = gg), 0)
+        + 20 * coalesce((select max(bd.aff) from by_director bd where bd.did = any (w.dirs)), 0)))) as m
+    from works w
+    where not exists (select 1 from seen s where s.k = w.k or (w.q is not null and s.qid = w.q))
+  ) s;
 end $$;
 revoke all on function public.duo_match(uuid, jsonb) from public, anon;
 grant execute on function public.duo_match(uuid, jsonb) to authenticated;

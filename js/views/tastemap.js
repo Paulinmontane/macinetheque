@@ -37,10 +37,14 @@ export function renderTasteMap(root) {
     const people = new Set([...(tasteMuted.directors || []), ...(tasteMuted.actors || [])]);
     const allNames = { ...(state.prefs?.tasteNames || {}), ...(name ? { [key]: name } : {}) };
     const tasteNames = Object.fromEntries(Object.entries(allNames).filter(([id]) => people.has(id))); // seulement les personnes retirées
+    const oldNames = state.prefs?.tasteNames;
     try {
       await savePrefs({ tasteMuted, tasteNames });
       toast(remove ? 'Remis dans tes goûts' : 'Retiré de tes goûts : tes suggestions en tiendront compte');
-    } catch { toast('Changement non enregistré. Vérifie ta connexion.', 'error'); }
+    } catch {
+      state.prefs = { ...state.prefs, tasteMuted: before, tasteNames: oldNames }; // pas enregistré : la page (et les suggestions) reviennent comme avant
+      toast('Changement non enregistré. Vérifie ta connexion.', 'error');
+    }
     busy = false;
     draw();
   }

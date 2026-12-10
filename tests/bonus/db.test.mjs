@@ -23,6 +23,7 @@ async function sciFiFan(u) {
   for (const [id, title, genres, r, extra] of films) await rate(u, await item(u, id === `QA${run}` ? id : `${id}${run}${u.pseudo.slice(0, 2)}`, title, genres, extra), r);
 }
 await sciFiFan(B); await sciFiFan(C); await sciFiFan(D);
+await rate(C, await item(C, `Q6${run}C`, 'Film solo', ['Drame'], { directors: [{ id: `Q8${run}`, name: 'Réalisateur solo' }] }), 5); // un réalisateur noté une seule fois
 await befriend(A, B, true); // Léa me montre ses notes
 await befriend(A, C, false); // « secret » ne me montre rien
 await befriend(A, D, true);
@@ -53,6 +54,11 @@ r = await rpc(A, 'duo_match', { p_friend: C.id, p_works: works });
 m = byKey(r.data);
 check('ami qui ne partage pas ses notes : ça marche quand même (accords calculés)', r.status === 200 && m.get(`wikidata:QX${run}`) >= 75, JSON.stringify(r.data));
 check('ami qui ne partage pas ses notes : on ne révèle pas ce qu’il a vu (Arrival reste)', m.has(`wikidata:QA${run}`));
+check('ami qui ne partage pas ses notes : un genre noté moins de 3 fois ne dit rien (comédie : 2 notes → accord neutre 50)', m.get(`wikidata:QY${run}`) === 50, JSON.stringify([...m]));
+check('ami qui ne partage pas ses notes : accords arrondis à 5 près (pas de note précise à deviner)', [...m.values()].every((v) => v % 5 === 0), JSON.stringify([...m]));
+// œuvre inventée « un seul réalisateur » : un réalisateur noté une seule fois ne compte pas
+r = await rpc(A, 'duo_match', { p_friend: C.id, p_works: [{ k: 'x:solo', g: [], d: [`Q8${run}`] }] });
+check('ami qui ne partage pas ses notes : un réalisateur noté une seule fois ne dit rien (50)', byKey(r.data).get('x:solo') === 50, JSON.stringify(r.data));
 
 // ---- refus
 r = await rpc(A, 'duo_match', { p_friend: E.id, p_works: works });

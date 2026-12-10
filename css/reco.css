@@ -156,7 +156,7 @@
 .explore-title { font-size: 1.1rem; font-weight: 700; color: var(--title); margin: 0 0 6px; }
 .explore-head { margin-bottom: 12px; }
 .explore-head p { margin: 0; font-size: 0.88rem; }
-.explore-next:empty, .explore-catch:empty, .explore-facets:empty, .weekend:empty { display: none; }
+.explore-next:empty, .explore-catch:empty, .explore-facets:empty, .weekend:empty, .explore-series:empty { display: none; }
 .explore-catch__rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .reco-tile__poster { display: block; }
 .reco-tile__badge { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.72rem; font-weight: 700; }

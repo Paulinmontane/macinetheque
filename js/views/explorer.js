@@ -12,7 +12,7 @@
 //  nécessaire. Les sections qui demandent des requêtes ne se remplissent qu'en arrivant à l'écran.
 // ============================================================================
 import { h, icon, isAbort, keepRead, keepWrite, normalize } from '../utils.js';
-import { state, collection, ratingsOf, isInWatchlist, addToWatchlist, savePrefs } from '../store.js';
+import { state, collection, ratingsOf, isInWatchlist, addToWatchlist, savePrefs, reloadPrefs } from '../store.js';
 import { cachedSuggestions, loadSuggestions, rank, currentProfile } from '../reco/engine.js';
 import { MIN_RATED } from '../reco/profile.js';
 import {
@@ -20,7 +20,7 @@ import {
 } from '../reco/bonus.js';
 import { getFilmsFacts, sagasOf } from '../api/wikidata.js';
 import { getFilmography } from '../api/people.js';
-import { upNext } from './resume.js';
+import { upNext, loadStartedShows } from './resume.js';
 import { remember, thumbnail } from '../catalog.js';
 import { poster, typeLabel, itemUrl, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
@@ -125,7 +125,12 @@ export function renderExplorer(root) {
   const storedWeekend = () => (state.v4 ? state.prefs?.weekend : keepRead(localKey())?.value) || null;
   async function storeWeekend(value) {
     if (!state.v4) { keepWrite(localKey(), value); return; }
-    try { await savePrefs({ weekend: value }); } catch { keepWrite(localKey(), value); /* réseau : gardée au moins ici */ }
+    try {
+      // déjà choisie cette semaine sur un autre appareil : on garde celle-là (la même partout)
+      const online = (await reloadPrefs())?.weekend;
+      if (online?.week === value.week && online.picks?.length) { if (!signal.aborted) drawWeekend(); return; }
+      await savePrefs({ weekend: value });
+    } catch { keepWrite(localKey(), value); /* réseau : gardée au moins ici */ }
   }
   function drawWeekend() {
     let stored = storedWeekend();
@@ -176,14 +181,20 @@ export function renderExplorer(root) {
 
   // ------------------------------------------------------------ 2. la suite de ce que tu regardes
   function drawNext() {
-    const series = upNext().slice(0, 12).map(({ item, code, newSeason }) =>
-      tile(item, `${newSeason ? 'Nouvelle saison' : 'Épisode suivant'} : ${code}`, { badge: newSeason ? 'Nouveau' : '' }));
-    const seriesRow = series.length ? [rowNode('suite-series', 'Reprends tes séries', series, 'Le prochain épisode de tes séries en cours, déjà sorti.')] : [];
+    // (les dates de diffusion viennent de TVMaze : la rangée se complète à mesure que les séries arrivent)
+    const seriesBox = h('div', { class: 'explore-series' });
+    const paintSeries = () => {
+      const series = upNext().slice(0, 12).map(({ item, code, newSeason }) =>
+        tile(item, `${newSeason ? 'Nouvelle saison' : 'Épisode suivant'} : ${code}`, { badge: newSeason ? 'Nouveau' : '' }));
+      seriesBox.replaceChildren(...(series.length ? [rowNode('suite-series', 'Reprends tes séries', series, 'Le prochain épisode de tes séries en cours, déjà sorti.')] : []));
+    };
+    paintSeries();
     const sagaRow = h('div', { class: 'explore-sagas' });
     nextBox.replaceChildren(
       h('h2', { class: 'explore-title' }, 'La suite de ce que tu regardes'),
-      ...seriesRow, sagaRow);
-    whenVisible(sagaRow, () => drawSagas(sagaRow, !series.length));
+      seriesBox, sagaRow);
+    whenVisible(sagaRow, () => drawSagas(sagaRow, () => !seriesBox.children.length));
+    loadStartedShows(() => seriesBox.isConnected && !signal.aborted, paintSeries);
   }
   async function drawSagas(box, nothingElse) {
     // mes films aimés (4★ ou plus), avec leur identifiant Wikidata : les mieux notés et les plus récents d'abord
@@ -191,7 +202,7 @@ export function renderExplorer(root) {
       .filter((e) => e.item.type === 'film' && e.rating >= 4 && qidOfItem(e.item))
       .sort((a, b) => b.rating - a.rating || String(b.lastWatched).localeCompare(String(a.lastWatched)))
       .slice(0, 40);
-    if (!liked.length) { if (nothingElse) nextBox.replaceChildren(); return; }
+    if (!liked.length) { if (nothingElse()) nextBox.replaceChildren(); return; }
     wait(box, 'Recherche des suites et des sagas de tes films préférés…');
     try {
       const titles = new Map(liked.map((e) => [qidOfItem(e.item), e.item.title]));
@@ -207,7 +218,7 @@ export function renderExplorer(root) {
         if (known.isSeen(work)) return null; // (vu sous un autre identifiant, ex. depuis iTunes)
         return tile(work, [fact.year, sagaLabel(pick)].filter(Boolean).join(' · '));
       }).filter(Boolean);
-      if (!tiles.length) { box.replaceChildren(); if (nothingElse) nextBox.replaceChildren(); return; }
+      if (!tiles.length) { box.replaceChildren(); if (nothingElse()) nextBox.replaceChildren(); return; }
       box.replaceChildren(rowNode('suite-films', 'Suites et sagas de tes films préférés', tiles));
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
@@ -257,6 +268,7 @@ export function renderExplorer(root) {
       } catch (error) {
         if (isAbort(error) || signal.aborted) return;
         failures += 1;
+        if (failures >= 2 && !rows.length) break; // Wikidata ne répond pas : on n'insiste pas personne après personne
       }
     }
     if (signal.aborted) return;
