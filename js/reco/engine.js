@@ -49,6 +49,7 @@ export function currentProfile() {
     watchlist: [...state.watchlist.keys()].map((id) => state.items.get(id)).filter(Boolean),
     dismissed: [...state.dismissed.values()],
     keywordsOf, // thèmes TMDB des œuvres enregistrées (vide sans clé TMDB)
+    muted: state.prefs?.tasteMuted || null, // (V6 bonus) ce que j'ai retiré de ma « Carte des goûts »
   });
 }
 
@@ -175,6 +176,9 @@ async function fetchFilms(profile, seeds, signal) {
   const { values, failures } = await settle([
     wikidata.filmsBySeeds('director', seeds.directors, signal, { minLinks: 10, limit: 50 }),
     wikidata.filmsBySeeds('actor', seeds.actors, signal, { minLinks: 20, limit: 50 }),
+    // (V6 bonus) films du pays et de la décennie que j'aime : les rangées « Cinéma coréen… », « Classiques des années 70 »
+    seeds.country ? wikidata.filmsByFacet({ country: seeds.country }, signal) : Promise.resolve([]),
+    seeds.decade ? wikidata.filmsByFacet({ decade: seeds.decade }, signal) : Promise.resolve([]),
     ...genreNames.map((name) => wikidata.filmsBySeeds('genre', [wikidata.GENRE_IDS[name]], signal, { minLinks: BIG_GENRES.has(name) ? 80 : 55, limit: 30 })),
   ], signal);
 
@@ -191,7 +195,19 @@ async function fetchFilms(profile, seeds, signal) {
   };
   note(values[0], 'director');
   note(values[1], 'actor');
-  values.slice(2).forEach((rows) => note(rows, 'genre'));
+  values.slice(4).forEach((rows) => note(rows, 'genre'));
+  // pays / décennie : 10 films de chaque sont gardés d'office (sinon les films de mes réalisateurs les écartent tous)
+  const facetPicks = new Set();
+  for (const rows of [values[2], values[3]]) {
+    let kept = 0;
+    for (const row of rows) {
+      if (kept >= 10) break;
+      if (isExcluded({ source: 'wikidata', source_id: row.qid, wikidata_id: row.qid, type: 'film', title: '' })) continue;
+      note([{ ...row, seed: null }], 'facet');
+      facetPicks.add(row.qid);
+      kept += 1;
+    }
+  }
 
   // On ne charge la fiche que des plus prometteurs : ceux liés à un réalisateur
   // ou un acteur aimé d'abord, puis les plus connus.
@@ -205,7 +221,7 @@ async function fetchFilms(profile, seeds, signal) {
         + Math.min(film.links, 120) / 120,
     }))
     .sort((a, b) => b.rough - a.rough)
-    .slice(0, FILM_POOL);
+    .filter((film, i) => i < FILM_POOL || facetPicks.has(film.qid));
 
   const facts = await wikidata.getFilmsFacts(shortlist.map((film) => film.qid), signal, { keep: true });
   const films = [];

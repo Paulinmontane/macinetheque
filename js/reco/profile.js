@@ -29,7 +29,7 @@
 // ============================================================================
 import { cleanKeywords, makeIdf, themeMatch, topThemes } from './themes.js';
 
-export const ALGO_VERSION = 3; // fait partie de la clé des suggestions gardées : un changement les invalide
+export const ALGO_VERSION = 4; // fait partie de la clé des suggestions gardées : un changement les invalide
 export const WATCHLIST_WEIGHT = 0.5; // une œuvre que je veux voir : léger « j'aime »
 export const SKIP_WEIGHT = -0.5; // « Pas intéressé » : léger « je n'aime pas »
 export const DISMISSED_WEIGHT = SKIP_WEIGHT; // (ancien nom, gardé)
@@ -68,7 +68,7 @@ const MONTH_MS = 30.44 * 24 * 3600 * 1000;
 /** Poids d'une note avec le repère neutre 3 (5 → +2 … 1 → −2). Gardé pour les autres écrans. */
 export function weightOf(rating) { return rating - 3; }
 
-const decadeOf = (year) => (year ? Math.floor(year / 10) * 10 : null);
+export const decadeOf = (year) => (year ? Math.floor(year / 10) * 10 : null);
 
 /** Tranche de durée d'un FILM : court (< 95 min), normal, long (> 130 min). */
 export function runtimeBand(minutes, type = 'film') {
@@ -121,8 +121,11 @@ export function isAbandoned(entry, now = Date.now()) {
  *   dismissed : les réactions aux suggestions ({ kind, title, facets, created_at })
  *   now       : date de référence (pour les tests)
  *   keywordsOf: (œuvre) => thèmes TMDB de cette œuvre (la table item_tmdb), ou rien
+ *   muted     : (V6 bonus, « Carte des goûts ») ce que j'ai retiré de mes goûts :
+ *               { genres: [...], themes: [...], directors: [ids], actors: [ids], countries: [...], decades: [...] }
+ *               ces caractéristiques ne comptent plus du tout (ni pour, ni contre)
  */
-export function buildProfile({ entries = [], watchlist = [], dismissed = [], now = Date.now(), keywordsOf = null }) {
+export function buildProfile({ entries = [], watchlist = [], dismissed = [], now = Date.now(), keywordsOf = null, muted = null }) {
   const profile = {
     version: ALGO_VERSION,
     rated: 0, // nombre d'œuvres ayant une note exploitable
@@ -185,11 +188,43 @@ export function buildProfile({ entries = [], watchlist = [], dismissed = [], now
   for (const map of [profile.genres, profile.directors, profile.actors, profile.countries, profile.decades, profile.bands, profile.themes]) {
     for (const facet of map.values()) facet.w = facet.sum / (facet.n + SMOOTHING);
   }
+  // « Retirer de mes goûts » (Carte des goûts) : la caractéristique disparaît du profil
+  for (const kind of MUTABLE) {
+    for (const key of Array.isArray(muted?.[kind]) ? muted[kind] : []) {
+      const map = profile[kind];
+      for (const existing of [...map.keys()]) if (String(existing) === String(key)) map.delete(existing);
+    }
+  }
   // les œuvres de TMDB n'ont pas les identifiants Wikidata de mes réalisateurs et acteurs : on les retrouve par leur nom
   profile.byName = { directors: new Map(), actors: new Map() };
   for (const kind of ['directors', 'actors']) for (const facet of profile[kind].values()) if (facet.name) profile.byName[kind].set(nameKey(facet.name), facet);
   profile.idf = makeIdf(profile.docs);
   return profile;
+}
+
+/** Caractéristiques que la « Carte des goûts » permet de retirer. */
+export const MUTABLE = ['genres', 'themes', 'directors', 'actors', 'countries', 'decades'];
+
+/** Pays trop courant pour faire une rangée « Cinéma de … » à part (presque tout en vient). */
+const COMMON_COUNTRY = 'États-Unis';
+
+/**
+ * (V6 bonus) Le pays dont j'aime le cinéma, pour la rangée « Cinéma coréen que tu pourrais aimer » :
+ * aimé (poids > 0) sur au moins 2 œuvres, hors États-Unis. null s'il n'y en a pas.
+ */
+export function favouriteCountry(profile) {
+  const best = [...profile.countries.entries()]
+    .filter(([name, facet]) => name !== COMMON_COUNTRY && facet.w > 0 && facet.n >= 2)
+    .sort((a, b) => b[1].w - a[1].w)[0];
+  return best ? best[0] : null;
+}
+
+/** (V6 bonus) La décennie d'avant 2000 que j'aime le plus (« Classiques des années 70 »), ou null. */
+export function favouriteDecade(profile) {
+  const best = [...profile.decades.entries()]
+    .filter(([decade, facet]) => Number(decade) < 2000 && facet.w > 0 && facet.n >= 2)
+    .sort((a, b) => b[1].w - a[1].w)[0];
+  return best ? Number(best[0]) : null;
 }
 
 /** Les meilleures entrées (poids > 0) d'une caractéristique, de la plus aimée à la moins aimée. */
@@ -213,8 +248,10 @@ export function seedsOf(profile, genreIds, { tmdb = false } = {}) {
     tvActors: top(profile.actors, 4, (id) => /^tm\d+$/.test(id)), // acteurs de séries (identifiants TVMaze)
     genres: top(profile.genres, 3, (name) => !!genreIds[name]),
     cold: profile.rated < MIN_RATED,
+    country: favouriteCountry(profile), // (V6 bonus) rangée « Cinéma coréen… »
+    decade: favouriteDecade(profile), // (V6 bonus) rangée « Classiques des années 70 »
   };
-  seeds.key = JSON.stringify([`v${ALGO_VERSION}`, seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres, tmdb ? seeds.themes : 0]);
+  seeds.key = JSON.stringify([`v${ALGO_VERSION}`, seeds.cold, seeds.directors, seeds.actors, seeds.tvActors, seeds.genres, tmdb ? seeds.themes : 0, seeds.country, seeds.decade]);
   return seeds;
 }
 

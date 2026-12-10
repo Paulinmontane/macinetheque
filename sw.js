@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v14'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v15'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -42,6 +42,8 @@ const SHELL = [
   'css/fonts.css', 'fonts/manrope-latin.woff2', 'fonts/manrope-latin-ext.woff2',
   // V6 mission 3 : TMDB (thèmes, où regarder, écran « Choisis 5 films », abonnements, À propos)
   'js/api/tmdb.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
+  // V6 idées bonus : Ce soir, Explorer (week-end, la suite, pépites, rattrapage), carte des goûts, soirée à deux
+  'js/reco/bonus.js', 'js/views/explorer.js', 'js/views/tastemap.js', 'js/views/duo.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

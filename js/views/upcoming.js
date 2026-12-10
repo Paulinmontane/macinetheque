@@ -3,6 +3,8 @@
 //  mes séries et nouvelles séries très attendues (TVMaze), avec une section
 //  « Pour toi » tirée de mon profil de goûts. Chaque source est indépendante :
 //  si l'une ne répond pas, l'autre s'affiche quand même.
+//  (V6 bonus) « De tes réalisateurs et acteurs préférés » : leurs prochains films annoncés (Wikidata),
+//  avec « À voir » pour être prévenu le jour de la sortie (notifications « sorties »).
 // ============================================================================
 import { h, icon, toast, formatDate, todayISO, shiftDate, isAbort } from '../utils.js';
 import { state, findItem, ratingsOf, isInWatchlist, addToWatchlist, removeFromWatchlist, subscribe } from '../store.js';
@@ -10,7 +12,8 @@ import { loadItem, thumbnail } from '../catalog.js';
 import { poster, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { upcomingFilms, upcomingPremieres, nextEpisode, releaseDates, kept, keep, isRecent } from '../api/upcoming.js';
 import { onPageRefresh } from '../live.js';
-import { getFilmsFacts, getCredits } from '../api/wikidata.js';
+import { getFilmsFacts, getCredits, upcomingByPeople } from '../api/wikidata.js';
+import { catchUpPeople } from '../reco/bonus.js';
 import { currentProfile } from '../reco/engine.js';
 import { scoreCandidate, MIN_RATED } from '../reco/profile.js';
 
@@ -49,6 +52,7 @@ export function renderUpcoming(root) {
     premieres: kept('premieres')?.value || null, premieresError: null, // nouvelles séries attendues
     available: [], // films de ma liste « à voir » enfin sortis
     forYou: keptForYou?.value || null, forYouState: keptForYou ? 'ok' : 'loading', // sélection « Pour toi »
+    people: null, peopleState: 'loading', // (V6 bonus) prochains films de mes réalisateurs et acteurs préférés
   };
   let filter = 'all';
   const syncs = new Set(); // boutons « À voir » à mettre à jour
@@ -101,8 +105,8 @@ export function renderUpcoming(root) {
   }
 
   // ------------------------------------------------------------- une carte
-  /** entry : { item, date, label, badge, reason } */
-  function upCard({ item, date, label, badge = null, reason = null }) {
+  /** entry : { item, date, label, badge, reason, when (texte de date à la place de la date exacte) } */
+  function upCard({ item, date, label, badge = null, reason = null, when = null }) {
     let box = poster(item);
     const holder = h('div', { class: 'up-card__poster' }, box);
     if (!item.thumb_url && !item.poster_url && item.wiki) { // film Wikidata : l'affiche vient de Wikipédia, chargée à l'approche
@@ -118,7 +122,7 @@ export function renderUpcoming(root) {
         h('div', { class: 'up-card__top' }, holder,
           h('span', { class: `up-card__when${badge ? ' up-card__when--ok' : ''}` }, badge || countdown(date))),
         h('h3', { class: 'up-card__title' }, item.title),
-        h('p', { class: 'up-card__meta' }, [label, formatDate(date, { short: true })].filter(Boolean).join(' · ')),
+        h('p', { class: 'up-card__meta' }, [label, when || formatDate(date, { short: true })].filter(Boolean).join(' · ')),
         ...(reason ? [h('p', { class: 'up-card__reason' }, reason)] : [])),
       watchButton(saved ? { ...item, source: saved.source, source_id: saved.source_id } : item));
   }
@@ -170,6 +174,17 @@ export function renderUpcoming(root) {
           : data.forYouState === 'cold' ? h('p', { class: 'muted' }, 'Note quelques films ou séries : je repérerai ici les sorties qui te correspondent.')
             : picks.length ? h('div', { class: 'up-row' }, picks.map(upCard))
               : h('p', { class: 'muted' }, 'Rien de particulier pour tes goûts dans les prochaines sorties.')));
+    }
+    // (V6 bonus) De tes réalisateurs et acteurs préférés
+    if (filter !== 'serie' && data.peopleState !== 'none') {
+      parts.push(h('section', { class: 'up-foryou up-people' },
+        h('h2', { class: 'section-title' }, icon('user', 18), ' De tes réalisateurs et acteurs préférés'),
+        data.peopleState === 'loading' ? h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Je cherche les prochains films de tes personnes préférées…')
+          : data.peopleState === 'cold' ? h('p', { class: 'muted' }, 'Note quelques films : je repérerai ici les prochains films de tes réalisateurs et acteurs préférés.')
+            : data.people?.length ? h('div', {},
+              h('p', { class: 'muted up-people__hint' }, 'Ajoute-les à « À voir » : tu seras prévenu le jour de leur sortie (notifications « sorties de ta liste à voir »).'),
+              h('div', { class: 'up-row' }, data.people.map(upCard)))
+              : h('p', { class: 'muted' }, 'Aucun nouveau film annoncé pour tes réalisateurs et acteurs préférés pour le moment.')));
     }
     // Films
     if (filter !== 'serie') {
@@ -345,11 +360,47 @@ export function renderUpcoming(root) {
     return { value: result.score - result.parts.popularity, reason };
   }
 
+  /** (V6 bonus) Les prochains films de mes réalisateurs (6) et acteurs (8) préférés, gardés 1 jour. */
+  async function loadPeople() {
+    const profile = currentProfile();
+    const people = catchUpPeople(profile, { directors: 6, actors: 8 });
+    if (profile.rated < MIN_RATED || !people.length) { data.peopleState = 'cold'; draw(); return; }
+    const byId = new Map(people.map((p) => [p.id, p]));
+    try {
+      const rows = await upcomingByPeople(people.map((p) => p.id), signal);
+      const films = new Map(); // un film, même avec deux de mes personnes préférées, n'apparaît qu'une fois
+      for (const row of rows) {
+        if (findItem('wikidata', row.qid) && ratingsOf(findItem('wikidata', row.qid).id).length) continue; // déjà vu
+        const old = films.get(row.qid);
+        if (!old || (row.role === 'realisateur' && old.role !== 'realisateur')) films.set(row.qid, row);
+      }
+      const chosen = [...films.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 16);
+      const facts = chosen.length ? await getFilmsFacts(chosen.map((r) => r.qid), signal, { keep: true }) : new Map();
+      if (signal.aborted) return;
+      data.people = chosen.map((row) => {
+        const fact = facts.get(row.qid);
+        if (!fact?.title) return null;
+        const person = byId.get(row.person);
+        const yearOnly = row.date.endsWith('-01-01'); // Wikidata ne connaît souvent que l'année
+        const item = { source: 'wikidata', source_id: row.qid, wikidata_id: row.qid, type: 'film', title: fact.title, year: Number(row.date.slice(0, 4)),
+          genres: fact.genres, countries: fact.countries, runtime: fact.runtime, poster_url: fact.commonsImage, thumb_url: fact.commonsImage, wiki: fact.wiki };
+        return { item, date: row.date, label: 'Film', badge: yearOnly ? `En ${row.date.slice(0, 4)}` : null, when: yearOnly ? `sortie prévue en ${row.date.slice(0, 4)}` : null,
+          reason: person ? (row.role === 'realisateur' ? `Nouveau film de ${person.name}` : `Avec ${person.name}`) : null };
+      }).filter(Boolean).slice(0, 12);
+      data.peopleState = 'ok';
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      data.peopleState = 'none'; // Wikidata ne répond pas : la section n'est pas affichée
+    }
+    if (!signal.aborted) draw();
+  }
+
   const unsubscribe = subscribe(() => { for (const sync of syncs) sync(); });
   draw();
   loadFilms();
   loadPremieres();
   loadMine();
+  loadPeople();
   // tirer pour actualiser : tout est redemandé ; toutes les 5 min : seulement ce qui a vieilli
   onPageRefresh(({ force }) => Promise.all([loadFilms({ force }), loadPremieres({ force }), loadMine({ force })]), { every: 5 * 60 * 1000 });
   return () => { controller.abort(); unsubscribe(); posterObserver?.disconnect(); };

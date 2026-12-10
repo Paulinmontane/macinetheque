@@ -19,6 +19,7 @@ import { react, reactionControl } from '../ui/reactions.js';
 import { addToListButton } from './lists.js';
 import { remember } from '../catalog.js';
 import { onPageRefresh } from '../live.js';
+import { duoSection } from './duo.js';
 
 const STEP = 12;
 const filters = { friend: '', type: 'all' }; // gardés tant que l'onglet reste ouvert
@@ -72,7 +73,9 @@ export function renderFriendsLoved(root) {
   more.addEventListener('click', () => { visible += STEP; draw(); });
   const bar = h('div', { class: 'reco-bar' },
     h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons), friendSelect);
+  const duo = duoSection({ signal }); // (V6 bonus) « Soirée à deux » : une idée pour moi ET un ami choisi
   root.append(
+    ...(duo ? [duo] : []),
     h('div', { class: 'friends-page__level' },
       h('span', { class: 'friends-page__label' }, 'Avis des amis'),
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Combien d’avis d’amis afficher' }, levelButtons)),

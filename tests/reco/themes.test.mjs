@@ -82,7 +82,7 @@ check('départ : ses mots-clés comptent aussi comme thèmes aimés', few.themes
 
 // ---- clé des suggestions : change avec la version de l’algorithme et avec les thèmes
 const g = { Action: 1, Drame: 2 };
-check('clé : la version 3 est dans la clé (les suggestions d’avant sont recalculées)', P.seedsOf(profile, g).key.includes('v3') && P.ALGO_VERSION === 3);
+check('clé : la version 4 est dans la clé (les suggestions d’avant sont recalculées)', P.seedsOf(profile, g).key.includes('v4') && P.ALGO_VERSION === 4);
 check('clé : avec TMDB elle dépend de mes thèmes préférés, sans TMDB non', P.seedsOf(profile, g, { tmdb: true }).key !== P.seedsOf(profile, g, { tmdb: false }).key && P.seedsOf(profile, g, { tmdb: true }).themes.length >= 1 && P.seedsOf(profile, g).themes.length === 0);
 
 // ---- rangées (calculs purs)

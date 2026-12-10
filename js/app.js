@@ -24,7 +24,7 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
-  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
+  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'explorer', 'gouts', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
   { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil', 'confidentialite'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
 ];
@@ -32,7 +32,7 @@ const NAV = [
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
 const GROUPS = [
-  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
+  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['explorer', 'Explorer'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
   { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
 ];
 const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page)) || null;
@@ -112,7 +112,8 @@ function showShell() {
 //    #/                     → collection        #/a-voir → liste à voir
 //    #/pour-toi             → suggestions       #/compte → compte
 //    #/stats, #/recaps      → onglet Stats       #/importer → import Netflix / Prime Video
-//    #/pour-toi, #/amis-ont-aime, #/a-voir, #/prochainement → onglet Pour toi   #/refus → mes refus   #/amis → amis
+//    #/pour-toi, #/explorer, #/amis-ont-aime, #/a-voir, #/prochainement → onglet Pour toi   #/refus → mes refus   #/amis → amis
+//    #/gouts                → ma carte des goûts (V6 bonus)
 //    #/recherche/<texte>    → résultats
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
@@ -150,6 +151,8 @@ function route({ keepScroll = false } = {}) {
   let target;
   if (page === 'a-voir') target = lazy(() => import('./views/watchlist.js'), (m) => m.renderWatchlist(root));
   else if (page === 'pour-toi') target = lazy(() => import('./views/foryou.js'), (m) => m.renderForYou(root));
+  else if (page === 'explorer') target = lazy(() => import('./views/explorer.js'), (m) => m.renderExplorer(root));
+  else if (page === 'gouts') target = lazy(() => import('./views/tastemap.js'), (m) => m.renderTasteMap(view));
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
   else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
   else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));

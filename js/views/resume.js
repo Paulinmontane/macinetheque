@@ -74,6 +74,18 @@ function startedSeries() {
   return list.sort((a, b) => (a.touched < b.touched ? 1 : a.touched > b.touched ? -1 : 0));
 }
 
+/**
+ * (V6 bonus, « La suite de ce que tu regardes ») Mes séries en cours, actives (touchées depuis moins
+ * de 3 mois, pas abandonnées), dont le prochain épisode est connu et déjà sorti :
+ * [{ item, next, code: « S02E06 », newSeason: vrai si c'est le 1er épisode d'une nouvelle saison }].
+ */
+export function upNext() {
+  const cutoff = shiftDate(todayISO(), -PAUSE_DAYS);
+  return startedSeries()
+    .filter((entry) => entry.item.status !== 'abandoned' && entry.touched >= cutoff && entry.next && typeof entry.next === 'object')
+    .map((entry) => ({ item: entry.item, next: entry.next, code: codeOf(entry.item, entry.next), newSeason: entry.next.episode === 1 && entry.next.season > 1 }));
+}
+
 /** Séries abandonnées (même celles dont on ne connaît pas le prochain épisode). */
 const abandonedItems = () => [...state.items.values()].filter((item) => item.type === 'serie' && item.status === 'abandoned');
 

@@ -3,6 +3,7 @@
    « Mes amis ont aimé », « Mes refus ». Couleurs : variables du thème uniquement.
    ============================================================================ */
 .reco-bar__refused { margin-left: auto; color: var(--accent-text); font-size: 0.84rem; font-weight: 600; padding: 6px 4px; }
+.reco-bar__link { color: var(--accent-text); font-size: 0.84rem; font-weight: 600; padding: 6px 4px; }
 .reco-bar__refused:hover { text-decoration: underline; }
 .reco-bar__refused + .reco-bar__refresh { margin-left: 0; }
 
@@ -133,3 +134,92 @@
 .about__tmdb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 10px; }
 .about__logo { display: block; width: 110px; height: auto; } /* le logo de TMDB reste plus discret que celui du site */
 .about__text { margin: 0 0 8px; font-size: 0.86rem; text-wrap: pretty; }
+
+/* ============================================================================
+   V6 — idées bonus : « Ce soir, je regarde… », plateformes des suggestions, Explorer (playlist du week-end,
+   la suite, pépites, rattrapage), Ma carte des goûts, Soirée à deux. Couleurs : variables du thème uniquement.
+   ============================================================================ */
+/* « Ce soir, je regarde… » */
+.tonight { display: grid; gap: 10px; padding: 14px; margin: -4px 0 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.tonight[hidden] { display: none; }
+.tonight__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tonight__label { min-width: 74px; color: var(--muted); font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.tonight__reset { justify-self: start; }
+.tonight__note { margin: 0; font-size: 0.86rem; }
+.tonight__note:empty { display: none; }
+.reco-bar__mine { font-size: 0.86rem; }
+.reco__runtime { color: var(--faint); }
+.reco__meta .where__badge { margin-top: 0; }
+
+/* Explorer */
+.explore-section, .explore-next, .explore-catch, .explore-facets { margin-bottom: 26px; }
+.explore-title { font-size: 1.1rem; font-weight: 700; color: var(--title); margin: 0 0 6px; }
+.explore-head { margin-bottom: 12px; }
+.explore-head p { margin: 0; font-size: 0.88rem; }
+.explore-next:empty, .explore-catch:empty, .explore-facets:empty, .weekend:empty { display: none; }
+.explore-catch__rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.reco-tile__poster { display: block; }
+.reco-tile__badge { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.72rem; font-weight: 700; }
+.explore-map { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin: 8px 0 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; transition: border-color 0.2s var(--ease); }
+.explore-map:hover { border-color: var(--accent-line); }
+.explore-map > span { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.explore-map strong { color: var(--title); }
+.explore-map .muted { font-size: 0.86rem; }
+.explore-map svg { color: var(--accent-text); flex: none; }
+
+/* Playlist du week-end */
+.weekend__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.weekend__card { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.weekend__card.is-done { opacity: 0.72; }
+.weekend__slot { grid-column: 1 / -1; justify-self: start; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.weekend__poster .poster { width: 92px; }
+.weekend__body { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.weekend__title { margin: 0; font-size: 0.98rem; line-height: 1.25; overflow-wrap: anywhere; }
+.weekend__title a { color: var(--title); text-decoration: none; }
+.weekend__meta, .weekend__why { margin: 0; font-size: 0.8rem; }
+.weekend__why { color: var(--muted); }
+.weekend__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.weekend__done { display: inline-flex; align-items: center; gap: 4px; color: var(--success); font-size: 0.84rem; font-weight: 600; }
+@media (max-width: 900px) { .weekend__grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Ma carte des goûts */
+.taste__intro { color: var(--muted); margin: 0 0 16px; }
+.taste__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.taste__section, .taste__muted { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.taste__muted { margin-top: 16px; }
+.taste__title { margin: 0 0 10px; font-size: 1rem; color: var(--title); }
+.taste__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.taste__row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 0.88rem; }
+.taste__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.taste__bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.taste__fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.taste__count { font-size: 0.76rem; white-space: nowrap; }
+.taste__remove { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.taste__remove:hover { border-color: var(--danger); color: var(--danger); }
+.taste__less { margin: 10px 0 0; font-size: 0.82rem; }
+.taste__chips { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.taste__chips li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.taste__chips .chip { padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 0.84rem; }
+.taste__foot { margin-top: 18px; font-size: 0.84rem; }
+
+/* Soirée à deux */
+.duo { margin: 0 0 20px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.duo__summary { cursor: pointer; padding: 4px 0; }
+.duo__intro { font-size: 0.86rem; margin: 8px 0; }
+.duo__bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.duo__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.duo__card { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.duo__poster .poster { width: 70px; }
+.duo__body { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.duo__title { margin: 0; font-size: 0.94rem; overflow-wrap: anywhere; }
+.duo__title a { color: var(--title); text-decoration: none; }
+.duo__meta, .duo__why { margin: 0; font-size: 0.8rem; }
+.duo__why { color: var(--accent-text); }
+.duo__tag { justify-self: start; color: var(--success); font-size: 0.82rem; font-weight: 600; }
+
+/* Prochainement : de tes réalisateurs et acteurs préférés */
+.up-people__hint { font-size: 0.84rem; margin: 0 0 10px; }
+
+/* Sous-onglets de « Pour toi » : 5 onglets sur téléphone, on fait défiler plutôt que d'écraser */
+@media (max-width: 480px) { .subnav { grid-auto-columns: max-content; } }
+.explore-note:empty { display: none; }

@@ -8,6 +8,9 @@
 //  Avec TMDB (V6 mission 3) : des rangées d'affiches au-dessus de la liste (« Parce que tu as aimé… »,
 //  « Dans tes thèmes préférés », « Pépites peu connues »), le thème parmi les raisons, et un écran
 //  « Choisis 5 films que tu adores » tant qu'on a moins de 10 notes.
+//  Idées bonus de la V6 : « Ce soir, je regarde… » (durée, humeur, seul ou à plusieurs : la liste est
+//  réordonnée, voir js/reco/bonus.js) et, avec TMDB, les plateformes de chaque suggestion et le filtre
+//  « Seulement sur mes plateformes » (mes abonnements choisis dans les Réglages).
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
 import { state, addToWatchlist } from '../store.js';
@@ -26,9 +29,14 @@ import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
+import { tonightOrder, MOODS, SHORT_MINUTES } from '../reco/bonus.js';
+import * as watch from '../watch.js';
 
 const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
-const filters = { type: 'all', genre: '' }; // gardés tant que l'onglet reste ouvert
+// gardés tant que l'onglet reste ouvert ; tonight = « Ce soir, je regarde… », mine = seulement sur mes plateformes
+const filters = { type: 'all', genre: '', tonight: { short: false, mood: '', company: '' }, mine: false };
+const tonightOn = () => filters.tonight.short || !!filters.tonight.mood || !!filters.tonight.company;
+const availability = new Map(); // « source:id » → plateformes (TMDB), gardé tant que l'onglet reste ouvert
 const keyOf = (candidate) => `${candidate.source}:${candidate.source_id}`;
 
 /** Les deux premières phrases d'un résumé (assez pour une carte). */
@@ -95,6 +103,40 @@ export function renderForYou(root) {
     } }, label));
   genreSelect.addEventListener('change', () => { filters.genre = genreSelect.value; redraw(); });
   refresh.addEventListener('click', () => load(true));
+  // ---- « Ce soir, je regarde… » : un panneau de choix rapides (rien n'est enregistré)
+  const tonightButton = h('button', { class: 'btn btn--small reco-bar__tonight', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'reco-tonight' }, icon('sparkles', 16), 'Ce soir…');
+  const tonightPanel = h('div', { class: 'tonight', id: 'reco-tonight', hidden: true });
+  const tonightNote = h('p', { class: 'tonight__note muted', 'aria-live': 'polite' });
+  tonightButton.addEventListener('click', () => {
+    tonightPanel.hidden = !tonightPanel.hidden;
+    tonightButton.setAttribute('aria-expanded', String(!tonightPanel.hidden));
+  });
+  const chip = (label, pressed, onClick, data = {}) => {
+    const button = h('button', { class: 'chip-btn', type: 'button', 'aria-pressed': String(pressed), dataset: data }, label);
+    button.addEventListener('click', onClick);
+    return button;
+  };
+  function drawTonight() {
+    const t = filters.tonight;
+    const group = (title, children) => h('div', { class: 'tonight__group', role: 'group', 'aria-label': title }, h('span', { class: 'tonight__label' }, title), ...children);
+    tonightPanel.replaceChildren(
+      group('Durée', [chip(`Moins de ${Math.floor(SHORT_MINUTES / 60)} h ${SHORT_MINUTES % 60}`, t.short, () => { t.short = !t.short; changed(); }, { tonight: 'short' })]),
+      group('Humeur', Object.entries(MOODS).map(([id, mood]) => chip(mood.label, t.mood === id, () => { t.mood = t.mood === id ? '' : id; changed(); }, { mood: id }))),
+      group('Avec qui', [['seul', 'Seul'], ['groupe', 'À plusieurs']].map(([id, label]) => chip(label, t.company === id, () => { t.company = t.company === id ? '' : id; changed(); }, { company: id }))),
+      ...(tonightOn() ? [h('button', { class: 'btn btn--small btn--ghost tonight__reset', type: 'button', onClick: () => { filters.tonight = { short: false, mood: '', company: '' }; changed(); } }, 'Tout effacer')] : []),
+      tonightNote);
+    tonightButton.classList.toggle('btn--active', tonightOn());
+  }
+  function changed() { drawTonight(); visible = STEP; redraw(); }
+  drawTonight();
+
+  // ---- avec TMDB : « Seulement sur mes plateformes » (si j'ai choisi mes abonnements dans les Réglages)
+  const whereOn = watch.available();
+  const mineToggle = whereOn && watch.myProviders().length
+    ? h('label', { class: 'switch reco-bar__mine' },
+      h('input', { type: 'checkbox', class: 'switch__input', checked: filters.mine || null, onChange: (event) => { filters.mine = event.target.checked; visible = STEP; redraw(); } }),
+      h('span', { class: 'switch__label' }, 'Seulement sur mes plateformes'))
+    : null;
   const refused = h('a', { class: 'reco-bar__refused', href: '#/refus' });
   const countRefused = () => { refused.textContent = state.dismissed.size ? `Mes refus (${state.dismissed.size})` : 'Mes refus'; };
   countRefused();
@@ -103,8 +145,9 @@ export function renderForYou(root) {
     pageHeader('Pour toi', 'Des idées de films et de séries d’après tes goûts.'),
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
-      genreSelect, refused, refresh),
-    cold, startBox, fresh, note, rowsBox, list, more);
+      genreSelect, tonightButton, ...(mineToggle ? [mineToggle] : []), refused,
+      h('a', { class: 'reco-bar__link', href: '#/gouts' }, 'Ma carte des goûts'), refresh),
+    tonightPanel, cold, startBox, fresh, note, rowsBox, list, more);
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
@@ -135,14 +178,15 @@ export function renderForYou(root) {
   function redraw() {
     const result = ranked();
     syncChrome(result);
-    const top = result.list.slice(0, visible);
+    const ordered = arranged(result.list);
+    const top = ordered.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
     drawRows(result);
-    more.hidden = result.list.length <= visible;
+    more.hidden = ordered.length <= visible;
     if (!top.length) {
       list.replaceChildren(...(loading ? skeletons() : [emptyState({
         iconName: 'sparkles',
-        title: candidates.length ? 'Plus de suggestion avec ces filtres' : 'Pas de suggestion pour le moment',
+        title: filters.mine && checking ? 'Recherche de ce qui est sur tes plateformes…' : candidates.length ? 'Plus de suggestion avec ces filtres' : 'Pas de suggestion pour le moment',
         text: candidates.length ? 'Change de filtre, ou rafraîchis pour en chercher d’autres.' : 'Les sources ne répondent peut-être pas. Réessaie dans un instant.',
         action: h('button', { class: 'btn', type: 'button', onClick: () => load(true) }, 'Rafraîchir'),
       })]));
@@ -151,9 +195,48 @@ export function renderForYou(root) {
     list.replaceChildren(...top.map((entry) => card(entry)));
   }
 
-  /** Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail). */
+  /**
+   * L'ordre affiché : « Ce soir, je regarde… » réordonne (et « court » retire ce qui est trop long) ;
+   * « Seulement sur mes plateformes » garde ce qui est disponible chez moi (vérifié avec TMDB, par paquets).
+   */
+  let checking = false;
+  function arranged(list) {
+    let out = list;
+    if (tonightOn()) {
+      const { list: reordered, matched } = tonightOrder(out, filters.tonight);
+      out = reordered;
+      tonightNote.textContent = !out.length ? 'Rien ne correspond : essaie un autre choix.'
+        : filters.tonight.mood ? `${matched} idée${matched > 1 ? 's' : ''} pour « ${MOODS[filters.tonight.mood].label.toLowerCase()} » en tête de liste.`
+          : `${out.length} idée${out.length > 1 ? 's' : ''} pour ce soir.`;
+    } else tonightNote.textContent = '';
+    if (filters.mine && whereOn) {
+      const unknown = out.slice(0, 60).filter((entry) => !availability.has(keyOf(entry.candidate)));
+      if (unknown.length) checkPlatforms(unknown.map((entry) => entry.candidate));
+      out = out.filter((entry) => { const data = availability.get(keyOf(entry.candidate)); return data && watch.availableForMe(data); });
+    }
+    return out;
+  }
+  /** Vérifie les plateformes de plusieurs suggestions (4 à la fois), puis redessine. */
+  let platformRun = null;
+  function checkPlatforms(list) {
+    if (platformRun) return;
+    checking = true;
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length && !signal.aborted) {
+        const candidate = list[next++];
+        try { availability.set(keyOf(candidate), await watch.providersOf(candidate, { signal })); } catch (error) { if (isAbort(error)) return; availability.set(keyOf(candidate), { known: false }); }
+      }
+    };
+    platformRun = Promise.all([worker(), worker(), worker(), worker()]).finally(() => {
+      platformRun = null; checking = false;
+      if (!signal.aborted) redraw();
+    });
+  }
+
+  /** Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail), et pas pendant « Ce soir ». */
   function drawRows(result) {
-    const rows = tmdbActive() ? buildRows(result.list, result.profile) : [];
+    const rows = tmdbActive() && !tonightOn() && !filters.mine ? buildRows(result.list, result.profile) : [];
     rowsBox.replaceChildren(...rows.map(rowNode));
   }
 
@@ -245,13 +328,15 @@ export function renderForYou(root) {
     const seen = h('button', { class: 'btn btn--small btn--primary', type: 'button' }, icon('check', 16), 'Déjà vu → noter');
     const later = h('button', { class: 'btn btn--small', type: 'button' }, icon('bookmark', 16), 'À voir');
     const reaction = reactionControl({ onPick: (picked) => dismiss(picked) });
+    const metaLine = h('div', { class: 'reco__meta' },
+          h('span', { class: `badge badge--${candidate.type}` }, typeLabel(candidate)),
+          ...(entry.discovery ? [h('span', { class: 'badge badge--discovery' }, 'Sors de ta zone')] : []),
+          h('span', {}, [candidate.year, (candidate.countries || [])[0], (candidate.genres || []).slice(0, 2).join(', ')].filter(Boolean).join(' · ')),
+          ...(candidate.runtime > 0 ? [h('span', { class: 'reco__runtime' }, candidate.type === 'serie' ? `${candidate.runtime} min / épisode` : `${candidate.runtime} min`)] : []));
     const node = h('article', { class: 'reco', dataset: { key: keyOf(candidate) } },
       posterBox,
       h('div', { class: 'reco__body' },
-        h('div', { class: 'reco__meta' },
-          h('span', { class: `badge badge--${candidate.type}` }, typeLabel(candidate)),
-          ...(entry.discovery ? [h('span', { class: 'badge badge--discovery' }, 'Sors de ta zone')] : []),
-          h('span', {}, [candidate.year, (candidate.countries || [])[0], (candidate.genres || []).slice(0, 2).join(', ')].filter(Boolean).join(' · '))),
+        metaLine,
         h('h2', { class: 'reco__title' }, h('a', { href: itemUrl(candidate) }, candidate.title)),
         why, explain,
         summary),
@@ -281,6 +366,17 @@ export function renderForYou(root) {
         paintSummary();
       } catch (error) { if (!isAbort(error)) paintSummary(); /* traduction indisponible : texte d'origine */ }
     });
+    // -- où regarder (avec TMDB) : les logos des plateformes, quand la carte arrive à l'écran
+    if (whereOn) {
+      const paintWhere = (data) => { const badge = data && watch.whereBadge(data); if (badge && node.isConnected !== false) metaLine.append(badge); };
+      const known = availability.get(keyOf(candidate));
+      if (known) paintWhere(known);
+      else {
+        const watchJob = () => watch.providersOf(candidate, { signal }).then((data) => { availability.set(keyOf(candidate), data); paintWhere(data); }).catch(() => {});
+        whereJobs.set(node, watchJob);
+        whereObserver.observe(node);
+      }
+    }
 
     // -- actions
     const busy = (value) => { [seen, later, ...node.querySelectorAll('.react button')].forEach((button) => { button.disabled = value; }); };
@@ -343,6 +439,15 @@ export function renderForYou(root) {
   }, { rootMargin: '200px' });
   const jobs = new WeakMap();
   function whenVisible(node, job) { jobs.set(node, job); observer.observe(node); }
+  // plateformes (TMDB) : même principe, avec leur propre observateur (une carte a deux tâches)
+  const whereJobs = new WeakMap();
+  const whereObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      whereObserver.unobserve(entry.target);
+      whereJobs.get(entry.target)?.();
+    }
+  }, { rootMargin: '200px' });
 
   /** Les affiches et résumés récupérés rejoignent le cache (une écriture groupée). */
   function scheduleCacheSave() {
@@ -434,6 +539,7 @@ export function renderForYou(root) {
     controller.abort();
     start?.stop();
     observer.disconnect();
+    whereObserver.disconnect();
     if (cacheTimer) { clearTimeout(cacheTimer); if (candidates.length && seedsKey) saveCache(seedsKey, candidates, generatedAt || undefined); }
   };
 }
