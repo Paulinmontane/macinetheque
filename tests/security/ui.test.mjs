@@ -47,7 +47,8 @@ for (const conf of [{ name: 'ordinateur' }, { name: 'iPhone clair', phone: true,
     await page.evaluate((s) => { location.hash = s; }, screen);
     await page.waitForTimeout(1800);
     seen.push(...(await page.evaluate(() => window.__csp || [])));
-    const injected = await page.evaluate(() => document.querySelectorAll('img[src="x"], script:not([src])').length);
+    // (les 2 blocs de données JSON de index.html — listes de fichiers à précharger — ne sont jamais exécutés : on ne les compte pas)
+    const injected = await page.evaluate(() => document.querySelectorAll('img[src="x"], script:not([src]):not([type="application/json"])').length);
     if (injected) check(`${tag} ${screen} : aucune balise injectée`, false, `${injected} balise(s)`);
   }
   check(`${tag} textes piégés jamais exécutés (18 écrans)`, await page.evaluate(() => window.__xss) === undefined && dialogs.length === 0, dialogs.join(' | '));

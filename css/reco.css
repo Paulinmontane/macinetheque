@@ -3,6 +3,7 @@
    « Mes amis ont aimé », « Mes refus ». Couleurs : variables du thème uniquement.
    ============================================================================ */
 .reco-bar__refused { margin-left: auto; color: var(--accent-text); font-size: 0.84rem; font-weight: 600; padding: 6px 4px; }
+.reco-bar__link { color: var(--accent-text); font-size: 0.84rem; font-weight: 600; padding: 6px 4px; }
 .reco-bar__refused:hover { text-decoration: underline; }
 .reco-bar__refused + .reco-bar__refresh { margin-left: 0; }
 
@@ -62,3 +63,163 @@
   .explain__row { grid-template-columns: 78px 1fr 36px; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .undo-bar { transition: none; } }
+
+/* ============================================================================
+   V6 mission 3 — TMDB : rangées d'affiches, écran « Choisis 5 films », où regarder, abonnements, À propos
+   ============================================================================ */
+.reco__theme { color: var(--accent-text); font-weight: 600; }
+
+/* rangées d'affiches (au-dessus de la liste) */
+.reco-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; margin: 4px 0 26px; } /* minmax(0, …) : une rangée ne doit jamais élargir la page */
+.reco-row { min-width: 0; }
+.reco-rows:empty { display: none; }
+.reco-row__title { font-size: 1.02rem; font-weight: 700; color: var(--title); margin: 0 0 4px; }
+.reco-row__sub { margin: 0 0 8px; color: var(--muted); font-size: 0.84rem; }
+.reco-row__scroll { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 10px; margin: 0 calc(var(--gutter) * -1); padding-inline: var(--gutter); scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.reco-tile { flex: none; width: 118px; display: grid; gap: 4px; align-content: start; scroll-snap-align: start; color: var(--text); text-decoration: none; }
+.reco-tile .poster { width: 118px; }
+.reco-tile__title { color: var(--title); font-size: 0.84rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.reco-tile__meta { color: var(--faint); font-size: 0.74rem; }
+.reco-tile:hover .poster { box-shadow: 0 8px 24px var(--shadow-color); }
+.reco-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius); }
+@media (min-width: 700px) { .reco-tile, .reco-tile .poster { width: 138px; } }
+
+/* écran de départ « Choisis 5 films ou séries que tu adores » */
+.reco-start:empty { display: none; }
+.start { display: grid; gap: 12px; margin-bottom: 22px; }
+.start__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.start__head .link { flex: none; }
+.start__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.start__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.start__tile { position: relative; display: grid; gap: 4px; align-content: start; padding: 0; border: 2px solid transparent; border-radius: calc(var(--radius) + 2px); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.start__tile.skeleton { aspect-ratio: 2 / 3; }
+.start__tile[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.start__tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.start__check { position: absolute; top: 6px; right: 6px; display: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.start__tile[aria-pressed="true"] .start__check { display: grid; }
+.start__title { padding: 0 4px 4px; font-size: 0.78rem; font-weight: 600; color: var(--title); line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.start__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.start__count { color: var(--muted); font-size: 0.86rem; font-weight: 600; }
+
+/* où regarder (fiche d'une œuvre) */
+.where { display: grid; gap: 8px; margin: 14px 0 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.where__title { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--title); }
+.where__body { display: grid; gap: 10px; }
+.where__group { display: grid; gap: 6px; }
+.where__label { color: var(--muted); font-size: 0.76rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.where__logos { display: flex; flex-wrap: wrap; gap: 8px; }
+.where__logo { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; background: var(--surface-2); border: 2px solid transparent; }
+.where__logo.is-mine { border-color: var(--accent); }
+.where__name { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.8rem; color: var(--text); }
+.where__unknown { margin: 0; color: var(--muted); font-size: 0.88rem; }
+.where__foot { margin: 0; font-size: 0.74rem; }
+.where__foot a { color: var(--accent-text); }
+
+/* pastille « où regarder » d'une carte de la liste À voir */
+.card__where { min-height: 0; }
+.card__where:empty { display: none; }
+.where__badge { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.where__badge .where__logo { width: 24px; height: 24px; border-radius: 6px; border-width: 2px; }
+.where__more, .where__free { color: var(--muted); font-size: 0.74rem; font-weight: 700; }
+.watch-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 14px; font-size: 0.86rem; }
+.watch-filter a { color: var(--accent-text); }
+
+/* Réglages : mes abonnements, à propos */
+.subs__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.subs__item { display: grid; justify-items: center; gap: 6px; padding: 10px 6px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.subs__item:hover { border-color: var(--line-strong); }
+.subs__item[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.subs__item .where__logo { width: 44px; height: 44px; }
+.subs__name { font-size: 0.72rem; font-weight: 600; text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
+.about__tmdb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 10px; }
+.about__logo { display: block; width: 110px; height: auto; } /* le logo de TMDB reste plus discret que celui du site */
+.about__text { margin: 0 0 8px; font-size: 0.86rem; text-wrap: pretty; }
+
+/* ============================================================================
+   V6 — idées bonus : « Ce soir, je regarde… », plateformes des suggestions, Explorer (playlist du week-end,
+   la suite, pépites, rattrapage), Ma carte des goûts, Soirée à deux. Couleurs : variables du thème uniquement.
+   ============================================================================ */
+/* « Ce soir, je regarde… » */
+.tonight { display: grid; gap: 10px; padding: 14px; margin: -4px 0 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.tonight[hidden] { display: none; }
+.tonight__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tonight__label { min-width: 74px; color: var(--muted); font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.tonight__reset { justify-self: start; }
+.tonight__note { margin: 0; font-size: 0.86rem; }
+.tonight__note:empty { display: none; }
+.reco-bar__mine { font-size: 0.86rem; }
+.reco__runtime { color: var(--faint); }
+.reco__meta .where__badge { margin-top: 0; }
+
+/* Explorer */
+.explore-section, .explore-next, .explore-catch, .explore-facets { margin-bottom: 26px; }
+.explore-title { font-size: 1.1rem; font-weight: 700; color: var(--title); margin: 0 0 6px; }
+.explore-head { margin-bottom: 12px; }
+.explore-head p { margin: 0; font-size: 0.88rem; }
+.explore-next:empty, .explore-catch:empty, .explore-facets:empty, .weekend:empty, .explore-series:empty { display: none; }
+.explore-catch__rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.reco-tile__poster { display: block; }
+.reco-tile__badge { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.72rem; font-weight: 700; }
+.explore-map { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin: 8px 0 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; transition: border-color 0.2s var(--ease); }
+.explore-map:hover { border-color: var(--accent-line); }
+.explore-map > span { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.explore-map strong { color: var(--title); }
+.explore-map .muted { font-size: 0.86rem; }
+.explore-map svg { color: var(--accent-text); flex: none; }
+
+/* Playlist du week-end */
+.weekend__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.weekend__card { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.weekend__card.is-done { opacity: 0.72; }
+.weekend__slot { grid-column: 1 / -1; justify-self: start; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.weekend__poster .poster { width: 92px; }
+.weekend__body { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.weekend__title { margin: 0; font-size: 0.98rem; line-height: 1.25; overflow-wrap: anywhere; }
+.weekend__title a { color: var(--title); text-decoration: none; }
+.weekend__meta, .weekend__why { margin: 0; font-size: 0.8rem; }
+.weekend__why { color: var(--muted); }
+.weekend__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.weekend__done { display: inline-flex; align-items: center; gap: 4px; color: var(--success); font-size: 0.84rem; font-weight: 600; }
+@media (max-width: 900px) { .weekend__grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Ma carte des goûts */
+.taste__intro { color: var(--muted); margin: 0 0 16px; }
+.taste__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.taste__section, .taste__muted { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.taste__muted { margin-top: 16px; }
+.taste__title { margin: 0 0 10px; font-size: 1rem; color: var(--title); }
+.taste__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.taste__row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 0.88rem; }
+.taste__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.taste__bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.taste__fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.taste__count { font-size: 0.76rem; white-space: nowrap; }
+.taste__remove { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.taste__remove:hover { border-color: var(--danger); color: var(--danger); }
+.taste__less { margin: 10px 0 0; font-size: 0.82rem; }
+.taste__chips { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.taste__chips li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.taste__chips .chip { padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 0.84rem; }
+.taste__foot { margin-top: 18px; font-size: 0.84rem; }
+
+/* Soirée à deux */
+.duo { margin: 0 0 20px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.duo__summary { cursor: pointer; padding: 4px 0; }
+.duo__intro { font-size: 0.86rem; margin: 8px 0; }
+.duo__bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.duo__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.duo__card { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.duo__poster .poster { width: 70px; }
+.duo__body { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.duo__title { margin: 0; font-size: 0.94rem; overflow-wrap: anywhere; }
+.duo__title a { color: var(--title); text-decoration: none; }
+.duo__meta, .duo__why { margin: 0; font-size: 0.8rem; }
+.duo__why { color: var(--accent-text); }
+.duo__tag { justify-self: start; color: var(--success); font-size: 0.82rem; font-weight: 600; }
+
+/* Prochainement : de tes réalisateurs et acteurs préférés */
+.up-people__hint { font-size: 0.84rem; margin: 0 0 10px; }
+
+/* Sous-onglets de « Pour toi » : 5 onglets sur téléphone, on fait défiler plutôt que d'écraser */
+@media (max-width: 480px) { .subnav { grid-auto-columns: max-content; } }
+.explore-note:empty { display: none; }

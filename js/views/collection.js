@@ -4,7 +4,7 @@
 // ============================================================================
 import { h, icon, normalize, formatNumber } from '../utils.js';
 import { collection, state } from '../store.js';
-import { card, grid, emptyState, pageHeader } from '../ui/cards.js';
+import { card, lazyGrid, emptyState, pageHeader } from '../ui/cards.js';
 import { pendingRecap, bannerText } from '../recap/service.js';
 import { resumeRow } from './resume.js';
 import { isAnime } from '../anime.js';
@@ -12,7 +12,8 @@ import { goalCard } from './badges.js';
 import { onPageRefresh } from '../live.js';
 
 // Les réglages sont gardés tant que l'onglet reste ouvert.
-const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true };
+const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true, shown: 0 };
+const CHUNK = 60; // cartes dessinées d'un coup (la suite arrive au défilement, voir lazyGrid)
 const filters = { ...DEFAULTS };
 
 const SORTS = {
@@ -33,6 +34,7 @@ export function renderCollection(root, { query = '' } = {}) {
   if (new URLSearchParams(query).get('notes') === 'aucune') filters.minRating = -1; // « Noter mes imports »
   const entries = collection();
   const results = h('div', { class: 'results' });
+  let stopGrid = null; // arrête la surveillance du défilement de la grille précédente
   const count = h('p', { class: 'toolbar__count', 'aria-live': 'polite' });
 
   if (!entries.length) {
@@ -99,7 +101,10 @@ export function renderCollection(root, { query = '' } = {}) {
       select('year', 'Année de sortie', [option('', 'Toutes les années', filters.year), ...years.map((y) => option(y, y, filters.year))]),
       h('div', { class: 'toolbar__sort' }, sortSelect, direction)));
 
-  function update() {
+  // keep : retour sur la page (même nombre de cartes qu'avant, pour retrouver la position) ; sinon, on repart des premières
+  function update(keep = false) {
+    if (!keep) filters.shown = 0;
+    stopGrid?.();
     const needle = normalize(filters.text);
     const minRating = Number(filters.minRating);
     const visible = entries.filter((e) =>
@@ -133,19 +138,22 @@ export function renderCollection(root, { query = '' } = {}) {
       }));
       return;
     }
-    results.replaceChildren(grid(visible.map((e) => card(e.item, {
+    const paged = lazyGrid(visible, (e) => card(e.item, {
       badge: ratingBadge(e),
       meta: [e.item.year, e.item.type === 'serie' && e.episodesSeen ? `${e.episodesSeen} ép. vu${e.episodesSeen > 1 ? 's' : ''}` : null].filter(Boolean).join(' · '),
-    }))));
+    }), { chunk: CHUNK, startAt: keep ? filters.shown : 0, onShown: (n) => { filters.shown = n; } });
+    stopGrid = paged.stop;
+    results.replaceChildren(...paged.nodes);
   }
 
   const banner = recapBanner();
   const goal = goalCard(); // mes objectifs en cours (V5), sinon l'objectif de l'année (null s'il n'y a rien)
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
   root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
-  update();
+  update(true);
   // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
   onPageRefresh(null, { every: 5 * 60 * 1000 });
+  return () => stopGrid?.(); // page quittée : on arrête de surveiller le défilement (sinon la grille reste en mémoire)
 }
 
 /** Nombre d'œuvres dans la collection (affiché sur la page Compte). */

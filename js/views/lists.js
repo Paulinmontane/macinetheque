@@ -162,7 +162,7 @@ export function renderLists(root) {
     }
     body.replaceChildren(h('div', { class: 'listgrid' }, lists.map((list) => h('a', { class: 'listcard', href: `#/liste/${list.id}` },
       h('div', { class: 'listcard__covers', 'aria-hidden': 'true' },
-        list.covers.length ? list.covers.map((url) => h('img', { src: url, alt: '', loading: 'lazy' })) : h('span', { class: 'listcard__emoji' }, list.emoji || '🎬')),
+        list.covers.length ? list.covers.map((url) => h('img', { loading: 'lazy', alt: '', src: url })) : h('span', { class: 'listcard__emoji' }, list.emoji || '🎬')),
       h('div', { class: 'listcard__body' },
         h('h2', { class: 'listcard__name' }, listTitle(list)),
         h('p', { class: 'muted' }, `${list.count} œuvre${list.count > 1 ? 's' : ''}`),
@@ -186,6 +186,9 @@ export function renderList(root, listId) {
   const body = h('div', { class: 'social' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
   root.replaceChildren(back, body);
   let cleanupDrag = () => {};
+  // mes amis (pour « Inviter un ami ») : demandés tout de suite, en même temps que la liste
+  const friendsRequest = loadFriendships();
+  friendsRequest.catch(() => {}); // l'erreur est affichée plus bas ; ici on évite seulement un « rejet non géré »
 
   async function load() {
     try {
@@ -272,7 +275,7 @@ export function renderList(root, listId) {
           h('div', { class: 'person__actions' }, ...(list.mine || mine ? [out] : [])));
       }));
       if (list.mine) {
-        loadFriendships().then(({ friends }) => {
+        friendsRequest.then(({ friends }) => {
           if (!alive) return;
           const free = friends.filter((f) => !list.members.some((m) => m.id === f.id));
           if (!free.length) { hint.textContent = friends.length ? 'Tous tes amis participent déjà.' : 'Ajoute d’abord des amis (page Amis) pour partager cette liste avec eux.'; return; }

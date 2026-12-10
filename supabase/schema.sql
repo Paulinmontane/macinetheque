@@ -3358,3 +3358,221 @@ revoke all on function public.friends_loved() from public, anon;
 grant execute on function public.friends_loved() to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
+-- V6 · mission 2 (vitesse) : « Mes amis ont aimé » (friends_loved v3)
+-- ----------------------------------------------------------------------------
+--   Même résultat que la v2, mais sans « OU » dans les jointures (comparaisons œuvre par œuvre en
+--   boucle : 6 à 9 s avec 1 500 œuvres et 12 amis) : une jointure par critère (source + numéro, puis
+--   identifiant Wikidata), paires dédoublonnées, et deux « n'existe pas » séparés pour « déjà vu ».
+--   Fichier de migration : supabase/migration_v6_vitesse.sql
+create or replace function public.friends_loved()
+returns table (source text, source_id text, type text, title text, year integer, poster_url text, genres text[], fans jsonb, cons jsonb, score numeric)
+  language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then return; end if;
+  if not public.rate_hit('friends_loved', 120, interval '1 hour') then
+    raise exception 'limite_atteinte' using errcode = 'P0001', hint = 'Limite atteinte (friends_loved) : réessaie plus tard.';
+  end if;
+  return query
+  with friends as (
+    select case when f.requester = auth.uid() then f.addressee else f.requester end as id
+    from public.friendships f where f.status = 'accepted' and auth.uid() in (f.requester, f.addressee)
+  ), sharing as (   -- amis qui partagent leurs notes avec moi (hors amis bloqués ou bannis)
+    select fr.id from friends fr
+    where public.can_see(fr.id, auth.uid(), 'notes') and not public.is_blocked(auth.uid(), fr.id) and not public.is_banned(fr.id)
+  ), work_notes as (   -- notes d'œuvres entières (moi + amis qui partagent)
+    select r.id as rid, r.user_id, i.source, i.source_id,
+      coalesce(i.wikidata_id, case when i.source = 'wikidata' then i.source_id end) as qid,
+      r.rating, i.type, i.title, i.year, i.poster_url, i.genres
+    from public.ratings r join public.items i on i.id = r.item_id
+    where r.season is null and r.episode is null and r.rating is not null
+      and (r.user_id = auth.uid() or r.user_id in (select id from sharing))
+  ), mine as (
+    select * from work_notes where user_id = auth.uid()
+  ), theirs as (
+    select * from work_notes where user_id <> auth.uid()
+  ), pairs as (   -- chaque paire (note d'un ami, ma note de la même œuvre), comptée une seule fois
+    select t.user_id as friend, t.rid as theirs_id, m.rid as mine_id, abs(t.rating - m.rating) as gap
+    from theirs t join mine m on m.source = t.source and m.source_id = t.source_id
+    union
+    select t.user_id, t.rid, m.rid, abs(t.rating - m.rating)
+    from theirs t join mine m on m.qid is not null and m.qid = t.qid
+  ), common as (   -- pour chaque ami : combien d'œuvres en commun, et l'écart moyen de nos notes
+    select s.id, count(p.gap) as n, avg(p.gap) as gap
+    from sharing s left join pairs p on p.friend = s.id
+    group by s.id
+  ), compat as (
+    select c.id, greatest(0, least(100, round((c.n * (100 - 25 * coalesce(c.gap, 0)) + 5 * 60) / (c.n + 5.0))))::numeric as pct
+    from common c
+  ), seen as (   -- tout ce que j'ai déjà vu ou noté
+    select distinct i.source, i.source_id, coalesce(i.wikidata_id, case when i.source = 'wikidata' then i.source_id end) as qid
+    from public.items i join public.ratings r on r.item_id = i.id where i.user_id = auth.uid()
+  )
+  select w.source, w.source_id, min(w.type), min(w.title), min(w.year), min(w.poster_url), min(w.genres),
+    coalesce(jsonb_agg(jsonb_build_object('pseudo', p.pseudo, 'user_id', w.user_id, 'rating', w.rating, 'compat', c.pct) order by w.rating desc, c.pct desc)
+      filter (where w.rating >= 4), '[]'::jsonb),
+    coalesce(jsonb_agg(jsonb_build_object('pseudo', p.pseudo, 'user_id', w.user_id, 'rating', w.rating, 'compat', c.pct) order by c.pct desc)
+      filter (where w.rating <= 2 and c.pct >= 50), '[]'::jsonb),
+    round(sum(case when w.rating >= 4 then (w.rating - 3) * c.pct / 100.0
+                   when w.rating <= 2 and c.pct >= 50 then (w.rating - 3) * c.pct / 200.0
+                   else 0 end), 2)
+  from theirs w
+  join compat c on c.id = w.user_id
+  left join public.profiles p on p.user_id = w.user_id
+  where not exists (select 1 from seen s where s.source = w.source and s.source_id = w.source_id)
+    and not exists (select 1 from seen s where s.qid = w.qid)   -- (qid vide : jamais égal, donc jamais « vu » par ce critère)
+  group by w.source, w.source_id
+  having count(*) filter (where w.rating >= 4) > 0
+  order by 10 desc, count(*) desc
+  limit 40;
+end $$;
+revoke all on function public.friends_loved() from public, anon;
+grant execute on function public.friends_loved() to authenticated;
+
+-- Index sur la 2e colonne des clés primaires « en paire » (conseils de performance Supabase, « unindexed foreign keys ») :
+-- chercher « toutes les amitiés / blocages / partages où JE suis le destinataire » ne parcourt plus toute la table
+-- (invisible avec quelques comptes, utile quand il y en aura des milliers ; supprimer un compte est aussi plus rapide).
+create index if not exists friendships_addressee_idx on public.friendships (addressee);
+create index if not exists friend_shares_friend_idx on public.friend_shares (friend);
+create index if not exists follows_followee_idx on public.follows (followee);
+create index if not exists blocks_blocked_idx on public.blocks (blocked);
+create index if not exists list_members_user_idx on public.list_members (user_id);
+create index if not exists challenge_members_user_idx on public.challenge_members (user_id);
+
+-- ----------------------------------------------------------------------------
+-- V6 mission 3 : TMDB (thèmes des œuvres, note du public) — voir supabase/migration_v6_tmdb.sql
+-- ----------------------------------------------------------------------------
+create table if not exists public.item_tmdb (
+  item_id        bigint      primary key references public.items (id) on delete cascade,
+  user_id        uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  tmdb_id        integer,                                -- null = TMDB ne connaît pas cette œuvre (on n'insiste pas)
+  keywords       text[]      not null default '{}',      -- thèmes en anglais (« time travel »…), 40 au plus
+  rating_public  numeric(3,1),                           -- note moyenne du public TMDB (sur 10)
+  votes_public   integer,                                -- nombre de votes derrière cette note
+  checked_at     timestamptz not null default now(),     -- dernière vérification chez TMDB
+  constraint item_tmdb_keywords_ok check (cardinality(keywords) <= 40 and pg_column_size(keywords) <= 3000),
+  constraint item_tmdb_rating_ok check (rating_public is null or rating_public between 0 and 10),
+  constraint item_tmdb_votes_ok check (votes_public is null or votes_public >= 0)
+);
+
+comment on table public.item_tmdb is
+  'Thèmes (mots-clés) et note publique TMDB de chaque œuvre enregistrée : sert aux suggestions « Pour toi ».';
+
+create index if not exists item_tmdb_user_idx on public.item_tmdb (user_id);
+
+revoke all on public.item_tmdb from anon;
+revoke all on public.item_tmdb from authenticated;
+grant select, insert, update, delete on public.item_tmdb to authenticated;
+
+alter table public.item_tmdb enable row level security;
+
+drop policy if exists "tmdb : lire les siennes"      on public.item_tmdb;
+drop policy if exists "tmdb : ajouter les siennes"   on public.item_tmdb;
+drop policy if exists "tmdb : modifier les siennes"  on public.item_tmdb;
+drop policy if exists "tmdb : supprimer les siennes" on public.item_tmdb;
+
+create policy "tmdb : lire les siennes" on public.item_tmdb
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- ajouter / modifier : seulement pour SES propres œuvres
+create policy "tmdb : ajouter les siennes" on public.item_tmdb
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id
+    and exists (select 1 from public.items i where i.id = item_id and i.user_id = (select auth.uid())));
+
+create policy "tmdb : modifier les siennes" on public.item_tmdb
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id
+    and exists (select 1 from public.items i where i.id = item_id and i.user_id = (select auth.uid())));
+
+create policy "tmdb : supprimer les siennes" on public.item_tmdb
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- limite anti-abus (comme les autres tables de l'utilisateur, voir migration_v5_securite.sql)
+drop trigger if exists quota_lignes on public.item_tmdb;
+create trigger quota_lignes after insert on public.item_tmdb
+  referencing new table as new_rows for each statement execute function public.enforce_quota('user_id', '20000', '', 'created_at');
+
+notify pgrst, 'reload schema';
+
+-- ============================================================================
+--  V6, idées bonus (même contenu que supabase/migration_v6_bonus.sql)
+-- ============================================================================
+create or replace function public.duo_match(p_friend uuid, p_works jsonb)
+returns table (k text, match smallint)
+  language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  sees_notes boolean;
+  min_genre integer;
+  min_dir integer;
+  f_mean numeric;
+  f_count integer;
+begin
+  if me is null then return; end if;
+  if p_friend is null or p_friend = me then
+    raise exception 'pas_ami' using errcode = 'P0001', hint = 'Choisis un de tes amis.';
+  end if;
+  if p_works is null or jsonb_typeof(p_works) <> 'array' or jsonb_array_length(p_works) > 80 then
+    raise exception 'trop_d_oeuvres' using errcode = 'P0001', hint = 'Au plus 80 œuvres à la fois.';
+  end if;
+  if not public.rate_hit('duo_match', 60, interval '1 hour') then
+    raise exception 'limite_atteinte' using errcode = 'P0001', hint = 'Limite atteinte (duo_match) : réessaie plus tard.';
+  end if;
+  if not public.are_friends(me, p_friend) or public.is_blocked(me, p_friend) or public.is_banned(p_friend) then
+    raise exception 'pas_ami' using errcode = 'P0001', hint = 'Cette personne n’est pas (ou plus) ton amie.';
+  end if;
+  sees_notes := public.can_see(p_friend, me, 'notes');
+  -- ami qui ne me montre PAS ses notes : seulement des tendances (un genre compte s'il a noté au moins 3 œuvres
+  -- de ce genre, un réalisateur au moins 2), et un accord arrondi à 5 près : impossible de retrouver la note
+  -- d'une œuvre précise en proposant des œuvres inventées (un seul genre, un seul réalisateur…)
+  min_genre := case when sees_notes then 1 else 3 end;
+  min_dir := case when sees_notes then 1 else 2 end;
+  select avg(r.rating), count(*) into f_mean, f_count
+  from public.ratings r
+  where r.user_id = p_friend and r.season is null and r.episode is null and r.rating is not null;
+  if coalesce(f_count, 0) < 5 then
+    raise exception 'pas_assez_de_notes' using errcode = 'P0001', hint = 'Ton ami n’a pas encore noté assez d’œuvres.';
+  end if;
+
+  return query
+  with notes as (   -- les notes d'œuvres entières de l'ami, par rapport à sa moyenne
+    select i.genres, i.directors, r.rating - f_mean as w
+    from public.ratings r join public.items i on i.id = r.item_id
+    where r.user_id = p_friend and r.season is null and r.episode is null and r.rating is not null
+  ), by_genre as (
+    select g as genre, sum(n.w) / (count(*) + 2) as aff
+    from notes n cross join lateral unnest(n.genres) g group by g having count(*) >= min_genre
+  ), by_director as (
+    select x ->> 'id' as did, sum(n.w) / (count(*) + 2) as aff
+    from notes n cross join lateral jsonb_array_elements(case when jsonb_typeof(n.directors) = 'array' then n.directors else '[]'::jsonb end) x
+    group by 1 having count(*) >= min_dir
+  ), seen as (   -- tout ce que l'ami a vu ou noté (utilisé seulement s'il me montre ses notes)
+    select distinct i.source || ':' || i.source_id as k, coalesce(i.wikidata_id, case when i.source = 'wikidata' then i.source_id end) as qid
+    from public.items i
+    where sees_notes and i.user_id = p_friend and exists (select 1 from public.ratings r where r.item_id = i.id)
+  ), works as (   -- ce que mon navigateur propose : { k: "source:id", q: "Q…", g: [genres], d: [réalisateurs] }
+    select distinct on (left(w ->> 'k', 120)) left(w ->> 'k', 120) as k, nullif(left(coalesce(w ->> 'q', ''), 20), '') as q,
+      array(select left(x, 60) from jsonb_array_elements_text(case when jsonb_typeof(w -> 'g') = 'array' then w -> 'g' else '[]'::jsonb end) x limit 6) as genres,
+      array(select left(x, 40) from jsonb_array_elements_text(case when jsonb_typeof(w -> 'd') = 'array' then w -> 'd' else '[]'::jsonb end) x limit 4) as dirs
+    from jsonb_array_elements(p_works) w
+    where jsonb_typeof(w) = 'object' and coalesce(w ->> 'k', '') <> ''
+  )
+  select s.k, (case when sees_notes then s.m else round(s.m / 5.0) * 5 end)::smallint
+  from (
+    select w.k,
+      greatest(0, least(100, round(50
+        + 30 * coalesce((select avg(coalesce(bg.aff, 0)) from unnest(w.genres) gg left join by_genre bg on bg.genre = gg), 0)
+        + 20 * coalesce((select max(bd.aff) from by_director bd where bd.did = any (w.dirs)), 0)))) as m
+    from works w
+    where not exists (select 1 from seen s where s.k = w.k or (w.q is not null and s.qid = w.q))
+  ) s;
+end $$;
+revoke all on function public.duo_match(uuid, jsonb) from public, anon;
+grant execute on function public.duo_match(uuid, jsonb) to authenticated;
+
+notify pgrst, 'reload schema';

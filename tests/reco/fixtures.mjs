@@ -30,8 +30,13 @@ const COUNTRIES = ['États-Unis', 'France', 'Royaume-Uni', 'Japon', 'Corée du S
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 const sample = (r, list, n) => { const copy = [...list]; const out = []; while (out.length < n && copy.length) out.push(copy.splice(Math.floor(r() * copy.length), 1)[0]); return out; };
 
-/** Un faux catalogue : `films` films et `series` séries. */
-export function makeCatalog({ films = 420, series = 120, seed = 7 } = {}) {
+// Thèmes (mots-clés TMDB) fabriqués : chaque genre a ses thèmes typiques ; quelques thèmes « banals » sont partout.
+const THEMES_BY_GENRE = Object.fromEntries(GENRES.map((genre) => [genre, Array.from({ length: 7 }, (_, i) => `${genre.toLowerCase()} thème ${i}`)]));
+export const GENERIC_THEMES = ['based on novel or book', 'friendship', 'love', 'family', 'murder', 'city'];
+export const ALL_THEMES = [...Object.values(THEMES_BY_GENRE).flat(), ...GENERIC_THEMES];
+
+/** Un faux catalogue : `films` films et `series` séries. Avec `themes: true`, chaque œuvre a des mots-clés et une note du public. */
+export function makeCatalog({ films = 420, series = 120, seed = 7, themes = false } = {}) {
   const r = rng(seed);
   const directors = Array.from({ length: 70 }, (_, i) => ({ id: `Q${1000 + i}`, name: `Réalisateur ${i}`, home: sample(r, GENRES, 2) }));
   const actors = Array.from({ length: 160 }, (_, i) => ({ id: `Q${2000 + i}`, name: `Acteur ${i}`, home: sample(r, GENRES, 3) }));
@@ -45,13 +50,27 @@ export function makeCatalog({ films = 420, series = 120, seed = 7 } = {}) {
     const cast = type === 'film' ? actors : tvActors;
     const mine = sample(r, cast.filter((a) => a.home.some((g) => genres.includes(g))).concat(sample(r, cast, 4)), 2 + Math.floor(r() * 3));
     const year = 1960 + Math.floor(r() * 65);
+    // thèmes : surtout ceux de ses genres (très reliés au genre), quelques-uns au hasard, 1 ou 2 banals ; qualité cachée → note du public
+    let keywords; let quality;
+    if (themes) {
+      const typical = [...new Set(genres)].flatMap((g) => THEMES_BY_GENRE[g] || []);
+      keywords = [...new Set([...sample(r, typical, 2 + Math.floor(r() * 3)), ...sample(r, ALL_THEMES, 1 + Math.floor(r() * 2)), ...sample(r, GENERIC_THEMES, 1 + Math.floor(r() * 2))])];
+      quality = r();
+    }
     items.push({
+      ...(themes ? { keywords, quality } : {}),
       id: i + 1, type, source: type === 'film' ? 'wikidata' : 'tvmaze', source_id: type === 'film' ? `Q${5000 + i}` : String(i), title: `${type === 'film' ? 'Film' : 'Série'} ${i + 1}`,
       genres: [...new Set(genres)], directors: director ? [{ id: director.id, name: director.name }] : [], actors: mine.map((a) => ({ id: a.id, name: a.name })),
       countries: sample(r, COUNTRIES, 1 + Math.floor(r() * 1.4)), year,
       runtime: type === 'film' ? 70 + Math.floor(r() * 90) : 20 + Math.floor(r() * 45),
       popularity: Math.min(1.2, Math.max(0, 0.15 + r() * 0.85 + (year > 2000 ? 0.1 : 0))),
     });
+    if (themes) { // note du public : reflet (bruité) de la qualité cachée, sur 10, avec plus ou moins de votes
+      const item = items[items.length - 1];
+      const votes = Math.round(80 + 15000 * item.popularity ** 2 * r());
+      item.rating_public = Math.round((4.8 + 4.2 * item.quality + (r() - 0.5) * 1.2) * 10) / 10;
+      item.votes_public = votes;
+    }
   }
   return { items, directors, actors, tvActors };
 }
@@ -63,7 +82,10 @@ export function truth(taste, item) {
   const a = Math.min(1.2, item.actors.reduce((s, p) => s + (taste.actors[p.id] ?? 0), 0));
   const era = taste.era ? (Math.abs(item.year - taste.era) < 12 ? 0.3 : -0.1) : 0;
   const len = taste.length ? (item.type === 'film' && (taste.length === 'long' ? item.runtime > 125 : item.runtime < 100) ? 0.3 : 0) : 0;
-  return g * 1.2 + d * 0.8 + a * 0.5 + era + len;
+  // thèmes aimés / détestés (seulement dans les catalogues avec thèmes) et un peu de qualité
+  const t = item.keywords?.length && taste.themes ? item.keywords.reduce((sum, k) => sum + (taste.themes[k] ?? 0), 0) / Math.sqrt(item.keywords.length) : 0;
+  const q = item.quality != null ? 0.5 * (item.quality - 0.5) : 0;
+  return g * 1.2 + d * 0.8 + a * 0.5 + era + len + t * 1.1 + q;
 }
 
 /**
@@ -88,7 +110,16 @@ export function viewers(catalog, { seed = 11 } = {}) {
     { name: '(g) goûts opposés aux autres', n: 70, taste: { genres: { ...likes(['Documentaire', 'Western', 'Guerre'], 1.3), ...dislikes(['Action', 'Science-fiction', 'Animation'], -1.1) }, directors: favDirectors(6), actors: favActors(12) }, rating: normal(3.2, 1.1) },
     { name: '(h) beaucoup de films d’action moyens, quelques drames adorés', n: 60, bias: 'frequence', taste: { genres: { ...likes(['Drame'], 1.4), Action: 0.1, ...dislikes(['Horreur']) }, directors: favDirectors(4), actors: favActors(8) }, rating: normal(3.2, 1.3) },
     { name: '(i) goûts qui ont changé (il y a 2 ans)', n: 80, bias: 'derive', taste: { genres: { ...likes(['Science-fiction', 'Thriller'], 1.2), ...dislikes(['Comédie']) }, old: { ...likes(['Comédie', 'Romance'], 1.2), ...dislikes(['Science-fiction']) }, directors: favDirectors(6), actors: favActors(10) }, rating: normal(3.3, 1.2) },
-  ].map((v, k) => ({ ...v, seed: seed * 100 + k }));
+  ].map((v, k) => {
+    // catalogue avec thèmes : chacun a ses thèmes adorés (liés à ses genres ou non) et quelques thèmes détestés
+    if (!catalog.items[0]?.keywords) return { ...v, seed: seed * 100 + k };
+    const liked = Object.keys(v.taste.genres).filter((g) => v.taste.genres[g] > 0);
+    const themes = {};
+    for (const keyword of sample(r, liked.flatMap((g) => THEMES_BY_GENRE[g] || []), 3)) themes[keyword] = 1.1;
+    for (const keyword of sample(r, ALL_THEMES.filter((t) => !GENERIC_THEMES.includes(t)), 4)) themes[keyword] = 1.2;
+    for (const keyword of sample(r, ALL_THEMES.filter((t) => !GENERIC_THEMES.includes(t) && !(t in themes)), 4)) themes[keyword] = -1;
+    return { ...v, taste: { ...v.taste, themes }, seed: seed * 100 + k };
+  });
 }
 
 /** Les œuvres vues et notées par un spectateur : [{ item, rating, rows, lastWatched, loved }] (loved = vraiment adoré, jamais montré au moteur). */

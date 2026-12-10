@@ -331,7 +331,7 @@ export function renderStats(root) {
 export function avatar(person, size = 'sm') {
   const box = h('span', { class: `avatar avatar--${size}`, 'aria-hidden': 'true' }, h('span', { class: 'avatar__initials' }, initials(person.name)));
   if (person.photo) {
-    const img = h('img', { src: person.photo, alt: '', loading: 'lazy', decoding: 'async' });
+    const img = h('img', { loading: 'lazy', decoding: 'async', alt: '', src: person.photo });
     img.addEventListener('load', () => box.classList.add('has-photo'));
     img.addEventListener('error', () => img.remove());
     box.append(img);

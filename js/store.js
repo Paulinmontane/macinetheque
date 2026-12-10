@@ -35,6 +35,10 @@ export const state = {
   // Migration V6 (supabase/migration_v6_suggestions.sql) : types de refus (« pas mon genre », « plus comme ça »…),
   // amis v2. Sans elle, « Pour toi » garde le comportement d'avant (un seul bouton « Pas intéressé »).
   v6: false,
+  // Migration V6 « TMDB » (supabase/migration_v6_tmdb.sql : table item_tmdb = thèmes et note publique des œuvres).
+  // null = pas encore testé (la table n'est lue que par « Pour toi »), true / false ensuite.
+  tmdb: null,
+  tmdbRows: new Map(), // id de l'œuvre → { tmdb_id, keywords, rating_public, votes_public, checked_at }
   goals: [], // mes objectifs (table goals)
   notifyPrefs: null, // mes réglages de notifications (table notification_prefs), null = valeurs par défaut
   isAdmin: false,
@@ -78,9 +82,9 @@ export function subscribe(fn) { listeners.add(fn); return () => listeners.delete
 function emit() { state.rev += 1; for (const fn of listeners) fn(); }
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
-function check({ data, error }) {
+function check({ data, error }, quiet = false) {
   if (error) {
-    console.error('[Supabase]', error);
+    if (!quiet) console.error('[Supabase]', error); // (quiet : une table facultative absente n'est pas une erreur à signaler)
     // limite anti-abus de la base (audit de sécurité) : message lisible
     if (error.message === 'limite_atteinte') throw new Error(error.hint || 'Limite atteinte : réessaie plus tard.');
     throw new Error(error.message || 'Erreur de base de données');
@@ -88,15 +92,25 @@ function check({ data, error }) {
   return data;
 }
 
-/** Lit toutes les lignes d'une table (Supabase en renvoie 1000 au maximum par appel). */
-async function fetchAll(table, orderColumn) {
-  const pageSize = 1000;
-  const rows = [];
-  for (let from = 0; ; from += pageSize) {
-    const page = check(await sb.from(table).select('*').order(orderColumn).range(from, from + pageSize - 1));
-    rows.push(...page);
-    if (page.length < pageSize) return rows;
-  }
+/**
+ * Lit toutes les lignes d'une table (Supabase en renvoie 1 000 au maximum par appel).
+ * Les pages partent EN MÊME TEMPS (au lieu de l'une après l'autre : 11 pages = 11 allers-retours
+ * avec 11 000 notes). On devine le nombre de pages d'après la dernière lecture sur cet appareil ;
+ * la première réponse donne le vrai total, et on lit au besoin les pages qui manquent.
+ */
+const PAGE_SIZE = 1000;
+const sizeKey = (table) => `macinetheque:taille:${state.user?.id}:${table}`;
+async function fetchAll(table, orderColumn, { quiet = false } = {}) {
+  let guess = 0;
+  try { guess = Number(localStorage.getItem(sizeKey(table))) || 0; } catch { /* stockage indisponible */ }
+  const read = (page, withCount) => sb.from(table).select('*', withCount ? { count: 'exact' } : undefined).order(orderColumn).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+  const firstRound = await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.ceil(guess / PAGE_SIZE), 40)) }, (_, page) => read(page, page === 0)));
+  const pages = firstRound.map((result) => check(result, quiet));
+  const total = firstRound[0].count ?? pages[0].length;
+  const missing = Math.ceil(total / PAGE_SIZE) - pages.length; // la table a grossi depuis la dernière lecture : les pages en plus
+  if (missing > 0) pages.push(...(await Promise.all(Array.from({ length: missing }, (_, i) => read(pages.length + i, false)))).map((result) => check(result)));
+  try { localStorage.setItem(sizeKey(table), String(total)); } catch { /* stockage indisponible */ }
+  return pages.flat();
 }
 
 /** Lit dans Supabase les tables de l'utilisateur et les tests des migrations. */
@@ -204,6 +218,7 @@ function signature() {
 /** Oublie tout (à la déconnexion). */
 export function reset() {
   state.user = null;
+  pendingPrefs.length = 0; // (changements de réglages du compte précédent : jamais mêlés à ceux du suivant)
   state.items = new Map();
   state.ratings = [];
   state.watchlist = new Map();
@@ -214,6 +229,9 @@ export function reset() {
   state.v5 = false;
   state.social = false;
   state.v6 = false;
+  state.tmdb = null;
+  state.tmdbRows = new Map();
+  tmdbLoading = null;
   state.goals = [];
   state.notifyPrefs = null;
   state.dataVersion = null;
@@ -402,6 +420,51 @@ export const updateItem = serial(async (id, patch) => {
 });
 
 // ---------------------------------------------------------------------------
+//  V6 « TMDB » : thèmes (mots-clés) et note publique de chaque œuvre (table item_tmdb)
+//  Lue seulement quand on en a besoin (« Pour toi »), pas au démarrage du site.
+//  Sans la migration (supabase/migration_v6_tmdb.sql), state.tmdb vaut false : le site
+//  garde alors le moteur sans thèmes, rien ne casse.
+// ---------------------------------------------------------------------------
+let tmdbLoading = null;
+
+/** Lit la table item_tmdb une fois par visite. Renvoie state.tmdbRows (vide si la migration manque). */
+export function loadTmdbRows() {
+  if (!state.user) return Promise.resolve(state.tmdbRows);
+  if (!tmdbLoading) {
+    const uid = state.user.id;
+    tmdbLoading = fetchAll('item_tmdb', 'item_id', { quiet: true }).then((rows) => {
+      if (state.user?.id !== uid) return state.tmdbRows;
+      state.tmdb = true;
+      state.tmdbRows = new Map(rows.map((row) => [row.item_id, row]));
+      return state.tmdbRows;
+    }).catch((error) => {
+      // table absente (migration pas collée) : on s'en souvient (et on ne redemande plus) ; autre erreur (réseau) : on réessaiera
+      if (/item_tmdb|relation|schema cache|does not exist/i.test(String(error?.message))) state.tmdb = false;
+      else { tmdbLoading = null; console.warn('[TMDB] lecture impossible :', error.message); }
+      return state.tmdbRows;
+    });
+  }
+  return tmdbLoading;
+}
+
+/** Enregistre (ajoute ou met à jour) des lignes item_tmdb : [{ item_id, tmdb_id, keywords, rating_public, votes_public }]. */
+export const saveTmdbRows = serial(async (rows) => {
+  if (!rows.length || state.tmdb === false || !state.user) return;
+  const now = new Date().toISOString();
+  const clean = rows.filter((row) => state.items.has(row.item_id)).map((row) => ({
+    item_id: row.item_id,
+    tmdb_id: row.tmdb_id ?? null,
+    keywords: (row.keywords || []).slice(0, 40),
+    rating_public: row.rating_public ?? null,
+    votes_public: row.votes_public ?? null,
+    checked_at: now,
+  }));
+  if (!clean.length) return;
+  const saved = check(await sb.from('item_tmdb').upsert(clean, { onConflict: 'item_id' }).select());
+  for (const row of saved) state.tmdbRows.set(row.item_id, row);
+});
+
+// ---------------------------------------------------------------------------
 //  V5 : « Film terminé ! », « Saison terminée ! », « Série terminée ! »
 //  Toutes les écritures qui marquent quelque chose comme vu (saveRating,
 //  markSeasonSeen, importViewings avec { celebrate: true }) comparent l'état
@@ -584,15 +647,27 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
     const ids = new Set(saved.map((row) => row.id));
     state.ratings = state.ratings.filter((row) => !ids.has(row.id)).concat(saved);
   }
-  for (const [current, date] of toDate) {
-    const saved = check(await sb.from('ratings').update({ watched_on: date }).eq('id', current.id).select().single());
-    state.ratings = state.ratings.filter((row) => row.id !== saved.id).concat(saved);
-  }
+  // dates à compléter : une requête par date (et non par ligne), 6 à la fois
+  // (deux lignes pour le même épisode déjà vu, sans date : la dernière l'emporte, comme avant)
+  const dateOf = new Map();
+  for (const [current, date] of toDate) dateOf.set(current.id, date);
+  const byDate = new Map();
+  for (const [id, date] of dateOf) { if (!byDate.has(date)) byDate.set(date, []); byDate.get(date).push(id); }
+  const dateJobs = [...byDate].flatMap(([date, ids]) => { const jobs = []; for (let i = 0; i < ids.length; i += 200) jobs.push([date, ids.slice(i, i + 200)]); return jobs; });
+  let nextJob = 0;
+  await Promise.all(Array.from({ length: Math.min(6, dateJobs.length) }, async () => {
+    while (nextJob < dateJobs.length) {
+      const [date, ids] = dateJobs[nextJob++];
+      const saved = check(await sb.from('ratings').update({ watched_on: date }).in('id', ids).select());
+      const done = new Set(saved.map((row) => row.id));
+      state.ratings = state.ratings.filter((row) => !done.has(row.id)).concat(saved);
+    }
+  }));
   // un film vu sort de la liste « à voir » (une série aussi, si c'est la série entière qui est notée)
   if (state.watchlist.has(item.id) && (item.type === 'film' || fresh.some((row) => row.season == null))) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
   afterFinish(item, before);
-  return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: toDate.length };
+  return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: dateOf.size };
 });
 
 export const addToWatchlist = serial(async (itemData) => {
@@ -652,6 +727,10 @@ export const dismissSuggestion = serial(async (candidate, kind = 'skip') => {
       actors: candidate.actors || [],
       runtime: candidate.runtime || null,
       poster_url: candidate.thumb_url || candidate.poster_url || null,
+      // avec TMDB : ses thèmes (pour « Plus comme ça »), son identifiant TMDB (pour ne plus la reproposer) et
+      // « start » = choisie dans l'écran « Choisis 5 films » (ce choix compte de moins en moins quand je note)
+      ...(candidate.tmdb_id ? { tmdb_id: candidate.tmdb_id, keywords: (candidate.keywords || []).slice(0, 12) } : {}),
+      ...(candidate.start ? { start: true } : {}),
     },
   };
   if (state.v6) row.kind = DISMISS_KINDS.includes(kind) ? kind : 'skip';
@@ -719,15 +798,22 @@ setRemoteCache({
 export async function loadCast(keys) {
   const cast = new Map();
   const unique = [...new Set(keys.filter(Boolean))];
-  for (let i = 0; i < unique.length; i += 80) {
-    const rows = check(await sb.from('item_cast')
-      .select('work, ord, person:people(id, name, photo_url)').in('work', unique.slice(i, i + 80)));
-    for (const row of rows) {
-      if (!row.person) continue;
-      if (!cast.has(row.work)) cast.set(row.work, []);
-      cast.get(row.work).push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
+  // paquets de 80 œuvres (80 × 10 acteurs < 1 000 lignes, la limite d'une réponse), 5 demandes en même temps
+  const batches = [];
+  for (let i = 0; i < unique.length; i += 80) batches.push(unique.slice(i, i + 80));
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const batch = batches[next++];
+      const rows = check(await sb.from('item_cast').select('work, ord, person:people(id, name, photo_url)').in('work', batch));
+      for (const row of rows) {
+        if (!row.person) continue;
+        if (!cast.has(row.work)) cast.set(row.work, []);
+        cast.get(row.work).push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, batches.length) }, worker));
   for (const list of cast.values()) list.sort((a, b) => a.ord - b.ord);
   return cast;
 }
@@ -802,11 +888,50 @@ export function logError(message) {
   sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});
 }
 
-/** Enregistre les préférences (objectif de l'année, notifications…). */
-export async function savePrefs(patch) {
-  state.prefs = { ...state.prefs, ...patch };
-  if (!state.v4) return state.prefs;
-  check(await sb.from('user_settings').upsert({ user_id: state.user.id, prefs: state.prefs }, { onConflict: 'user_id' }).select().single());
-  emit();
+// Préférences : changements pas encore enregistrés (dans l'ordre), et file d'attente des écritures (une à la fois)
+const pendingPrefs = [];
+let prefsQueue = Promise.resolve();
+
+/** Préférences enregistrées en ligne (un autre appareil a pu les changer depuis l'ouverture du site), + mes changements en cours. */
+async function readPrefs(uid) {
+  const { data, error } = await sb.from('user_settings').select('prefs').eq('user_id', uid).maybeSingle();
+  if (error || !data?.prefs || typeof data.prefs !== 'object' || Array.isArray(data.prefs)) return null;
+  return data.prefs;
+}
+
+/** Relit les préférences en ligne (ex. playlist du week-end déjà choisie sur un autre appareil). Jamais d'erreur. */
+export async function reloadPrefs() {
+  if (!state.v4 || !state.user) return state.prefs;
+  const uid = state.user.id;
+  const online = await readPrefs(uid).catch(() => null);
+  if (online && state.user?.id === uid) state.prefs = Object.assign({}, online, ...pendingPrefs);
   return state.prefs;
+}
+
+/**
+ * Enregistre les préférences (objectif de l'année, notifications…). Le changement compte tout de suite
+ * sur cet appareil ; en ligne, il est ajouté à la version enregistrée relue juste avant (et non à la
+ * copie chargée à l'ouverture du site) : un réglage changé entre-temps sur un autre appareil n'est pas écrasé.
+ */
+export function savePrefs(patch) {
+  state.prefs = { ...state.prefs, ...patch };
+  if (!state.v4) return Promise.resolve(state.prefs);
+  const uid = state.user.id;
+  pendingPrefs.push(patch);
+  const run = prefsQueue.then(async () => {
+    try {
+      const online = await readPrefs(uid);
+      const merged = { ...(online || state.prefs), ...patch };
+      check(await sb.from('user_settings').upsert({ user_id: uid, prefs: merged }, { onConflict: 'user_id' }).select().single());
+      pendingPrefs.splice(pendingPrefs.indexOf(patch), 1);
+      if (state.user?.id === uid) state.prefs = Object.assign({}, merged, ...pendingPrefs);
+      emit();
+      return state.prefs;
+    } finally {
+      const at = pendingPrefs.indexOf(patch);
+      if (at >= 0) pendingPrefs.splice(at, 1);
+    }
+  });
+  prefsQueue = run.catch(() => {}); // une erreur ne bloque pas les écritures suivantes
+  return run;
 }

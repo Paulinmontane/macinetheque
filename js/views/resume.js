@@ -74,6 +74,19 @@ function startedSeries() {
   return list.sort((a, b) => (a.touched < b.touched ? 1 : a.touched > b.touched ? -1 : 0));
 }
 
+/**
+ * (V6 bonus, « La suite de ce que tu regardes ») Mes séries en cours, actives (touchées depuis moins
+ * de 3 mois, pas abandonnées), dont le prochain épisode est connu et déjà sorti :
+ * [{ item, next, code: « S02E06 », newSeason: vrai si c'est le 1er épisode d'une nouvelle saison }].
+ */
+export function upNext() {
+  const cutoff = shiftDate(todayISO(), -PAUSE_DAYS);
+  return startedSeries()
+    .filter((entry) => entry.item.status !== 'abandoned' && entry.touched >= cutoff && entry.next && typeof entry.next === 'object'
+      && entry.next.airdate) // date de diffusion connue (épisodes lus chez TVMaze) : sans elle, on ne sait pas si l'épisode est déjà sorti
+    .map((entry) => ({ item: entry.item, next: entry.next, code: codeOf(entry.item, entry.next), newSeason: entry.next.episode === 1 && entry.next.season > 1 }));
+}
+
 /** Séries abandonnées (même celles dont on ne connaît pas le prochain épisode). */
 const abandonedItems = () => [...state.items.values()].filter((item) => item.type === 'serie' && item.status === 'abandoned');
 
@@ -213,14 +226,30 @@ export function resumeRow() {
     panel.focus({ preventScroll: true });
   }
 
-  // ---- chargement progressif des épisodes (titres), une série à la fois
-  async function loadShows() {
+  draw();
+  loadStartedShows(() => root.isConnected, draw); // (on a quitté l'accueil : on arrête)
+  return root;
+}
+
+// ---- chargement progressif des épisodes (titres, dates de diffusion), une série à la fois.
+// Partagé par l'accueil (« À reprendre ») et Explorer (« Reprends tes séries ») : une seule boucle à la fois.
+const showWatchers = new Set(); // pages qui attendent les séries : { alive(), onEach() }
+let showsRun = null;
+/**
+ * Charge chez TVMaze les séries commencées pas encore connues ; `onEach()` après chacune
+ * (tant que `alive()` est vrai). S'arrête quand plus aucune page n'attend.
+ */
+export function loadStartedShows(alive, onEach) {
+  showWatchers.add({ alive, onEach });
+  if (showsRun) return showsRun;
+  showsRun = (async () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     const todo = () => startedSeries().map((entry) => entry.item)
       .concat([...state.items.values()].filter((item) => item.type === 'serie' && item.status !== 'abandoned' && item.source === 'tvmaze' && state.ratings.some((r) => r.item_id === item.id && r.episode != null)))
       .filter((item, i, list) => list.indexOf(item) === i && !shows.has(item.id) && !failed.has(item.id));
     for (let item = todo()[0]; item; item = todo()[0]) {
-      if (!root.isConnected) return; // on a quitté l'accueil
+      for (const watcher of showWatchers) if (!watcher.alive()) showWatchers.delete(watcher);
+      if (!showWatchers.size) return; // plus personne n'attend (page quittée)
       try {
         const show = await loadSeries(item.source_id);
         shows.set(item.id, show);
@@ -228,12 +257,9 @@ export function resumeRow() {
         if (isAbort(error)) return;
         failed.add(item.id); // TVMaze ne répond pas : la carte reste, sans titre d'épisode
       }
-      draw();
+      for (const watcher of showWatchers) if (watcher.alive()) watcher.onEach();
       await new Promise((resolve) => setTimeout(resolve, 300)); // TVMaze limite le rythme
     }
-  }
-
-  draw();
-  loadShows();
-  return root;
+  })().finally(() => { showsRun = null; showWatchers.clear(); });
+  return showsRun;
 }

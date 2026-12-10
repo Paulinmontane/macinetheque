@@ -14,7 +14,7 @@
 //  On utilise le point d'accès SPARQL de Wikidata (query.wikidata.org) et
 //  l'API REST de Wikipédia : les deux autorisent les appels depuis un site web.
 // ============================================================================
-import { fetchJson, normalize, capitalize, remembered, rememberedEach } from '../utils.js';
+import { fetchJson, normalize, capitalize, remembered, rememberedEach, isAbort } from '../utils.js';
 
 const SPARQL = 'https://query.wikidata.org/sparql';
 
@@ -714,4 +714,92 @@ export async function seriesCounts(tvmazeIds, signal) {
     }
   }
   return result;
+}
+
+// ============================================================================
+//  Idées bonus de la V6 : pays et décennies, sagas, prochains films de mes personnes préférées
+//  (requêtes testées sur le vrai Wikidata : 0,3 à 6 secondes ; réponses gardées dans le navigateur)
+// ============================================================================
+
+/**
+ * Films les plus connus d'un pays (nom français, ex. « Corée du Sud ») OU d'une décennie (ex. 1970).
+ * Renvoie [{ qid, links }] (les plus connus d'abord). Gardé une semaine ; une requête qui échoue
+ * n'est pas retentée avant 6 h. Sert aux rangées « Cinéma coréen… » et « Classiques des années 70 ».
+ */
+export async function filmsByFacet({ country = '', decade = null } = {}, signal) {
+  let where = '';
+  let key = '';
+  if (country) {
+    const name = quote(country);
+    key = `pays:${name}`;
+    where = `?c rdfs:label "${name}"@fr. ?film wdt:P495 ?c; wdt:P31 wd:Q11424; wikibase:sitelinks ?sl. FILTER(?sl >= 25)`;
+  } else if (Number.isInteger(decade) && decade >= 1900 && decade < 2100) {
+    key = `decennie:${decade}`;
+    where = `?film wdt:P577 ?d. hint:Prior hint:rangeSafe true.
+    FILTER("${decade}-01-01T00:00:00Z"^^xsd:dateTime <= ?d && ?d < "${decade + 10}-01-01T00:00:00Z"^^xsd:dateTime)
+    ?film wdt:P31 wd:Q11424; wikibase:sitelinks ?sl. FILTER(?sl >= 60)`;
+  } else return [];
+  return remembered(`wikidata:facette:${key}`, 7, async () => (await sparql(`SELECT ?film (MAX(?sl) AS ?links) WHERE {
+    ${where}
+    FILTER NOT EXISTS { ?film wdt:P136 wd:Q185529 }
+  } GROUP BY ?film ORDER BY DESC(?links) LIMIT 40`, signal, 20000, { queued: true }))
+    .map((row) => ({ qid: qidOf(row.film), links: Number(row.links) || 0 })), { failHours: 6 });
+}
+
+/**
+ * Suites, préquelles et sagas de films : pour chaque film de `qids`, les films qui le suivent
+ * (P156), le précèdent (P155) ou font partie de la même saga (P179, sagas de 15 films au plus :
+ * les « listes » comme « les 100 meilleurs films de la BBC » sont écartées).
+ * Renvoie [{ from, qid, rel: 'suite' | 'avant' | 'saga', saga }]. Gardé 3 jours.
+ */
+export async function sagasOf(qids, signal) {
+  const ids = [...new Set(qids.filter((q) => /^Q\d+$/.test(q)))].sort().slice(0, 60);
+  if (!ids.length) return [];
+  const values = ids.map((q) => `wd:${q}`).join(' ');
+  return remembered(`wikidata:sagas:${ids.join(',')}`, 3, async () => {
+    // deux requêtes simples (une seule avec UNION fait attendre Wikidata plus de 40 s)
+    const [direct, sagas] = await Promise.all([
+      sparql(`SELECT ?src ?film ?rel WHERE {
+        VALUES ?src { ${values} } VALUES (?prop ?rel) { (wdt:P156 "suite") (wdt:P155 "avant") }
+        ?src ?prop ?film.
+        FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} } }
+      }`, signal, 20000, { queued: true }),
+      sparql(`SELECT ?src ?film ?saga ?sagaLabel WHERE {
+        VALUES ?src { ${values} }
+        ?src wdt:P179 ?saga. ?film wdt:P179 ?saga. FILTER(?film != ?src)
+        FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} } }
+        ${LABELS}
+      } LIMIT 600`, signal, 20000, { queued: true }).catch((error) => { if (isAbort(error)) throw error; return []; }),
+    ]);
+    // taille d'une saga = nombre de FILMS différents (pas de lignes : chaque film aimé de la saga en ajoute N-1)
+    const members = new Map();
+    for (const row of sagas) { if (!members.has(row.saga)) members.set(row.saga, new Set()); members.get(row.saga).add(row.film).add(row.src); }
+    const size = new Map([...members].map(([saga, films]) => [saga, films.size]));
+    return [
+      ...direct.map((row) => ({ from: qidOf(row.src), qid: qidOf(row.film), rel: row.rel, saga: null })),
+      ...sagas.filter((row) => size.get(row.saga) <= 15 && !/^Q\d+$/.test(row.sagaLabel || ''))
+        .map((row) => ({ from: qidOf(row.src), qid: qidOf(row.film), rel: 'saga', saga: row.sagaLabel || null })),
+    ];
+  }, { failHours: 2 });
+}
+
+/**
+ * Prochains films (date de sortie à venir) de réalisateurs et d'acteurs : [{ qid, person, role, date }].
+ * `ids` : identifiants Wikidata des personnes (au plus 16). Gardé 1 jour.
+ */
+export async function upcomingByPeople(ids, signal) {
+  const people = [...new Set(ids.filter((q) => /^Q\d+$/.test(q)))].sort().slice(0, 16);
+  if (!people.length) return [];
+  const today = new Date().toISOString().slice(0, 10);
+  const year = today.slice(0, 4);
+  // 1re date de sortie (tous pays) : un film déjà sorti ailleurs (ou en France) n'est pas « à venir » parce qu'il sort plus tard au Japon.
+  // (filtre sur l'année seulement dans la requête : une date « 2027 » seule vaut 2027-01-01 et reste à venir toute l'année)
+  const upcoming = (date) => date >= today || (date.slice(0, 4) === year && date.endsWith('-01-01')) || (date.slice(0, 7) === today.slice(0, 7) && date.endsWith('-01'));
+  return remembered(`wikidata:avenir:${today}:${people.join(',')}`, 1, async () => (await sparql(`SELECT ?film ?p ?prop (MIN(?d) AS ?date) WHERE {
+    VALUES ?p { ${people.map((q) => `wd:${q}`).join(' ')} } VALUES ?prop { wdt:P57 wdt:P161 }
+    ?film ?prop ?p. ?film wdt:P577 ?d.
+    FILTER EXISTS { ?film wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} } }
+  } GROUP BY ?film ?p ?prop HAVING (MIN(?d) >= "${year}-01-01T00:00:00Z"^^xsd:dateTime)`, signal, 20000))
+    .map((row) => ({ qid: qidOf(row.film), person: qidOf(row.p), role: row.prop.endsWith('P57') ? 'realisateur' : 'acteur', date: String(row.date).slice(0, 10) }))
+    .filter((row) => upcoming(row.date)), { failHours: 2 });
 }
