@@ -146,16 +146,3 @@ export function renderSettings(root) {
   paint();
   return () => {};
 }
-
-/**
- * À la connexion : le thème enregistré en ligne l'emporte (pour retrouver le
- * même sur tous les appareils). Sans thème en ligne, on garde celui de cet appareil.
- */
-export function applyRemoteTheme() {
-  const remote = state.settings?.theme;
-  if (remote && remote.preset) {
-    const current = window.MCTheme.get();
-    const next = window.MCTheme.normalize(remote);
-    if (JSON.stringify(current) !== JSON.stringify(next)) window.MCTheme.set(next);
-  }
-}

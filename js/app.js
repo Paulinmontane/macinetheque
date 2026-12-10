@@ -6,33 +6,13 @@ import { sb, isConfigured, urlAuth } from './supabase.js';
 import { state, loadAll, reset, trackEvent, logError } from './store.js';
 import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
 import { renderCollection } from './views/collection.js';
-import { renderWatchlist } from './views/watchlist.js';
-import { renderStats } from './views/stats.js';
-import { renderItem } from './views/item.js';
-import { renderResults } from './views/results.js';
-import { renderAccount } from './views/account.js';
-import { renderForYou } from './views/foryou.js';
-import { renderFriendsLoved } from './views/friendsloved.js';
-import { renderDismissed } from './views/dismissed.js';
-import { renderRecaps } from './views/recaps.js';
-import { renderSettings, applyRemoteTheme } from './views/settings.js';
-import { renderImport } from './views/import.js';
-import { renderPerson } from './views/person.js';
-import { renderAdmin } from './views/admin.js';
-import { loadVapidKey } from './push.js';
-import { renderFriends, renderFriend } from './views/friends.js';
-import { renderLists, renderList, renderPublicList, renderPublicPage } from './views/lists.js';
-import { renderBadges, startBadges } from './views/badges.js';
-import { renderUpcoming } from './views/upcoming.js';
-import { refreshStale } from './refresh.js';
+import { notificationBell } from './views/notifications.js';
 import { createSearch } from './ui/search.js';
 import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
-import { renderProfile, renderFriendWork } from './views/profile.js';
-import { renderPrivacy, checkPendingPrivacy } from './views/privacy.js';
-import { renderGoals } from './views/goals.js';
-import { notificationBell, renderNotifications } from './views/notifications.js';
+// Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
+// passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
 const app = document.getElementById('app');
 let view = null; // zone centrale où s'affichent les pages
@@ -137,8 +117,10 @@ function showShell() {
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
 let currentHash = null;
+let routeToken = 0; // numéro de la navigation en cours (une page chargée en retard ne s'affiche pas si on a déjà changé de page)
 function route({ keepScroll = false } = {}) {
   if (!state.user || !view) return;
+  const token = ++routeToken;
   const y = window.scrollY;
   if (currentHash !== null) scrollMemory.set(currentHash, y);
   leaveView?.();
@@ -162,45 +144,72 @@ function route({ keepScroll = false } = {}) {
       root);
   }
 
-  if (page === 'a-voir') renderWatchlist(root);
-  else if (page === 'pour-toi') leaveView = renderForYou(root);
-  else if (page === 'amis-ont-aime') leaveView = renderFriendsLoved(root);
-  else if (page === 'refus') leaveView = renderDismissed(view);
-  else if (page === 'recaps') leaveView = renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') });
-  else if (page === 'reglages') leaveView = renderSettings(view);
-  else if (page === 'badges') leaveView = renderBadges(view);
-  else if (page === 'prochainement') leaveView = renderUpcoming(root);
-  else if (page === 'importer') leaveView = renderImport(view);
-  else if (page === 'admin') leaveView = renderAdmin(view);
-  else if (page === 'amis') leaveView = renderFriends(view, { query });
+  // Chaque page : { load } = son fichier (chargé au premier passage, ensuite instantané), { run } = comment la dessiner.
+  // run renvoie (ou pas) la fonction qui nettoie la page quand on la quitte.
+  const lazy = (load, run) => ({ load, run });
+  let target;
+  if (page === 'a-voir') target = lazy(() => import('./views/watchlist.js'), (m) => m.renderWatchlist(root));
+  else if (page === 'pour-toi') target = lazy(() => import('./views/foryou.js'), (m) => m.renderForYou(root));
+  else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
+  else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
+  else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
+  else if (page === 'reglages') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(view));
+  else if (page === 'badges') target = lazy(() => import('./views/badges.js'), (m) => m.renderBadges(view));
+  else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
+  else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
+  else if (page === 'admin') target = lazy(() => import('./views/admin.js'), (m) => m.renderAdmin(view));
+  else if (page === 'amis') target = lazy(() => import('./views/friends.js'), (m) => m.renderFriends(view, { query }));
   else if (page === 'ami' && parts[1]) {
     // V5 : l'ancienne page d'un ami devient son profil
     if (state.social) { location.replace(`#/profil/${encodeURIComponent(parts[1])}`); return; }
-    leaveView = renderFriend(view, parts[1]);
-  } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) leaveView = renderFriendWork(view, parts[1], parts[3], parts[4]);
-  else if (page === 'profil') leaveView = renderProfile(view, parts[1] || '', query);
-  else if (page === 'confidentialite') leaveView = renderPrivacy(view);
-  else if (page === 'objectifs') leaveView = renderGoals(view);
-  else if (page === 'notifications') leaveView = renderNotifications(view);
-  else if (page === 'listes') leaveView = renderLists(view);
-  else if (page === 'liste' && parts[1]) leaveView = renderList(view, parts[1]);
-  else if (page === 'l' && parts[1]) leaveView = renderPublicList(view, parts[1], { links: true });
-  else if (page === 'personne' && parts[1]) leaveView = renderPerson(view, parts[1]);
-  else if (page === 'stats') renderStats(root);
-  else if (page === 'compte') renderAccount(view);
-  else if (page === 'recherche' && parts[1]) leaveView = renderResults(view, parts.slice(1).join('/'));
+    target = lazy(() => import('./views/friends.js'), (m) => m.renderFriend(view, parts[1]));
+  } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) target = lazy(() => import('./views/profile.js'), (m) => m.renderFriendWork(view, parts[1], parts[3], parts[4]));
+  else if (page === 'profil') target = lazy(() => import('./views/profile.js'), (m) => m.renderProfile(view, parts[1] || '', query));
+  else if (page === 'confidentialite') target = lazy(() => import('./views/privacy.js'), (m) => m.renderPrivacy(view));
+  else if (page === 'objectifs') target = lazy(() => import('./views/goals.js'), (m) => m.renderGoals(view));
+  else if (page === 'notifications') target = lazy(() => import('./views/notifications.js'), (m) => m.renderNotifications(view));
+  else if (page === 'listes') target = lazy(() => import('./views/lists.js'), (m) => m.renderLists(view));
+  else if (page === 'liste' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderList(view, parts[1]));
+  else if (page === 'l' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderPublicList(view, parts[1], { links: true }));
+  else if (page === 'personne' && parts[1]) target = lazy(() => import('./views/person.js'), (m) => m.renderPerson(view, parts[1]));
+  else if (page === 'stats') target = lazy(() => import('./views/stats.js'), (m) => { m.renderStats(root); }); // (son nettoyage n'est volontairement pas utilisé : la préparation des données continue en arrière-plan)
+  else if (page === 'compte') target = lazy(() => import('./views/account.js'), (m) => m.renderAccount(view));
+  else if (page === 'recherche' && parts[1]) target = lazy(() => import('./views/results.js'), (m) => m.renderResults(view, parts.slice(1).join('/')));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {
-    leaveView = renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter') });
-  } else renderCollection(view, { query });
+    target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter') }));
+  } else target = { load: null, run: () => renderCollection(view, { query }) };
 
-  for (const node of document.querySelectorAll('.nav__link, .topbar__settings')) {
-    const active = node.dataset.match.split(' ').includes(page);
-    node.classList.toggle('is-active', active);
-    if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
-  }
   // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.
   const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
-  window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(location.hash) || 0 : 0);
+  const here = location.hash;
+  const finish = () => {
+    for (const node of document.querySelectorAll('.nav__link, .topbar__settings')) {
+      const active = node.dataset.match.split(' ').includes(page);
+      node.classList.toggle('is-active', active);
+      if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
+    }
+    window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
+  };
+  const mount = (module) => {
+    if (token !== routeToken) return; // on est déjà passé à une autre page
+    const out = target.run(module);
+    if (typeof out === 'function') leaveView = out;
+    finish();
+  };
+  if (!target.load) { mount(null); return; }
+  // page déjà chargée : dessin immédiat (au tout prochain instant) ; sinon un petit « Chargement… » si ça traîne
+  let mounted = false;
+  const waiting = setTimeout(() => {
+    if (token === routeToken && !mounted) root.replaceChildren(h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Chargement…'));
+  }, 250);
+  target.load().then((module) => { mounted = true; clearTimeout(waiting); mount(module); }).catch((error) => {
+    clearTimeout(waiting);
+    if (token !== routeToken) return;
+    logError(`Chargement de la page : ${error?.message || error}`);
+    root.replaceChildren(h('div', { class: 'empty' }, h('h2', { class: 'empty__title' }, 'Cette page n’a pas pu se charger'),
+      h('p', { class: 'empty__text' }, 'Vérifie ta connexion internet puis réessaie.'),
+      h('button', { class: 'btn btn--primary', type: 'button', onClick: () => route({ keepScroll }) }, 'Réessayer')));
+  });
 }
 
 /** Redessine la page affichée sans bouger (actualisation automatique). */
@@ -223,7 +232,11 @@ function showPublicList() {
   leavePublic = null;
   publicShown = !!match;
   if (!match) return false;
-  leavePublic = renderPublicPage(app, decodeURIComponent(match[1]));
+  const wanted = match[0];
+  import('./views/lists.js').then((m) => {
+    if (!signedOut || !publicShown || !location.hash.startsWith(wanted)) return; // on est parti ailleurs entre-temps
+    leavePublic = m.renderPublicPage(app, decodeURIComponent(match[1]));
+  }).catch(() => renderAuth(app, { mode: 'login', notice: { kind: 'error', text: 'Cette liste n’a pas pu se charger. Vérifie ta connexion puis réessaie.' } }));
   return true;
 }
 
@@ -261,8 +274,9 @@ async function onSession(session) {
   } finally {
     loadingUser = null;
   }
+  // Premier affichage d'abord : le reste se charge ensuite, sans retarder la collection
   applyRemoteTheme(); // le thème enregistré en ligne suit d'un appareil à l'autre
-  loadVapidKey().catch(() => {}); // clé publique des notifications (si elle est rangée dans la base)
+  import('./push.js').then((m) => m.loadVapidKey()).catch(() => {}); // clé publique des notifications (si elle est rangée dans la base)
   // une visite comptée au plus une fois par session (simple compteur du jour)
   try { if (!sessionStorage.getItem('macinetheque:visite')) { sessionStorage.setItem('macinetheque:visite', '1'); trackEvent('visit'); } } catch { /* navigation privée */ }
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
@@ -270,13 +284,44 @@ async function onSession(session) {
   route();
   startLive(redrawInPlace); // actualisation automatique + temps réel
   startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
-  refreshStale().catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
-  startBadges(); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
+  import('./refresh.js').then((m) => m.refreshStale()).catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
+  import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
   // nouveaux amis pour qui je n'ai pas encore choisi ce qu'ils voient : écran plein écran
   setTimeout(() => checkPendingPrivacy(), 1200);
+  prefetchPages();
 }
 // une demande acceptée arrive en temps réel : on propose tout de suite le choix de partage
+/**
+ * À la connexion : le thème enregistré en ligne l'emporte (pour retrouver le
+ * même sur tous les appareils). Sans thème en ligne, on garde celui de cet appareil.
+ */
+function applyRemoteTheme() {
+  const remote = state.settings?.theme;
+  if (remote && remote.preset) {
+    const current = window.MCTheme.get();
+    const next = window.MCTheme.normalize(remote);
+    if (JSON.stringify(current) !== JSON.stringify(next)) window.MCTheme.set(next);
+  }
+}
+
+/** Écran « Qu'est-ce que mon ami va voir ? » (chargé seulement quand il y a un nouvel ami). */
+function checkPendingPrivacy() { import('./views/privacy.js').then((m) => m.checkPendingPrivacy()).catch(() => {}); }
 window.addEventListener('mc:friends', () => setTimeout(() => checkPendingPrivacy(), 400));
+
+/**
+ * Pages les plus visitées, chargées en arrière-plan quand le navigateur n'a rien d'autre à faire
+ * (une seule à la fois, jamais en mode « économie de données » ni en connexion très lente) :
+ * le premier passage sur un onglet est alors instantané.
+ */
+function prefetchPages() {
+  const slow = navigator.connection?.saveData || /(^|-)2g$/.test(navigator.connection?.effectiveType || '');
+  if (slow) return;
+  const queue = [() => import('./views/item.js'), () => import('./views/stats.js'), () => import('./views/foryou.js'), () => import('./views/friends.js'),
+    () => import('./views/watchlist.js'), () => import('./views/settings.js'), () => import('./views/results.js'), () => import('./views/profile.js'), () => import('./views/upcoming.js')];
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
+  const next = () => { const load = queue.shift(); if (load) load().catch(() => {}).finally(() => idle(next, { timeout: 4000 })); };
+  setTimeout(() => idle(next, { timeout: 4000 }), 2500);
+}
 
 // erreurs techniques : gardées anonymement pour le tableau de bord admin
 window.addEventListener('error', (event) => logError(event.message));

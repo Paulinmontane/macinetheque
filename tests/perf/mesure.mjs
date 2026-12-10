@@ -19,6 +19,7 @@
 // ============================================================================
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import https from 'node:https';
 import { execFileSync } from 'node:child_process';
 const { chromium, devices } = createRequire('/opt/node22/lib/node_modules/')('playwright');
 
@@ -43,7 +44,7 @@ if (!uid) throw new Error('Compte de test introuvable : lance d’abord tests/pe
 //  Navigateur, réseau, enregistrement des requêtes
 // ---------------------------------------------------------------------------
 const FAUX = ['static.tvmaze.com', 'api.tvmaze.com', 'itunes.apple.com', 'is1-ssl.mzstatic.com', 'query.wikidata.org', 'fr.wikipedia.org', 'en.wikipedia.org', 'upload.wikimedia.org', 'commons.wikimedia.org', 'api.jikan.moe', 'api.mymemory.translated.net'];
-const browser = await chromium.launch({ args: ['--ignore-certificate-errors', ...(REELLES ? [] : [`--host-resolver-rules=${FAUX.map((h) => `MAP ${h} 127.0.0.1:8443`).join(', ')}`])] });
+const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
 const context = await browser.newContext({ ...(PHONE ? devices['iPhone 13'] : { viewport: { width: 1280, height: 900 } }), ignoreHTTPSErrors: true, serviceWorkers: 'block', colorScheme: 'dark' });
 const page = await context.newPage();
 const cdp = await context.newCDPSession(page);
@@ -60,7 +61,8 @@ cdp.on('Network.requestWillBeSent', (e) => {
   const r = { id: e.requestId, url: e.request.url, path: url.pathname + url.search, host: url.host, type: e.type, t0: Date.now(), t1: null, bytes: 0, status: 0, cache: false };
   reqs.push(r); byId.set(e.requestId, r);
 });
-cdp.on('Network.responseReceived', (e) => { const r = byId.get(e.requestId); if (r) { r.status = e.response.status; r.cache = !!(e.response.fromDiskCache || e.response.fromServiceWorker); } });
+cdp.on('Network.responseReceived', (e) => { const r = byId.get(e.requestId); if (r) { r.status = e.response.status; r.cache = r.cache || !!(e.response.fromDiskCache || e.response.fromServiceWorker); } });
+cdp.on('Network.requestServedFromCache', (e) => { const r = byId.get(e.requestId); if (r) r.cache = true; }); // servi par le cache du navigateur : aucun octet sur le réseau
 cdp.on('Network.loadingFinished', (e) => { const r = byId.get(e.requestId); if (r) { r.t1 = Date.now(); r.bytes = e.encodedDataLength; } });
 cdp.on('Network.loadingFailed', (e) => { const r = byId.get(e.requestId); if (r) { r.t1 = Date.now(); r.status = r.status || -1; } });
 const kind = (r) => (r.host.endsWith(':54399') ? (r.path.startsWith('/auth') ? 'auth' : 'supabase')
@@ -68,10 +70,12 @@ const kind = (r) => (r.host.endsWith(':54399') ? (r.path.startsWith('/auth') ? '
   : /tvmaze\.com$/.test(r.host) && r.type === 'Image' || /mzstatic|wikimedia/.test(r.host) ? 'image'
   : /fonts\./.test(r.host) ? 'police' : /cloudflare/.test(r.host) ? 'captcha' : 'externe');
 function summarize(from, to = Date.now()) {
-  const list = reqs.filter((r) => r.t0 >= from && r.t0 <= to);
-  const out = { requetes: list.length, octets: 0, supabase: 0, supabaseMs: 0, externes: 0, images: 0, js: 0, css: 0, octetsJs: 0, octetsCss: 0, octetsImages: 0 };
+  const all = reqs.filter((r) => r.t0 >= from && r.t0 <= to);
+  const list = all.filter((r) => !r.cache && !simule.cache.has(r.id)); // seulement ce qui passe vraiment par le réseau
+  const out = { requetes: list.length, cache: all.length - list.length, octets: 0, supabase: 0, supabaseMs: 0, externes: 0, images: 0, js: 0, css: 0, octetsJs: 0, octetsCss: 0, octetsImages: 0 };
   for (const r of list) {
     const k = kind(r);
+    if (simule.bytes.has(r.id)) r.bytes = simule.bytes.get(r.id);
     out.octets += r.bytes || 0;
     if (k === 'supabase') { out.supabase += 1; out.supabaseMs += (r.t1 || to) - r.t0; }
     else if (k === 'externe') out.externes += 1;
@@ -83,11 +87,43 @@ function summarize(from, to = Date.now()) {
 }
 
 // ---------------------------------------------------------------------------
-//  Sources simulées : le navigateur envoie TVMaze, iTunes, Wikidata, Wikipédia et leurs images
-//  vers notre serveur (réponses fixes) ; le réseau simulé (latence, débit) s'applique comme pour de vrai.
-//  (page.route() est évité : Playwright coupe alors le cache du navigateur, qu'on veut justement mesurer.)
+//  Sources simulées : les requêtes vers TVMaze, iTunes, Wikidata, Wikipédia et leurs images sont
+//  interceptées (protocole Chrome « Fetch », qui ne coupe PAS le cache du navigateur, contrairement à
+//  page.route) et envoyées au serveur du banc, qui répond toujours pareil (voir tests/perf/serve.mjs).
+//  Le réseau simulé est reproduit à la main pour ces réponses : latence + débit partagé entre elles.
+//  Les images déjà vues sont « en cache » (aucune requête), comme dans un vrai navigateur.
 // ---------------------------------------------------------------------------
-// (les affiches et les fausses réponses des sources sont servies par tests/perf/serve.mjs)
+const simule = { bytes: new Map(), cache: new Set() };
+const imagesVues = new Set();
+let tuyau = 0; // instant où la ligne simulée est libre
+const askStub = (url, method, accept) => new Promise((resolve, reject) => {
+  const u = new URL(url);
+  const rq = https.request({ host: 'localhost', port: Number(new URL(SITE).port), path: u.pathname + u.search, method, headers: { 'x-stub-host': u.host, accept: accept || '*/*' }, rejectUnauthorized: false }, (r) => {
+    const c = []; r.on('data', (d) => c.push(d)); r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, body: Buffer.concat(c) }));
+  });
+  rq.on('error', reject); rq.end();
+});
+if (!REELLES) {
+  await cdp.send('Fetch.enable', { patterns: FAUX.map((h) => ({ urlPattern: `https://${h}/*`, requestStage: 'Request' })) });
+  cdp.on('Fetch.requestPaused', async (e) => {
+    try {
+      const enCache = e.resourceType === 'Image' && imagesVues.has(e.request.url);
+      const rep = await askStub(e.request.url, e.request.method, e.request.headers.Accept || e.request.headers.accept);
+      if (e.resourceType === 'Image') imagesVues.add(e.request.url);
+      const octets = enCache ? 0 : rep.body.length + 300; // + en-têtes
+      if (enCache) simule.cache.add(e.networkId);
+      else {
+        const debut = Math.max(Date.now() + NET.latency, tuyau);
+        tuyau = debut + (octets / NET.down) * 1000;
+        const attente = tuyau - Date.now();
+        if (attente > 0) await sleep(attente);
+      }
+      simule.bytes.set(e.networkId, octets);
+      const entetes = Object.entries(rep.headers).filter(([k]) => !['content-length', 'transfer-encoding', 'connection', 'keep-alive', 'content-encoding'].includes(k)).map(([name, value]) => ({ name, value: String(value) }));
+      await cdp.send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: rep.status, responseHeaders: entetes, body: rep.body.toString('base64') });
+    } catch (err) { await cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'Failed' }).catch(() => {}); }
+  });
+}
 
 // ---------------------------------------------------------------------------
 //  Instrumentation dans la page : tâches longues + « prêt / stable »
@@ -156,6 +192,7 @@ async function record(id, label, group, fn, { always = false } = {}) {
     for (const r of reqs.filter((q) => q.t0 >= from && kind(q) === 'supabase')) { const k = r.path.replace(/\?.*$/, '').replace('/rest/v1/', '') + (/select=/.test(r.path) ? '' : ''); d[k] = d[k] || [0, 0]; d[k][0] += 1; d[k][1] += (r.t1 || Date.now()) - r.t0; }
     row.detailSupabase = d;
   }
+  if (process.env.EXT) { const d = {}; for (const r of reqs.filter((q) => q.t0 >= from && kind(q) === 'externe' && !q.cache)) { const k = r.host + r.path.replace(/\?.*$/, '').replace(/\d{4,}/g, 'N').slice(0, 60); d[k] = (d[k] || 0) + 1; } row.detailExterne = d; console.log(JSON.stringify(d)); }
   results.push(row);
   console.log(`${id.padEnd(22)} ${label.padEnd(46)} prêt ${String(row.pret ?? '-').padStart(6)} ms · stable ${String(row.stable ?? '-').padStart(6)} · blocage ${String(row.blocage ?? '-').padStart(5)} · req ${String(row.requetes ?? '-').padStart(3)} (supabase ${row.supabase ?? '-'}, ext ${row.externes ?? '-'}) · ${Math.round((row.octets || 0) / 1024)} Ko ${row.erreur ? '· ERREUR ' + row.erreur : ''}`);
   return row;

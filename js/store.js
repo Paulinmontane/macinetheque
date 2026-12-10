@@ -594,10 +594,19 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
     const ids = new Set(saved.map((row) => row.id));
     state.ratings = state.ratings.filter((row) => !ids.has(row.id)).concat(saved);
   }
-  for (const [current, date] of toDate) {
-    const saved = check(await sb.from('ratings').update({ watched_on: date }).eq('id', current.id).select().single());
-    state.ratings = state.ratings.filter((row) => row.id !== saved.id).concat(saved);
-  }
+  // dates à compléter : une requête par date (et non par ligne), 6 à la fois
+  const byDate = new Map();
+  for (const [current, date] of toDate) { if (!byDate.has(date)) byDate.set(date, []); byDate.get(date).push(current.id); }
+  const dateJobs = [...byDate].flatMap(([date, ids]) => { const jobs = []; for (let i = 0; i < ids.length; i += 200) jobs.push([date, ids.slice(i, i + 200)]); return jobs; });
+  let nextJob = 0;
+  await Promise.all(Array.from({ length: Math.min(6, dateJobs.length) }, async () => {
+    while (nextJob < dateJobs.length) {
+      const [date, ids] = dateJobs[nextJob++];
+      const saved = check(await sb.from('ratings').update({ watched_on: date }).in('id', ids).select());
+      const done = new Set(saved.map((row) => row.id));
+      state.ratings = state.ratings.filter((row) => !done.has(row.id)).concat(saved);
+    }
+  }));
   // un film vu sort de la liste « à voir » (une série aussi, si c'est la série entière qui est notée)
   if (state.watchlist.has(item.id) && (item.type === 'film' || fresh.some((row) => row.season == null))) await removeFromWatchlistNow(item.id, { silent: true });
   emit();
@@ -729,15 +738,22 @@ setRemoteCache({
 export async function loadCast(keys) {
   const cast = new Map();
   const unique = [...new Set(keys.filter(Boolean))];
-  for (let i = 0; i < unique.length; i += 80) {
-    const rows = check(await sb.from('item_cast')
-      .select('work, ord, person:people(id, name, photo_url)').in('work', unique.slice(i, i + 80)));
-    for (const row of rows) {
-      if (!row.person) continue;
-      if (!cast.has(row.work)) cast.set(row.work, []);
-      cast.get(row.work).push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
+  // paquets de 80 œuvres (80 × 10 acteurs < 1 000 lignes, la limite d'une réponse), 5 demandes en même temps
+  const batches = [];
+  for (let i = 0; i < unique.length; i += 80) batches.push(unique.slice(i, i + 80));
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const batch = batches[next++];
+      const rows = check(await sb.from('item_cast').select('work, ord, person:people(id, name, photo_url)').in('work', batch));
+      for (const row of rows) {
+        if (!row.person) continue;
+        if (!cast.has(row.work)) cast.set(row.work, []);
+        cast.get(row.work).push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, batches.length) }, worker));
   for (const list of cast.values()) list.sort((a, b) => a.ord - b.ord);
   return cast;
 }

@@ -50,8 +50,8 @@ function load(file) {
 }
 
 // ---------------------------------------------------------------------------
-//  Fausses sources de films (le navigateur de test redirige TVMaze, iTunes, Wikidata,
-//  Wikipédia et leurs images vers ce serveur) : réponses fixes, donc mesures reproductibles.
+//  Fausses sources de films (le banc de mesure intercepte les requêtes vers TVMaze, iTunes, Wikidata,
+//  Wikipédia et leurs images et les envoie ici, avec l'en-tête x-stub-host) : réponses fixes, donc mesures reproductibles.
 //  Les séries du banc (identifiants 700001 à 700260) ont les saisons créées par seed.mjs.
 // ---------------------------------------------------------------------------
 const poster = fs.readFileSync(new URL('./affiche.jpg', import.meta.url)); // vignette de ~27 Ko, comme TVMaze
@@ -93,7 +93,7 @@ function stub(host, url, req, res) {
 }
 
 const server = http2.createSecureServer({ key: fs.readFileSync(`${DIR}/key.pem`), cert: fs.readFileSync(`${DIR}/cert.pem`), allowHTTP1: true }, (req, res) => {
-  const host = (req.headers[':authority'] || req.headers.host || 'localhost').replace(/:\d+$/, '');
+  const host = (req.headers['x-stub-host'] || req.headers[':authority'] || req.headers.host || 'localhost').replace(/:\d+$/, '');
   const url = new URL(req.url, 'https://localhost');
   if (host !== 'localhost') return stub(host, url, req, res);
   const ctl = /^\/__ctl\/maxage\/(\d+)$/.exec(url.pathname);
