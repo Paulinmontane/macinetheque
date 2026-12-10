@@ -61,7 +61,7 @@ export function aboutSection() {
       h('div', { class: 'about__tmdb' },
         h('a', { href: 'https://www.themoviedb.org', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'TMDB (The Movie Database)' },
           h('img', { class: 'about__logo', src: 'icons/tmdb-logo.svg', alt: 'TMDB', width: 190, height: 25, loading: 'lazy' })),
-        h('p', { class: 'about__text' }, 'This product uses the TMDB API but is not endorsed or certified by TMDB.')),
+        h('p', { class: 'about__text' }, 'This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.')),
       h('p', { class: 'muted about__text' }, 'Thèmes des films et séries, notes du public et suggestions : TMDB. « Où regarder » : données fournies par JustWatch (via TMDB).'),
     ] : []),
     h('p', { class: 'muted about__text' }, 'Autres sources : Wikidata et Wikipédia (films), TVMaze (séries), iTunes (affiches et films), MyAnimeList via Jikan (animes), MyMemory (traduction des résumés).'));

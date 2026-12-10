@@ -384,7 +384,7 @@ La **mission 3** ajoute **TMDB** (The Movie Database), une source gratuite de **
 - **« Choisis 5 films ou séries que tu adores »** : pour qui a **moins de 10 notes**, une grille d'affiches très connues (filtrable par genre) donne un premier profil. Chaque choix compte comme un « Plus comme ça », pèse moitié moins à 10 notes et plus rien à 40. Affiché **une seule fois** (**Passer** pour l'ignorer) ;
 - **« Où regarder en France »** sur chaque fiche : **Abonnement** (Netflix, Prime Video, Disney+, Canal+…), **Gratuit**, **Location**, **Achat**, avec la date de vérification ; rien de connu → **« Disponibilité inconnue »** (jamais une information devinée). Données fournies par **JustWatch** (mention obligatoire, affichée) ;
 - **Réglages → Mes abonnements** : touche les plateformes que tu as. Dans **À voir**, chaque carte montre où l'œuvre est disponible et le bouton **« Seulement ce que je peux regarder »** ne garde que ce qui passe par tes abonnements ou qui est gratuit ;
-- **Réglages → À propos et sources** : les mentions obligatoires de TMDB (logo + « This product uses the TMDB API but is not endorsed or certified by TMDB. ») et de JustWatch.
+- **Réglages → À propos et sources** : les mentions obligatoires de TMDB (logo + « This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. ») et de JustWatch.
 
 Pas dans la mission 3 : le bouton « note prévue » et les 9 idées bonus (missions suivantes).
 
