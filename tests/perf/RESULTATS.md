@@ -134,3 +134,23 @@ Mesuré le 10 décembre 2026 avec `tests/perf` (voir le README, « Vitesse et fl
 ## Ce qui reste lent, et pourquoi
 
 Voir le README, section « Vitesse et fluidité » → « Ce qui reste lent, et pourquoi ».
+
+## Après la V6 : 5 améliorations (10 décembre 2026, soir)
+
+Même banc, compte plein (1 560 œuvres, 10 946 notes, 12 amis). **Les sources de films simulées répondent maintenant comme les vraies** (tailles et délais mesurés sur TVMaze et Wikidata le 10/12/2026 : programme web d'un jour ~38 Ko compressés, prochain épisode ~1 Ko, `updates/shows` ~3 Ko par jour, recherche qui trouve le titre exact ; TVMaze 60 ms, Wikidata 350 ms, iTunes 150 ms ; le JSON compte pour sa taille compressée). Les colonnes « avant » sont donc remesurées sur ce banc avec le code de la PR #10 : les 7,5 s de Prochainement et les 43 s de l'import du tableau précédent venaient de réponses simulées irréalistes (séries entières au lieu d'un épisode, recherches vides qui déclenchaient des nouveaux essais).
+
+| Scénario (compte plein) | iPhone 4G lente : prêt avant → après | Ordinateur : prêt avant → après | Requêtes (iPhone) | Données (iPhone) |
+|---|---|---|---|---|
+| Retour sur le site (cache 10 min) | 2,9 s → 1,0 s (÷2,9) | 433 ms → 256 ms | 34 → 19 | 266 Ko → 6 Ko |
+| Retour le lendemain | 2,6 s → 0,9 s (÷2,8) | 437 ms → 172 ms | 33 → 20 | 265 Ko → 6 Ko |
+| Prochainement, 1re ouverture | 9,1 s → 5,7 s | 3,8 s → 1,9 s | 104 → 132 | 584 Ko → 420 Ko |
+| Prochainement, 2e ouverture | 721 ms → 598 ms | 108 ms → 84 ms | 0 → 0 | 0 |
+| Prochainement, 7 h plus tard | 11,4 s → 2,1 s (÷5,4) | 3,9 s → 0,34 s | 90 → 11 | 548 Ko → 64 Ko |
+| Recherche « matrix » (page de résultats) | 1,9 s → 1,8 s (tout affiché : 4,6 s → 2,4 s) | 389 ms → 386 ms (tout affiché : 1,6 s → 0,7 s) | 30 → 18 | 490 Ko → 327 Ko |
+| Taper « inception » puis Entrée | 3,5 s → 2,1 s | 1,6 s → 0,7 s | 29 → 16 | 493 Ko → 247 Ko |
+| Barre de recherche (suggestions) | 356 ms → 363 ms | 317 ms → 311 ms | 1 → 1 | 1 Ko |
+| Import Netflix 5 000 lignes (60 œuvres) | 11,8 s → 6,8 s | 6,6 s → 3,3 s | 102 → 102 | 482 Ko |
+
+*Prêt* : comme plus haut (contenu affiché, plus aucun rond visible) ; pour l'import, toutes les œuvres cherchées. Les mesures sur iPhone varient d'environ ±0,4 s d'une fois à l'autre (Prochainement 2e ouverture : 0,35 à 0,6 s ; 7 h plus tard : 1,4 à 2,1 s). Plus de requêtes pour Prochainement en 1re ouverture : 3 programmes web plus petits (mondial, États-Unis, Royaume-Uni) au lieu d'un gros par jour, demandés 6 à la fois.
+
+**Vérifié avec les vraies sources** (pile locale, compte de test, iPhone 13 en mode clair) : Prochainement avec le vrai TVMaze en 2,5 s (56 programmes, aucune erreur ; premières et prochain épisode des *Simpson* affichés), 7 h plus tard en 0,3 s (une seule requête `updates/shows?since=day`) ; recherche « the office » + Entrée : une seule requête TVMaze (reprise de la barre), 8 affiches demandées sur 9 cartes. Wikidata ne répond pas au navigateur dans notre environnement de test (il répond aux autres outils) : la partie « films » de la recherche n'a pas pu y être vérifiée en vrai.
