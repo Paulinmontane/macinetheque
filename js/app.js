@@ -3,7 +3,7 @@
 // ============================================================================
 import { h, icon, toast } from './utils.js';
 import { sb, isConfigured, urlAuth } from './supabase.js';
-import { state, loadAll, reset, trackEvent, logError } from './store.js';
+import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError } from './store.js';
 import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
 import { renderCollection } from './views/collection.js';
 import { notificationBell } from './views/notifications.js';
@@ -20,6 +20,7 @@ let leaveView = null; // fonction de nettoyage de la page affichée
 let recovering = urlAuth.type === 'recovery'; // arrivé par un lien « mot de passe oublié »
 let loadingUser = null; // identifiant du compte en cours de chargement
 let justSignedIn = false; // connexion à l'instant (compteur « connexions » du jour)
+let early = null; // { id, ready } : affichage depuis la copie de l'appareil lancé avant la réponse de Supabase
 const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
@@ -247,7 +248,7 @@ function showPublicList() {
   return true;
 }
 
-async function onSession(session) {
+async function onSession(session, event = null) {
   if (session) { signedOut = false; publicShown = false; suspendedNotice = null; leavePublic?.(); leavePublic = null; }
   if (recovering && session) { // lien « mot de passe oublié » : choisir un nouveau mot de passe
     view = null;
@@ -255,12 +256,16 @@ async function onSession(session) {
     return;
   }
   if (!session) {
+    early = null;
     stopLive();
     leaveView?.();
     leaveView = null;
     view = null;
     shownHash = null;
     reset();
+    // vraie déconnexion (bouton, compte supprimé, session révoquée) : la copie des données de cet appareil est effacée
+    // (sans réseau, Supabase peut aussi répondre « pas de session » : la copie reste alors pour la prochaine fois)
+    if (event === 'SIGNED_OUT') forgetDevice();
     signedOut = true;
     if (showPublicList()) return; // lien de liste partagée : lisible sans compte
     const notice = suspendedNotice || (urlAuth.error ? { kind: 'error', text: authMessage(urlAuth.error.replace(/\+/g, ' ')) } : null);
@@ -269,18 +274,41 @@ async function onSession(session) {
     return;
   }
   rememberEmail(session.user.email); // pour « Email oublié ? » et la prochaine connexion sur cet appareil
-  if (state.user?.id === session.user.id && state.loaded) return; // déjà affiché (jeton renouvelé…)
+  // ouverture instantanée lancée au démarrage (start) : on attend qu'elle ait fini, puis on vérifie la copie
+  // (Supabase peut prévenir deux fois de suite au démarrage : les deux attendent le même affichage, une seule vérification)
+  if (early && early.id === session.user.id) {
+    const pending = early;
+    const shown = await pending.ready;
+    if (shown && state.user?.id === session.user.id) {
+      state.user = session.user; // (session vérifiée par Supabase, jeton à jour)
+      if (!pending.verified) { pending.verified = true; verifyDeviceCopy(); }
+      return;
+    }
+    if (early === pending) early = null;
+  }
+  if (state.user && state.user.id !== session.user.id) { stopLive(); leaveView?.(); leaveView = null; reset(); } // (autre compte)
+  if (state.user?.id === session.user.id && state.loaded) { state.user = session.user; return; } // déjà affiché (jeton renouvelé…)
   if (loadingUser === session.user.id) return; // chargement déjà en cours pour ce compte
   loadingUser = session.user.id;
   showLoading('Chargement de ta collection…');
+  let fromDevice = false;
   try {
-    await loadAll(session.user);
+    // copie gardée sur cet appareil : affichage immédiat, vérification juste après ; sinon lecture en ligne
+    fromDevice = await loadFromDevice(session.user);
+    if (!fromDevice) await loadAll(session.user);
   } catch (error) {
     showLoadError(error);
     return;
   } finally {
     loadingUser = null;
   }
+  if (signedOut || state.user?.id !== session.user.id) return; // déconnecté pendant le chargement
+  showApp();
+  if (fromDevice) verifyDeviceCopy();
+}
+
+/** Le site, une fois les données en mémoire (lues en ligne, ou copie de l'appareil à vérifier). */
+function showApp() {
   // Premier affichage d'abord : le reste se charge ensuite, sans retarder la collection
   applyRemoteTheme(); // le thème enregistré en ligne suit d'un appareil à l'autre
   import('./push.js').then((m) => m.loadVapidKey()).catch(() => {}); // clé publique des notifications (si elle est rangée dans la base)
@@ -291,11 +319,51 @@ async function onSession(session) {
   route();
   startLive(redrawInPlace); // actualisation automatique + temps réel
   startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
-  import('./refresh.js').then((m) => m.refreshStale()).catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
-  import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
+  if (!state.fromDevice) startBackground(); // (copie de l'appareil : après sa vérification)
   // nouveaux amis pour qui je n'ai pas encore choisi ce qu'ils voient : écran plein écran
   setTimeout(() => checkPendingPrivacy(), 1200);
   prefetchPages();
+}
+
+/** Travaux en arrière-plan qui écrivent dans la base : seulement sur des données vérifiées. */
+let backgroundStarted = false;
+function startBackground() {
+  if (backgroundStarted) return;
+  backgroundStarted = true;
+  import('./refresh.js').then((m) => m.refreshStale()).catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
+  import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
+}
+
+/**
+ * La copie de l'appareil est affichée : on la compare tout de suite à Supabase (seules les différences
+ * sont téléchargées), puis la page se redessine si quelque chose a changé ailleurs (autre appareil).
+ * Sans réseau : on le dit, et on réessaie un peu plus tard.
+ */
+function verifyDeviceCopy(attempt = 0) {
+  const uid = state.user?.id;
+  refreshNow({ source: 'boot' }).then((result) => {
+    if (state.user?.id !== uid) return;
+    if (result?.ok) { applyRemoteTheme(); startBackground(); return; }
+    if (attempt === 0 && !result?.suspended) toast(result?.offline ? 'Hors connexion : tes données de ta dernière visite' : 'Vérification de tes données impossible pour le moment', 'error');
+    if (attempt < 3 && state.fromDevice && !signedOut) setTimeout(() => { if (state.user?.id === uid && state.fromDevice) verifyDeviceCopy(attempt + 1); }, 15000);
+  });
+}
+
+/** Compte enregistré sur cet appareil par Supabase (lu directement, sans attendre sa vérification), ou null. */
+function storedUser() {
+  try {
+    const raw = localStorage.getItem(sb.auth.storageKey);
+    const session = raw ? JSON.parse(raw) : null;
+    return session?.user?.id && session.refresh_token ? session.user : null;
+  } catch { return null; }
+}
+
+/** Ouverture instantanée : la copie de l'appareil s'affiche avant même la réponse de Supabase. */
+async function bootFromDevice(user) {
+  const shown = await loadFromDevice(user).catch(() => false);
+  if (!shown || signedOut || state.user?.id !== user.id) return false;
+  showApp();
+  return true;
 }
 // une demande acceptée arrive en temps réel : on propose tout de suite le choix de partage
 /**
@@ -354,6 +422,14 @@ function start() {
   }
   if (!isConfigured) { showSetup(); return; }
   showLoading();
+  // Ouverture instantanée : une session est enregistrée sur cet appareil → sa copie des données s'affiche
+  // tout de suite (js/localdata.js), pendant que Supabase vérifie la session (onSession prend ensuite le relais).
+  // Jamais en arrivant par un lien reçu par email (jeton après le « # ») ni pour un mot de passe oublié.
+  const fromEmailLink = !!location.hash && !location.hash.startsWith('#/');
+  if (!recovering && !fromEmailLink) {
+    const stored = storedUser();
+    if (stored) early = { id: stored.id, ready: bootFromDevice(stored) };
+  }
   window.addEventListener('hashchange', () => {
     // Les liens reçus par email mettent un jeton après le « # » : ce n'est pas une page.
     if (location.hash && !location.hash.startsWith('#/')) return;
@@ -371,7 +447,7 @@ function start() {
     if (event === 'SIGNED_IN' && !state.user) justSignedIn = true;
     if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') return;
     // setTimeout : on ne doit pas rappeler Supabase directement depuis ce signal
-    setTimeout(() => onSession(session), 0);
+    setTimeout(() => onSession(session, event), 0);
   });
 }
 

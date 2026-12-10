@@ -28,6 +28,13 @@ out = B.tonightOrder(evening, { mood: 'frissons' });
 check('Ce soir « frissons » : l’horreur en tête', out.list[0].candidate.title === 'Horreur' && out.matched === 1);
 out = B.tonightOrder(evening, { company: 'groupe' });
 check('Ce soir « à plusieurs » : les films grand public (aventure, comédie) en tête', ['Aventure', 'Comédie courte'].includes(out.list[0].candidate.title), out.list.map((e) => e.candidate.title).join('|'));
+out = B.tonightOrder(evening, { company: 'seul' });
+check('Ce soir « seul » : le bouton change l’ordre (drame, horreur et séries en tête)', out.list.slice(0, 3).map((e) => e.candidate.title).join('|') === 'Long drame|Horreur|Série drôle' && out.matched === 3, out.list.map((e) => e.candidate.title).join('|'));
+check('Ce soir « seul » : rien n’est retiré (seul l’ordre change)', out.list.length === evening.length);
+check('Ce soir « seul » ≠ sans choix', out.list.map((e) => e.candidate.title).join('|') !== evening.map((e) => e.candidate.title).join('|'));
+check('Ce soir « seul » : un film pour toute la famille ne passe pas devant', B.companyFit(cand('Dessin animé', { genres: ['Animation', 'Famille'] }), 'seul') === 0 && B.companyFit(cand('Docu', { genres: ['Documentaire'] }), 'seul') > 0);
+out = B.tonightOrder(evening, { mood: 'rire', company: 'seul' });
+check('Ce soir « rire » + « seul » : les comédies restent en tête, la série d’abord (à son rythme)', out.list[0].candidate.title === 'Série drôle' && out.matched === 3, out.list.map((e) => e.candidate.title).join('|'));
 check('Ce soir sans choix : la liste ne bouge pas', B.tonightOrder(evening, {}).list === evening);
 check('humeur : les thèmes TMDB comptent aussi (« parody » = rire)', B.moodFit(cand('X', { genres: [], keywords: ['parody'] }), 'rire') > 0);
 

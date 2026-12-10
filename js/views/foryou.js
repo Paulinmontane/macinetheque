@@ -182,7 +182,7 @@ export function renderForYou(root) {
     const ordered = arranged(result.list);
     const top = ordered.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
-    drawRows(result);
+    drawRows(result, { keep: shown }); // les rangées ne reprennent pas ce que la liste montre déjà
     more.hidden = ordered.length <= visible;
     if (!top.length) {
       list.replaceChildren(...(loading ? skeletons() : [emptyState({
@@ -206,9 +206,14 @@ export function renderForYou(root) {
     if (tonightOn()) {
       const { list: reordered, matched } = tonightOrder(out, filters.tonight);
       out = reordered;
+      const { mood, company } = filters.tonight;
+      const ideas = (n) => `${n} idée${n > 1 ? 's' : ''}`;
+      const who = company === 'seul' ? ' (seul)' : company === 'groupe' ? ' (à plusieurs)' : '';
       tonightNote.textContent = !out.length ? 'Rien ne correspond : essaie un autre choix.'
-        : filters.tonight.mood ? `${matched} idée${matched > 1 ? 's' : ''} pour « ${MOODS[filters.tonight.mood].label.toLowerCase()} » en tête de liste.`
-          : `${out.length} idée${out.length > 1 ? 's' : ''} pour ce soir.`;
+        : mood ? `${ideas(matched)} pour « ${MOODS[mood].label.toLowerCase()} »${who} en tête de liste.`
+          : company === 'seul' ? `${ideas(matched)} à savourer seul en tête de liste : séries, drames, thrillers, documentaires…`
+            : company === 'groupe' ? `${ideas(matched)} à partager en tête de liste : comédies, aventures, films grand public…`
+              : `${ideas(out.length)} pour ce soir.`;
     } else tonightNote.textContent = '';
     if (filters.mine && whereOn) {
       const unknown = out.slice(0, 60).filter((entry) => !availability.has(keyOf(entry.candidate)));
@@ -235,9 +240,15 @@ export function renderForYou(root) {
     });
   }
 
-  /** Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail), et pas pendant « Ce soir ». */
-  function drawRows(result) {
-    const rows = tmdbActive() && !tonightOn() && !filters.mine ? buildRows(result.list, result.profile) : [];
+  /**
+   * Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail), et pas pendant « Ce soir ».
+   * Une œuvre n'apparaît qu'une fois sur la page : la liste garde ses meilleures idées (avec leurs raisons et
+   * leurs boutons) et les rangées montrent les AUTRES. `keep` = clés des cartes affichées dans la liste.
+   */
+  function drawRows(result, { keep = [] } = {}) {
+    const avoid = new Set(keep);
+    const pool = avoid.size ? result.list.filter((entry) => !avoid.has(keyOf(entry.candidate))) : result.list;
+    const rows = tmdbActive() && !tonightOn() && !filters.mine ? buildRows(pool, result.profile) : [];
     rowsBox.replaceChildren(...rows.map(rowNode));
   }
 
@@ -415,15 +426,16 @@ export function renderForYou(root) {
       // le profil vient de changer (nouvelle note, ajout, refus) : on reclasse ce qui reste
       const result = ranked();
       syncChrome(result);
-      drawRows(result); // (une œuvre ajoutée, notée ou refusée quitte aussi les rangées d'affiches)
       shown = shown.filter((k) => k !== key);
       // la suivante respecte les filtres en cours (« Ce soir… », « Seulement sur mes plateformes »)
       const next = arranged(result.list).find((entry) => !shown.includes(keyOf(entry.candidate)));
+      if (next) shown.push(keyOf(next.candidate));
+      // une œuvre ajoutée, notée ou refusée quitte aussi les rangées d'affiches, et celle qui entre dans la liste en sort
+      drawRows(result, { keep: shown });
       if (next) {
         const fresh = card(next);
         fresh.classList.add('is-entering');
         node.replaceWith(fresh);
-        shown.push(keyOf(next.candidate));
         requestAnimationFrame(() => requestAnimationFrame(() => fresh.classList.remove('is-entering')));
       } else {
         node.remove();
