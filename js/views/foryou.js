@@ -33,6 +33,7 @@ import { tonightOrder, MOODS, SHORT_MINUTES } from '../reco/bonus.js';
 import * as watch from '../watch.js';
 
 const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
+const LIST_FIRST = 6; // (après la V6) les 6 meilleures idées restent dans la liste, jamais dans une rangée d'affiches
 // gardés tant que l'onglet reste ouvert ; tonight = « Ce soir, je regarde… », mine = seulement sur mes plateformes
 const filters = { type: 'all', genre: '', tonight: { short: false, mood: '', company: '' }, mine: false };
 const tonightOn = () => filters.tonight.short || !!filters.tonight.mood || !!filters.tonight.company;
@@ -179,10 +180,14 @@ export function renderForYou(root) {
   function redraw() {
     const result = ranked();
     syncChrome(result);
-    const ordered = arranged(result.list);
+    // (après la V6) une œuvre n'apparaît qu'une fois sur la page : les meilleures idées restent dans la
+    // liste (avec leurs raisons et leurs boutons), les rangées d'affiches choisissent parmi les autres,
+    // puis la liste continue sans reprendre ce que les rangées montrent
+    const all = arranged(result.list);
+    const inRows = drawRows(result, { keep: all.slice(0, LIST_FIRST).map((entry) => keyOf(entry.candidate)) });
+    const ordered = all.filter((entry) => !inRows.has(keyOf(entry.candidate)));
     const top = ordered.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
-    drawRows(result, { keep: shown }); // les rangées ne reprennent pas ce que la liste montre déjà
     more.hidden = ordered.length <= visible;
     if (!top.length) {
       list.replaceChildren(...(loading ? skeletons() : [emptyState({
@@ -242,14 +247,17 @@ export function renderForYou(root) {
 
   /**
    * Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail), et pas pendant « Ce soir ».
-   * Une œuvre n'apparaît qu'une fois sur la page : la liste garde ses meilleures idées (avec leurs raisons et
-   * leurs boutons) et les rangées montrent les AUTRES. `keep` = clés des cartes affichées dans la liste.
+   * (après la V6) `keep` : œuvres gardées pour la liste, que les rangées ne prennent pas.
+   * Renvoie (et retient dans `rowKeys`) les clés des œuvres placées dans les rangées.
    */
+  let rowKeys = new Set();
   function drawRows(result, { keep = [] } = {}) {
     const avoid = new Set(keep);
     const pool = avoid.size ? result.list.filter((entry) => !avoid.has(keyOf(entry.candidate))) : result.list;
     const rows = tmdbActive() && !tonightOn() && !filters.mine ? buildRows(pool, result.profile) : [];
     rowsBox.replaceChildren(...rows.map(rowNode));
+    rowKeys = new Set(rows.flatMap((row) => row.entries.map((entry) => keyOf(entry.candidate))));
+    return rowKeys;
   }
 
   function rowNode(row) {
@@ -427,11 +435,10 @@ export function renderForYou(root) {
       const result = ranked();
       syncChrome(result);
       shown = shown.filter((k) => k !== key);
-      // la suivante respecte les filtres en cours (« Ce soir… », « Seulement sur mes plateformes »)
-      const next = arranged(result.list).find((entry) => !shown.includes(keyOf(entry.candidate)));
+      // la suivante respecte les filtres en cours (« Ce soir… », « Seulement sur mes plateformes ») et n'est
+      // pas déjà dans une rangée d'affiches (après la V6 : les rangées ne bougent pas, pas de doublon)
+      const next = arranged(result.list).find((entry) => !shown.includes(keyOf(entry.candidate)) && !rowKeys.has(keyOf(entry.candidate)));
       if (next) shown.push(keyOf(next.candidate));
-      // une œuvre ajoutée, notée ou refusée quitte aussi les rangées d'affiches, et celle qui entre dans la liste en sort
-      drawRows(result, { keep: shown });
       if (next) {
         const fresh = card(next);
         fresh.classList.add('is-entering');

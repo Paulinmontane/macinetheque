@@ -74,11 +74,15 @@ if (want(1)) {
   check('jamais une œuvre à peine votée (20 votes)', !titles.includes('Peu Voté Test'));
   check('jamais une série que TVMaze ne connaît pas', !titles.includes('Série Sans TVMaze Test'));
   check('une série proche est proposée (Dark)', titles.includes('Dark Test'), JSON.stringify(titles));
-  const why = await cardOf(p, 'Paprika Test').locator('.reco__why').innerText();
-  check('Paprika : la raison est « même thème » et en français (« voyage dans le temps » ou « rêve »)', /même thème/.test(why) && /(voyage dans le temps|rêve)/i.test(why) && !/time travel/.test(why), why);
+  // (après la V6) une œuvre n'est qu'à un endroit de la page : Paprika peut être dans une rangée d'affiches ;
+  // on prend la 1re carte de la liste dont la raison est un thème commun (Paprika, Looper, Arrival… ou un « Thème … Test »)
+  const themedCard = p.locator('.recos .reco').filter({ has: p.locator('.reco__why', { hasText: 'même thème' }) }).first();
+  const themedTitle = await themedCard.locator('.reco__title').innerText().catch(() => '(aucune)');
+  const why = await themedCard.locator('.reco__why').innerText().catch(() => '');
+  check('raison « même thème » en français (« voyage dans le temps » ou « rêve »), ex. ' + themedTitle, /même thème/.test(why) && /(voyage dans le temps|rêve)/i.test(why) && !/time travel/.test(why), why);
   check('au plus deux raisons par suggestion', (await p.locator('.reco__why').allInnerTexts()).every((t) => t.replace('Pourquoi ?', '').split(' · ').length <= 2));
-  await cardOf(p, 'Paprika Test').locator('.reco__whybtn').click();
-  const explain = await cardOf(p, 'Paprika Test').locator('.reco__explain').innerText();
+  await themedCard.locator('.reco__whybtn').click();
+  const explain = await themedCard.locator('.reco__explain').innerText();
   check('« Pourquoi ? » : un critère « Thèmes » en pourcentage, et la note du public', /Thèmes/.test(explain) && /%/.test(explain), explain);
 
   // ---- rangées
@@ -106,7 +110,10 @@ if (want(1)) {
   const gems = await p.locator('.reco-row[data-row="gems"] .reco-tile__title').allInnerTexts();
   check('pépites : très bien notées et peu votées (Pépite Test…), jamais une œuvre très connue (Heat, Gravity, Arrival)', gems.length >= 4 && gems.includes('Pépite Test') && !gems.some((t) => /^(Heat|Gravity|Arrival|Looper) Test$/.test(t)), JSON.stringify(gems));
   const themed = await p.locator('.reco-row[data-row="themes"] .reco-tile__title').allInnerTexts();
-  check('« Dans tes thèmes préférés » : les œuvres des thèmes que j’aime (Thème … Test)', themed.filter((t) => /^Thème .+ Test$/.test(t)).length >= 3, JSON.stringify(themed));
+  // (après la V6) sans doublon, les meilleures de ces œuvres restent dans la liste : on les compte aux deux endroits
+  const listTitles = await p.locator('.recos .reco .reco__title').allInnerTexts();
+  const themedAll = [...themed, ...listTitles].filter((t) => /^Thème .+ Test$/.test(t));
+  check('« Dans tes thèmes préférés » : les œuvres des thèmes que j’aime (Thème … Test), dans la rangée ou en tête de liste', themed.some((t) => /^Thème .+ Test$/.test(t)) && new Set(themedAll).size >= 3, JSON.stringify({ rangée: themed, liste: listTitles.filter((t) => /^Thème/.test(t)) }));
   const sub = await p.locator('.reco-row[data-row="themes"] .reco-row__sub').innerText().catch(() => '');
   check('la rangée des thèmes dit lesquels (en français)', /Autour de/.test(sub) && !/time travel/.test(sub), sub);
   await p.locator('.reco-tile').first().click();
