@@ -236,7 +236,9 @@ await record('demarrage-froid', 'Page de connexion, 1re visite (rien en cache)',
 }, { always: true });
 await page.fill('#auth-email', email);
 await page.fill('#auth-password', 'motdepasse123');
-await sleep(1500); // laisse le captcha de test se résoudre (il compte dans la vraie vie, mais pas dans notre mesure de chargement des données)
+// on attend que le captcha de test (script Cloudflare, vrai réseau) ait donné son jeton : sa durée dépend d'internet, pas du site, et ne doit pas fausser la mesure de la connexion
+await page.waitForFunction(() => document.querySelector('input[name="cf-turnstile-response"]')?.value, null, { timeout: 30000 }).catch(() => {});
+await sleep(400);
 await record('connexion', 'Connexion → collection prête (compte ' + COMPTE + ')', 'Démarrage', () => page.evaluate(() => window.__watch({ root: '#app', readySel: '.topbar ~ .view .toolbar, .topbar ~ .view .empty', quiet: 800, start: () => document.querySelector('button[type=submit]').click() })), { always: true });
 await page.waitForSelector('.topbar', { timeout: 60000 }).catch(() => {});
 const stats = await page.evaluate(() => ({ elements: document.getElementsByTagName('*').length }));
