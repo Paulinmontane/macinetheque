@@ -4,7 +4,7 @@
 // retour / avance du navigateur ; page qui ne se charge pas (réseau coupé) → message + « Réessayer » ;
 // lien de liste publique ouvert sans être connecté ; position de défilement retrouvée (grille par paliers) ;
 // aucune œuvre en double, aucun « null / undefined », aucun module chargé deux fois.
-import { user, rest, check, done } from '../social/lib.mjs';
+import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { browser, open, login, badText, SITE } from '../social/ui.lib.mjs';
 
 const run = Date.now().toString(36).slice(-5);
@@ -16,6 +16,13 @@ const items = (await rest(A, 'items', { method: 'POST', prefer: 'return=represen
 await rest(A, 'ratings', { method: 'POST', body: items.map((it, i) => ({ item_id: it.id, rating: 1 + (i % 5), watched_on: '2026-11-01' })) });
 const list = (await rest(A, 'lists', { method: 'POST', prefer: 'return=representation', body: { user_id: A.id, name: 'Ma liste de nav', visibility: 'link' } })).data[0];
 await rest(A, 'list_items', { method: 'POST', body: [{ list_id: list.id, source: items[0].source, source_id: items[0].source_id, type: 'film', title: items[0].title, year: items[0].year }] });
+
+// un ami B (pour inviter à la liste collaborative)
+const B = await user(`navb-${run}@test.local`);
+await rest(B, 'profiles', { method: 'POST', body: { user_id: B.id, pseudo: `navb_${run}` } });
+await rpc(A, 'friend_request', { target_pseudo: `navb_${run}` }); await rpc(B, 'friend_accept', { other: A.id });
+await rest(A, 'friend_shares', { method: 'POST', body: { owner: A.id, friend: B.id, shares: null } }); // choix déjà fait : pas d'écran « confidentialité »
+await rest(B, 'friend_shares', { method: 'POST', body: { owner: B.id, friend: A.id, shares: null } });
 
 const b = await browser();
 for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 'iPhone 13 clair', phone: true, light: true }]) {
@@ -55,6 +62,19 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
     check(`${tag} page ${hash.replace(/[0-9a-f-]{36}/, '…').slice(0, 40)} s'affiche`, text.length > 15 && text.toLowerCase().includes(expected.toLowerCase()) && !/Chargement…|n’a pas pu se charger/.test(text), JSON.stringify(text.slice(0, 80)));
   }
   check(`${tag} aucun « null / undefined / NaN » sur les pages`, (await badText(page)).length === 0, JSON.stringify(await badText(page)));
+
+  // la page d'une liste : œuvres + panneau « Liste collaborative » (amis demandés en même temps que la liste)
+  await page.evaluate((h) => { location.hash = h; }, `#/liste/${list.id}`);
+  await page.waitForFunction(() => /Liste collaborative/.test(document.body.innerText) && !/Chargement de tes amis/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  const listText = await page.locator('#view').innerText();
+  check(`${tag} page d'une liste : œuvre, partage et panneau amis chargés`, /Film de nav 000/.test(listText) && /Partage/.test(listText) && /Liste collaborative/.test(listText) && !/Chargement de tes amis/.test(listText), JSON.stringify(listText.slice(-160)));
+  if (conf.name === 'ordinateur') { // inviter un ami → il devient membre (la liste est rechargée, la liste d'amis déjà demandée sert encore)
+    check(`${tag} liste : l'ami à inviter est proposé`, await page.locator('select[aria-label="Inviter un ami"] option', { hasText: `navb_${run}` }).count() === 1);
+    await page.getByRole('button', { name: 'Inviter' }).click();
+    await page.waitForFunction((p) => document.querySelector('.people')?.innerText.includes(p), `navb_${run}`, { timeout: 10000 }).catch(() => {});
+    check(`${tag} liste : ami invité → il apparaît parmi les membres`, (await page.locator('.people').innerText().catch(() => '')).includes(`navb_${run}`));
+    check(`${tag} liste : plus personne à inviter`, /Tous tes amis participent déjà/.test(await page.locator('#view').innerText()));
+  }
 
   // ---- 2. navigation rapide : seule la dernière page demandée reste affichée
   await page.evaluate(() => { location.hash = '#/stats'; });

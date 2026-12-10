@@ -186,6 +186,9 @@ export function renderList(root, listId) {
   const body = h('div', { class: 'social' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
   root.replaceChildren(back, body);
   let cleanupDrag = () => {};
+  // mes amis (pour « Inviter un ami ») : demandés tout de suite, en même temps que la liste
+  const friendsRequest = loadFriendships();
+  friendsRequest.catch(() => {}); // l'erreur est affichée plus bas ; ici on évite seulement un « rejet non géré »
 
   async function load() {
     try {
@@ -272,7 +275,7 @@ export function renderList(root, listId) {
           h('div', { class: 'person__actions' }, ...(list.mine || mine ? [out] : [])));
       }));
       if (list.mine) {
-        loadFriendships().then(({ friends }) => {
+        friendsRequest.then(({ friends }) => {
           if (!alive) return;
           const free = friends.filter((f) => !list.members.some((m) => m.id === f.id));
           if (!free.length) { hint.textContent = friends.length ? 'Tous tes amis participent déjà.' : 'Ajoute d’abord des amis (page Amis) pour partager cette liste avec eux.'; return; }

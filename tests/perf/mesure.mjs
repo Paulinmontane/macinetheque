@@ -204,6 +204,7 @@ async function record(id, label, group, fn, { always = false } = {}) {
     row.detailSupabase = d;
   }
   if (process.env.EXT) { const d = {}; for (const r of reqs.filter((q) => q.t0 >= from && kind(q) === 'externe' && !q.cache)) { const k = r.host + r.path.replace(/\?.*$/, '').replace(/\d{4,}/g, 'N').slice(0, 60); d[k] = (d[k] || 0) + 1; } row.detailExterne = d; console.log(JSON.stringify(d)); }
+  if (process.env.CHRONO) console.log(reqs.filter((q) => q.t0 >= from && kind(q) === 'supabase').map((q) => `${q.path.replace(/^\/(rest\/v1\/)?/, '').replace(/\?.*$/, '')}@${q.t0 - from}+${(q.t1 || Date.now()) - q.t0}`).join(' '));
   if (process.env.JS) console.log(reqs.filter((q) => q.t0 >= from && !['supabase', 'externe', 'image'].includes(kind(q))).map((q) => `${q.path.replace(/^\/js\//, '')}@${q.t0 - from}+${(q.t1 || Date.now()) - q.t0}${q.cache ? 'c' : ''}`).join(' '));
   results.push(row);
   console.log(`${id.padEnd(22)} ${label.padEnd(46)} prêt ${String(row.pret ?? '-').padStart(6)} ms · stable ${String(row.stable ?? '-').padStart(6)} · blocage ${String(row.blocage ?? '-').padStart(5)} · req ${String(row.requetes ?? '-').padStart(3)} (supabase ${row.supabase ?? '-'}, ext ${row.externes ?? '-'}) · ${Math.round((row.octets || 0) / 1024)} Ko ${row.erreur ? '· ERREUR ' + row.erreur : ''}`);
