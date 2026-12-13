@@ -11,7 +11,7 @@
 //  dans les Réglages) ; limite d'environ 40 requêtes par seconde (ici : 6 à la fois).
 // ============================================================================
 import * as config from '../config.js';
-import { fetchJson, normalize, isAbort, countryName } from '../utils.js';
+import { fetchJson, normalize, isAbort, countryName, remembered } from '../utils.js';
 
 const BASE = 'https://api.themoviedb.org/3';
 const RAW_KEY = typeof config.TMDB_API_KEY === 'string' ? config.TMDB_API_KEY.trim() : '';
@@ -270,4 +270,57 @@ export async function providerList({ signal } = {}) {
     if (!all.has(entry.id) || all.get(entry.id).priority > entry.priority) all.set(entry.id, entry);
   }
   return [...all.values()].sort(byPriority).map(({ id, name, logo }) => ({ id, name, logo }));
+}
+
+// ---------------------------------------------------------------------------
+//  Recherche par titre (barre de recherche) : TMDB connaît TOUS les films, y compris
+//  ceux sortis seulement sur Netflix / Prime (« Project Power »…), et pardonne les petites
+//  fautes (« projet power »). Elle complète Wikidata, qui reste la source principale.
+// ---------------------------------------------------------------------------
+const SEARCH_RESOLVE = 6; // résultats dont on retrouve l'identité (1 requête chacun)
+
+/** Identifiants externes d'une œuvre TMDB : { imdb_id, wikidata_id } (gardés 30 jours). */
+async function externalIds(kind, id, signal) {
+  return remembered(`tmdb:ext:${kind}:${id}`, 30, async () => {
+    const data = await call(`/${kind}/${encodeURIComponent(id)}/external_ids`, {}, { signal });
+    return { imdb_id: data.imdb_id || null, wikidata_id: data.wikidata_id || null };
+  }).catch((error) => { if (isAbort(error)) throw error; return null; });
+}
+
+/**
+ * Cherche films et séries par titre : renvoie des suggestions au format commun de la recherche,
+ * sous l'identité déjà connue du site (film → identifiant Wikidata ; série → fiche TVMaze via IMDb).
+ * Une œuvre dont on ne retrouve pas cette identité est ignorée. Sans clé TMDB : liste vide.
+ */
+export async function searchTitles(query, signal) {
+  if (!KEY || query.trim().length < 2) return [];
+  const data = await call('/search/multi', { query: query.trim(), include_adult: 'false' }, { signal });
+  const raws = (data.results || [])
+    .filter((raw) => (raw.media_type === 'movie' || raw.media_type === 'tv') && (raw.title || raw.name))
+    .filter((raw) => yearOf(raw.release_date || raw.first_air_date)) // sans date : fiche vide, ignorée
+    .slice(0, SEARCH_RESOLVE);
+  const items = await Promise.all(raws.map(async (raw) => {
+    const film = raw.media_type === 'movie';
+    const ids = await externalIds(raw.media_type, raw.id, signal);
+    let source; let sourceId;
+    if (film && /^Q\d+$/.test(ids?.wikidata_id || '')) { source = 'wikidata'; sourceId = ids.wikidata_id; }
+    else if (!film && /^tt\d+$/.test(ids?.imdb_id || '')) { source = 'tvmaze-imdb'; sourceId = ids.imdb_id; }
+    else return null;
+    const original = film ? raw.original_title : raw.original_name;
+    const votes = raw.vote_count || 0;
+    return {
+      source, source_id: sourceId, type: film ? 'film' : 'serie',
+      title: film ? raw.title : raw.name,
+      year: yearOf(film ? raw.release_date : raw.first_air_date),
+      countries: [], genres: genreNames(raw.genre_ids, film ? 'film' : 'serie'),
+      poster_url: imageUrl(raw.poster_path, 'w342'), thumb_url: imageUrl(raw.poster_path, 'w154'),
+      summary_fr: null, summary_original: null, summary_lang: null, runtime: null,
+      description: null,
+      fromTmdb: true,
+      altTitles: original && original !== (film ? raw.title : raw.name) ? [original] : [],
+      popularity: Math.min(100, 20 * Math.log10(votes + 1)), // 3 000 votes ≈ 70 : les films connus passent devant
+      relevance: 0,
+    };
+  }));
+  return items.filter(Boolean);
 }

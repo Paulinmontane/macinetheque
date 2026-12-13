@@ -14,6 +14,7 @@ import * as tvmaze from './api/tvmaze.js';
 import * as itunes from './api/itunes.js';
 import * as wikidata from './api/wikidata.js';
 import * as jikan from './api/jikan.js';
+import * as tmdb from './api/tmdb.js';
 import { normalize, isAbort } from './utils.js';
 import { findItem, ratingsOf, state } from './store.js';
 import { ORIGINAL, altKey, withOwnIds, buildAlternate, describe, chooseNumbering, mergeCustom } from './numbering.js';
@@ -23,6 +24,8 @@ const SOURCES = [
   { name: 'itunes', label: 'films (iTunes)', search: itunes.searchMovies },
   { name: 'wikidata', label: 'films et séries (Wikidata)', search: wikidata.searchTitles },
   { name: 'jikan', label: 'animes (Jikan)', search: jikan.searchAnime },
+  // TMDB : complète Wikidata (films Netflix sans sortie en salle, petites fautes de frappe) ; muet sans clé
+  { name: 'tmdb', label: 'films et séries (TMDB)', search: tmdb.searchTitles },
 ];
 
 // Résultats déjà obtenus pendant cette visite : « source|recherche » → résultats.
@@ -135,6 +138,9 @@ function mergeResults(lists, query) {
       keep.altTitles = [...new Set([...(keep.altTitles || []), other.title, ...(other.altTitles || [])])].filter((t) => t && t !== keep.title);
       keep.popularity = Math.max(keep.popularity || 0, other.popularity || 0);
       keep.wiki = keep.wiki || other.wiki;
+      keep.description = keep.description || other.description; // « film de Christopher Nolan, sorti en 2010 »
+      keep.fromWikidata = keep.fromWikidata || other.fromWikidata;
+      keep.year = keep.year || other.year;
       if (keep !== same) { merged[merged.indexOf(same)] = keep; byKey.set(key, keep); }
       continue;
     }
@@ -151,6 +157,7 @@ function mergeResults(lists, query) {
     merged.push(item);
     byKey.set(key, item);
   }
+  dropSeriesTwins(merged);
   absorbAnimes(merged);
   for (const item of merged) {
     // la notoriété compte beaucoup : « break » doit proposer Breaking Bad avant
@@ -165,6 +172,27 @@ function mergeResults(lists, query) {
   return merged
     .filter((item) => item.source !== 'tvmaze' || itemMatch(item, query) > 15 || (item.relevance || 0) >= 0.45 || nearlySame(item.title, query))
     .sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Une série proposée seulement par son identifiant IMDb (« tvmaze-imdb », venue de Wikidata ou de TMDB)
+ * alors qu'une autre suggestion désigne déjà la même série (même titre, même année à un an près) :
+ * on ne garde que celle-là, pour ne pas afficher deux fois la même série.
+ */
+function dropSeriesTwins(merged) {
+  for (const item of [...merged]) {
+    if (item.type !== 'serie' || item.source !== 'tvmaze-imdb') continue;
+    const names = [item.title, ...(item.altTitles || [])].map(compact).filter(Boolean);
+    const twin = merged.find((other) => other !== item && other.type === 'serie'
+      && [other.title, ...(other.altTitles || [])].map(compact).some((name) => names.includes(name))
+      && (!other.year || !item.year || Math.abs(other.year - item.year) <= 1));
+    if (!twin) continue;
+    twin.altTitles = [...new Set([...(twin.altTitles || []), item.title, ...(item.altTitles || [])])].filter((t) => t && t !== twin.title);
+    twin.popularity = Math.max(twin.popularity || 0, item.popularity || 0);
+    twin.poster_url = twin.poster_url || item.poster_url;
+    twin.thumb_url = twin.thumb_url || item.thumb_url;
+    merged.splice(merged.indexOf(item), 1);
+  }
 }
 
 /**
