@@ -96,6 +96,42 @@ export function normalize(text) {
     .toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
 }
 
+/** Titre réduit à ses lettres et chiffres, sans accents : « Spider-Man » = « spiderman ». */
+export const compactTitle = (text) => normalize(text).replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Nombre de fautes d'écriture entre deux textes : une lettre en trop, en moins, changée
+ * ou deux lettres échangées (« inceptoin » → « inception ») comptent pour UNE faute.
+ */
+export function typoDistance(a, b) {
+  const x = compactTitle(a);
+  const y = compactTitle(b);
+  if (x === y) return 0;
+  if (!x.length || !y.length) return Math.max(x.length, y.length);
+  let before = Array.from({ length: y.length + 1 }, (_, j) => j); // ligne i-2
+  let previous = before.slice();
+  for (let i = 1; i <= x.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= y.length; j += 1) {
+      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && x[i - 1] === y[j - 2] && x[i - 2] === y[j - 1]) row[j] = Math.min(row[j], before[j - 2] + 1);
+    }
+    before = previous;
+    previous = row;
+  }
+  return previous[y.length];
+}
+
+/** Vrai si deux titres ne diffèrent que par des fautes de frappe (une faute pour 4 lettres, 3 lettres minimum). */
+export function typoClose(typed, title) {
+  const length = compactTitle(typed).length;
+  if (length < 3) return false;
+  const allowed = Math.max(1, Math.floor(length / 4));
+  // le titre entier, ou seulement ce qui précède les deux-points : « Pirates of the Caribbean : La Malédiction… »
+  const head = String(title || '').split(/\s*[:–—]\s|\s-\s/)[0];
+  return typoDistance(typed, title) <= allowed || (head !== title && typoDistance(typed, head) <= allowed);
+}
+
 /** Retire les balises HTML d'un résumé (TVMaze renvoie du HTML). */
 export function stripHtml(html) {
   if (!html) return '';
