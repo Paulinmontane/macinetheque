@@ -92,6 +92,20 @@ async function ask(query, signal, timeout) {
     Object.fromEntries(Object.entries(row).map(([key, cell]) => [key, cell.value])));
 }
 
+/**
+ * Orthographe corrigée d'un titre tapé avec des fautes (« inceptoin » → « inception »), d'après la
+ * recherche de Wikipédia en français et en anglais (le « Voulez-vous dire… » de Wikipédia).
+ * Renvoie 0 à 2 textes ; une panne ne casse rien (liste vide).
+ */
+export async function spellingSuggestions(text, signal) {
+  const lists = await Promise.all(['fr', 'en'].map((lang) =>
+    fetchJson(`https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(quote(text))}&srlimit=1&srinfo=suggestion&srprop=&format=json&origin=*`, { signal, timeout: 6000 })
+      .then((data) => data?.query?.searchinfo?.suggestion || null)
+      .catch((error) => { if (isAbort(error)) throw error; return null; })));
+  const typed = normalize(text);
+  return [...new Set(lists.filter((suggestion) => suggestion && normalize(suggestion) !== typed))];
+}
+
 /** Nettoie un texte avant de l'insérer entre guillemets dans une requête. */
 function quote(text) {
   return String(text).replace(/[\\"\n\r\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);

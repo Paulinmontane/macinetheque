@@ -15,7 +15,7 @@ import * as itunes from './api/itunes.js';
 import * as wikidata from './api/wikidata.js';
 import * as jikan from './api/jikan.js';
 import * as tmdb from './api/tmdb.js';
-import { normalize, isAbort } from './utils.js';
+import { normalize, isAbort, typoClose } from './utils.js';
 import { findItem, ratingsOf, state } from './store.js';
 import { ORIGINAL, altKey, withOwnIds, buildAlternate, describe, chooseNumbering, mergeCustom } from './numbering.js';
 
@@ -97,7 +97,10 @@ export function recall(source, id) { return known.get(`${source}:${id}`) || null
  * taper « Up » doit trouver « Là-haut »).
  */
 function itemMatch(item, query) {
-  return Math.max(matchScore(item.title, query), ...(item.altTitles || []).map((t) => matchScore(t, query) - 5));
+  const best = Math.max(matchScore(item.title, query), ...(item.altTitles || []).map((t) => matchScore(t, query) - 5));
+  // même titre à une faute de frappe près (« gladiater » = « Gladiator ») : presque aussi bon qu'un titre exact
+  if (best < 85 && [item.title, ...(item.altTitles || [])].some((t) => t && typoClose(query, t))) return 85;
+  return best;
 }
 
 /** Titre réduit à ses lettres et chiffres : « M.A.S.K. » = « MASK », « Spider-Man » = « spiderman ». */
