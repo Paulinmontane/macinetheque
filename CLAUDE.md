@@ -23,5 +23,7 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 - Code commenté en français.
 
 ## Avant de livrer
-- Tester dans un vrai navigateur (Playwright), y compris iPhone et mode clair ; donner le résultat de chaque test.
+- Tester dans un vrai navigateur (Playwright) ; donner le résultat de chaque test.
+  **Priorité : iPhone 17 Pro** (le téléphone du propriétaire, principal utilisateur) avec le moteur de Safari (WebKit), mode clair **et** sombre.
+  Puis les amis : Android (Galaxy S24, Galaxy A55, Pixel 9), petit iPhone (iPhone SE), ordinateur. Page de test : toujours avec la balise `viewport` du site.
 - Mettre à jour le README (utilisation, tests) ; commit + push sur `main`, vérifier le déploiement.
