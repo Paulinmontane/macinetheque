@@ -6,6 +6,7 @@
 //  Les écrans sans données sont sautés. Animations sobres (fondus, chiffres
 //  qui défilent jusqu'à leur valeur), simple fondu si « moins d'animations ».
 // ============================================================================
+import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDate, toast } from '../utils.js';
 import { logo } from '../ui/logo.js';
 import { starDisplay } from '../ui/stars.js';
@@ -54,7 +55,7 @@ function bigPoster(work) {
   return box;
 }
 
-const stars = (rating) => (rating ? h('div', { class: 'story__stars' }, starDisplay(Math.round(rating), 'lg')) : null);
+const stars = (rating) => (rating ? h('div', { class: 'story__stars' }, starDisplay(rating, 'lg')) : null);
 const kicker = (text) => h('p', { class: 'story__kicker' }, text);
 
 /** Tous les écrans du récap, dans l'ordre, sans ceux qui n'ont pas de données. */
@@ -127,11 +128,11 @@ export function buildScreens(r) {
     const max = Math.max(...r.distribution, 1);
     add('notes', kicker('Ta note moyenne'),
       h('p', { class: 'story__big' }, counter(r.average, (v) => `${formatNumber(v, 1)} ★`)),
-      h('div', { class: 'story__dist', role: 'img', 'aria-label': `Répartition : ${r.distribution.map((n, i) => `${n} × ${i + 1} étoile${i ? 's' : ''}`).join(', ')}` },
+      h('div', { class: `story__dist${r.distribution.length > 5 ? ' story__dist--fine' : ''}`, role: 'img', 'aria-label': `Répartition : ${r.distribution.map((n, i) => `${n} × ${formatRating(binValue(i, r.distribution.length))} étoile${binValue(i, r.distribution.length) > 1 ? 's' : ''}`).join(', ')}` },
         r.distribution.map((n, i) => h('div', { class: 'story__dist-col' },
           h('span', { class: 'story__dist-n' }, String(n)),
           h('span', { class: 'story__dist-bar', style: { height: `${Math.max(4, (n / max) * 100)}%`, '--i': i } }),
-          h('span', { class: 'story__dist-label' }, `${i + 1}★`)))));
+          h('span', { class: 'story__dist-label' }, r.distribution.length > 5 && i % 2 === 0 ? '\u00a0' : `${formatRating(binValue(i, r.distribution.length))}★`)))));
   }
   // 10. jour record (+ mois record pour l'année)
   if (r.recordDay?.minutes) {

@@ -3,6 +3,7 @@
 //  page d'un ami « #/ami/<id> » (notes, stats, compatibilité), réglages de
 //  confidentialité et bloc « Tes amis l'ont noté » des fiches.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, icon, toast, formatNumber, formatDate, debounce } from '../utils.js';
 import { state } from '../store.js';
 import { SITE_URL } from '../supabase.js';
@@ -429,7 +430,7 @@ export function renderFriend(root, friendId) {
 
     const posterCard = (note, extra) => h('article', { class: 'card' },
       h('a', { class: 'card__link', href: itemUrl(note), 'aria-label': note.title },
-        h('div', { class: 'card__poster' }, poster(note), h('span', { class: 'card__badge' }, `★ ${note.rating ?? '·'}`), h('span', { class: 'card__type' }, typeLabel(note))),
+        h('div', { class: 'card__poster' }, poster(note), h('span', { class: 'card__badge' }, `★ ${note.rating != null ? formatRating(note.rating) : '·'}`), h('span', { class: 'card__type' }, typeLabel(note))),
         h('h2', { class: 'card__title' }, note.title),
         h('p', { class: 'card__meta' }, extra || note.year || ' ')));
 
@@ -439,7 +440,7 @@ export function renderFriend(root, friendId) {
         h('p', { class: 'muted' }, 'Aucune œuvre notée en commun pour l’instant : le score apparaîtra dès que vous aurez noté un même film ou une même série.'));
       const line = (c) => h('li', { class: 'compat__row' },
         h('a', { class: 'compat__title', href: itemUrl(c) }, c.title),
-        h('span', { class: 'compat__notes' }, `toi ${c.mine}★ · ${view.pseudo} ${c.theirs}★`));
+        h('span', { class: 'compat__notes' }, `toi ${formatRating(c.mine)}★ · ${view.pseudo} ${formatRating(c.theirs)}★`));
       return h('section', { class: 'panel compat' },
         h('h2', { class: 'panel__title' }, 'Compatibilité'),
         h('div', { class: 'compat__score' },

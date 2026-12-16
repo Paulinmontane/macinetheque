@@ -3,6 +3,7 @@
 //  acteurs — pour la période choisie (jour, semaine, mois, année ou depuis toujours).
 //  Tous les calculs viennent du module commun js/stats/core.js.
 // ============================================================================
+import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDuration, todayISO, initials, isAbort } from '../utils.js';
 import { state, collection } from '../store.js';
 import { emptyState, pageHeader, poster, itemUrl } from '../ui/cards.js';
@@ -247,7 +248,7 @@ export function renderStats(root) {
         h('h2', { class: 'panel__title' }, 'Répartition des notes'),
         h('div', { class: 'segmented segmented--small', role: 'group', 'aria-label': 'Notes à afficher' }, buttons)),
       counts.some(Boolean)
-        ? barChart({ data: counts.map((value, i) => ({ label: `${i + 1} ★`, name: `${i + 1} étoile${i ? 's' : ''}`, value })), caption: 'Répartition des notes', unit: (n) => plural(n, word), showValues: true })
+        ? barChart({ data: counts.map((value, i) => { const note = binValue(i, counts.length); return { label: `${formatRating(note)} ★`, name: `${formatRating(note)} étoile${note > 1 ? 's' : ''}`, value }; }), caption: 'Répartition des notes', unit: (n) => plural(n, word), showValues: true, labelOffset: counts.length === 10 ? 1 : 0 })
         : h('p', { class: 'muted panel__empty' }, 'Aucune note sur la période.'));
   }
 

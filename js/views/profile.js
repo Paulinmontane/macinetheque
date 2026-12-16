@@ -7,6 +7,7 @@
 //  n'envoie que ce que la personne a choisi de partager avec moi : une
 //  section absente n'est simplement pas affichée, sans message d'erreur.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, icon, toast, formatNumber, formatDate } from '../utils.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection } from '../store.js';
 import { onPageRefresh } from '../live.js';
@@ -199,8 +200,8 @@ function build(view, { mine, preview, choice, redraw }) {
   const done = series.filter((s) => s.finished);
   if (sh.recent && (films.length || done.length)) {
     const cards = [
-      ...films.map((f) => ({ when: f.watched_on || '', node: miniCard(workHref(view, f), f, f.watched_on ? formatDate(f.watched_on, { short: true }) : String(f.year || ''), f.rating ? `★ ${f.rating}` : null) })),
-      ...done.map((s) => ({ when: s.touched || '', node: miniCard(workHref(view, s), s, 'Série terminée', s.rating ? `★ ${s.rating}` : null) })),
+      ...films.map((f) => ({ when: f.watched_on || '', node: miniCard(workHref(view, f), f, f.watched_on ? formatDate(f.watched_on, { short: true }) : String(f.year || ''), f.rating ? `★ ${formatRating(f.rating)}` : null) })),
+      ...done.map((s) => ({ when: s.touched || '', node: miniCard(workHref(view, s), s, 'Série terminée', s.rating ? `★ ${formatRating(s.rating)}` : null) })),
     ].sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0)).slice(0, 12).map((c) => c.node);
     out.push(section('Terminés', h('div', { class: 'grid' }, cards)));
   }
@@ -243,7 +244,7 @@ function build(view, { mine, preview, choice, redraw }) {
   // ---- notes (ami) : dernières notes avec commentaire
   if (others && sh.notes && Array.isArray(view.notes) && view.notes.length) {
     out.push(section('Dernières notes', h('div', { class: 'grid' }, view.notes.slice(0, 12).map((n) =>
-      miniCard(workHref(view, n), n, n.comment ? `« ${n.comment.slice(0, 60)} »` : (n.watched_on ? formatDate(n.watched_on, { short: true }) : String(n.year || '')), `★ ${n.rating}`)))));
+      miniCard(workHref(view, n), n, n.comment ? `« ${n.comment.slice(0, 60)} »` : (n.watched_on ? formatDate(n.watched_on, { short: true }) : String(n.year || '')), `★ ${formatRating(n.rating)}`)))));
   }
   if (others && sh.watchlist && Array.isArray(view.watchlist) && view.watchlist.length) {
     out.push(section('Sa liste à voir', h('div', { class: 'grid' }, view.watchlist.slice(0, 12).map((w) => miniCard(workHref(view, w), w)))));
@@ -354,7 +355,7 @@ export function renderFriendWork(root, friendId, source, id) {
 
     // ---- ce que l'ami en a fait
     const theirs = [];
-    if (work?.rating) theirs.push(h('div', { class: 'friendwork__note' }, starDisplay(work.rating, 'md'), h('span', {}, `${work.rating}/5`)));
+    if (work?.rating) theirs.push(h('div', { class: 'friendwork__note' }, starDisplay(work.rating, 'md'), h('span', {}, `${formatRating(work.rating)}/5`)));
     if (work?.comment) theirs.push(h('p', { class: 'friendwork__comment' }, `« ${work.comment} »`));
     if (work?.watched_on) theirs.push(h('p', { class: 'muted' }, `Vu le ${formatDate(work.watched_on)}`));
     if (it.type === 'serie') {
@@ -389,7 +390,7 @@ export function renderFriendWork(root, friendId, source, id) {
     const mineItem = findItem(it.source, it.source_id);
     const myRating = mineItem ? getRating(mineItem.id) : null;
     const myAvg = mineItem && it.type === 'serie' ? seriesAverage(mineItem.id) : null;
-    const myLine = myRating?.rating ? [starDisplay(myRating.rating, 'md'), h('span', {}, `${myRating.rating}/5`)]
+    const myLine = myRating?.rating ? [starDisplay(myRating.rating, 'md'), h('span', {}, `${formatRating(myRating.rating)}/5`)]
       : myAvg ? [h('span', {}, `Ta moyenne : ${formatNumber(myAvg.value, 1)}★`)]
         : mineItem && (myRating || state.ratings.some((r) => r.item_id === mineItem.id)) ? [h('span', { class: 'muted' }, 'Vu, pas encore noté')]
           : [h('span', { class: 'muted' }, 'Pas encore vu')];

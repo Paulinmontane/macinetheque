@@ -2,6 +2,7 @@
 //  Ma collection : grille d'affiches de tout ce qui est noté ou marqué vu,
 //  avec tri, filtres et recherche.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, icon, normalize, formatNumber } from '../utils.js';
 import { collection, state } from '../store.js';
 import { card, lazyGrid, emptyState, pageHeader } from '../ui/cards.js';
@@ -27,7 +28,7 @@ const SORTS = {
 export function ratingBadge(entry) {
   if (entry.rating == null) return 'Vu';
   // sans note directe : moyenne indicative des saisons ou des épisodes (« ≈ »)
-  return entry.isAverage ? `≈ ${formatNumber(entry.rating, 1)}` : `★ ${entry.rating}`;
+  return entry.isAverage ? `≈ ${formatNumber(entry.rating, 1)}` : `★ ${formatRating(entry.rating)}`;
 }
 
 export function renderCollection(root, { query = '' } = {}) {

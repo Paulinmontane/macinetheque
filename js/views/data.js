@@ -3,6 +3,7 @@
 //  avec écran de vérification, sauvegardes automatiques, suppression du compte.
 //  La logique est dans js/backup.js ; ici, seulement l'affichage.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, formatDate, formatNumber, toast } from '../utils.js';
 import { state } from '../store.js';
 import { itemUrl } from '../ui/cards.js';
@@ -34,7 +35,7 @@ function openModal(label, ...content) {
 /** « 4★ », « (aucune note) », « 12/03/2026 », « un commentaire » : une valeur lisible dans la liste des différences. */
 function showValue(field, value) {
   if (value == null) return '—';
-  if (field === 'rating') return `${value}★`;
+  if (field === 'rating') return `${formatRating(value)}★`;
   if (field === 'watched_on') return formatDate(value);
   const text = String(value).replace(/\s+/g, ' ');
   return `« ${text.length > 40 ? `${text.slice(0, 40)}…` : text} »`;

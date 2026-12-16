@@ -5,6 +5,7 @@
 //   - texte grisé qui complète le titre le plus probable : Tab ou → l'accepte ;
 //   - clavier : ↑ ↓ pour parcourir, Entrée pour ouvrir, Échap pour fermer.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, icon, debounce, normalize, isAbort } from '../utils.js';
 import { searchAll, thumbnail } from '../catalog.js';
 import { searchPeople } from '../api/people.js';
@@ -116,7 +117,7 @@ export function createSearch() {
     h('div', { class: 'suggestion__text' },
       h('span', { class: 'suggestion__title' }, item.title),
       h('span', { class: 'suggestion__meta' }, details || ' ')),
-    mine && h('span', { class: 'suggestion__mine' }, `★ ${mine}`),
+    mine && h('span', { class: 'suggestion__mine' }, `★ ${formatRating(mine)}`),
     isPerson
       ? h('span', { class: 'badge badge--personne' }, item.kind === 'realisateur' ? 'Réalisateur' : 'Acteur')
       : h('span', { class: `badge badge--${item.type}` }, typeLabel(item)));
