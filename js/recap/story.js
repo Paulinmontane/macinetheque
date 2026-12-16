@@ -197,7 +197,11 @@ export function openStory(recap, { onClose = () => {} } = {}) {
   const story = h('div', { class: 'story', role: 'dialog', 'aria-modal': 'true', 'aria-label': recapTitle(recap), tabindex: '-1' }, bars, close, stage);
 
   function show(next, direction = 1) {
-    index = Math.max(0, Math.min(screens.length - 1, next));
+    const target = Math.max(0, Math.min(screens.length - 1, next));
+    // déjà sur cet écran (toucher après le dernier ou avant le premier) : on ne rejoue
+    // pas son animation, sinon le même écran (« 2026 ») semble s'afficher deux fois
+    if (target === index && stage.firstChild === screens[target]) return;
+    index = target;
     const screen = screens[index];
     screen.classList.remove('is-in');
     screen.style.setProperty('--from', direction >= 0 ? '24px' : '-24px');
