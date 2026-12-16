@@ -368,8 +368,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 /* ---------------------------------------------------------------- étoiles */
 .stars { display: inline-flex; align-items: center; }
 .star { display: inline-grid; place-items: center; color: var(--star-empty); transition: color 0.15s var(--ease), transform 0.18s var(--ease); }
-.star__shape { width: 100%; height: 100%; fill: currentColor; }
+.star__shape { grid-area: 1 / 1; width: 100%; height: 100%; fill: currentColor; }
 .star.is-on { color: var(--accent); }
+/* demi-étoile : la moitié gauche est colorée, par-dessus l'étoile vide */
+.star__shape--half { display: none; color: var(--accent); clip-path: inset(0 50% 0 0); }
+.star.is-half .star__shape--half { display: block; }
+.stars--input.is-preview .star.is-half .star__shape--half { color: var(--accent-strong); }
 .stars--sm .star { width: 15px; height: 15px; }
 .stars--input .star { padding: 3px; }
 .stars--input.stars--sm .star { width: 30px; height: 30px; padding: 5px 3px; }
@@ -898,6 +902,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .story__top-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .story__thumb { flex: none; width: 30px; height: 45px; border-radius: 4px; object-fit: cover; background: var(--surface-2); }
 .story__dist { display: flex; align-items: flex-end; gap: 12px; height: 150px; width: min(100%, 320px); margin-top: 10px; }
+.story__dist--fine { gap: 4px; } /* 10 barres (demi-étoiles) : plus serrées ; seules les étoiles entières ont une étiquette */
+.story__dist--fine .story__dist-n { font-size: 0.74rem; }
 .story__dist-col { flex: 1; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 6px; height: 100%; }
 .story__dist-n { font-size: 0.86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .story__dist-bar { align-self: end; width: 100%; border-radius: 6px 6px 2px 2px; background: var(--accent); transform-origin: bottom; }

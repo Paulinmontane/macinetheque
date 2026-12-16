@@ -14,6 +14,7 @@
 import { sb } from './supabase.js';
 import { state, findSameWork, withKnownId, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings } from './store.js';
 import { todayISO } from './utils.js';
+import { validRating } from './rating.js';
 import { makeIndex } from './identity.js';
 import { ORIGINAL } from './numbering.js';
 
@@ -128,7 +129,7 @@ const asInt = (value) => (value !== null && value !== '' && Number.isInteger(Num
 const stamped = (row) => { const t = Date.parse(row?.updated_at || row?.created_at || ''); return Number.isFinite(t) ? t : 0; };
 
 /**
- * Une note d'une sauvegarde, vérifiée : saison / épisode entiers, note de 1 à 5, commentaire
+ * Une note d'une sauvegarde, vérifiée : saison / épisode entiers, note de 0,5 à 5 (par demi-étoiles ; entière sans la migration V7), commentaire
  * de 5 000 caractères au plus, date valide (jamais dans le futur). Renvoie null si la ligne est inutilisable.
  */
 function cleanNote(n, today) {
@@ -139,7 +140,7 @@ function cleanNote(n, today) {
   if (episode !== null && !(episode >= 0)) return null;
   if (episode !== null && season === null) return null; // un épisode appartient à une saison
   let rating = null;
-  if (n.rating != null) { rating = asInt(n.rating); if (!(rating >= 1 && rating <= 5)) return null; }
+  if (n.rating != null) { rating = validRating(n.rating); if (rating == null || (!state.v7 && !Number.isInteger(rating))) return null; }
   let comment = typeof n.comment === 'string' ? n.comment.trim() : null;
   if (!comment) comment = null; else if (comment.length > 5000) comment = comment.slice(0, 5000);
   let watched = typeof n.watched_on === 'string' && DATE_RE.test(n.watched_on) ? n.watched_on.slice(0, 10) : null;

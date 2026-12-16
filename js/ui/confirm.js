@@ -11,6 +11,7 @@
 // ============================================================================
 import { h, svg } from '../utils.js';
 import { logo } from './logo.js';
+import { formatRating, splitRating } from '../rating.js';
 
 const STAR_PATH = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 const FADE_MS = 250; // durée du fondu d'apparition / de disparition
@@ -58,10 +59,16 @@ function mark(kind) {
  */
 export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false } = {}) {
   const stars = rating
-    ? h('div', { class: 'confirm__stars', role: 'img', 'aria-label': `${rating} sur 5` },
-      [1, 2, 3, 4, 5].map((n) => svg('svg', {
-        class: `confirm__star${n <= rating ? ' is-on' : ''}`, viewBox: '0 0 24 24', style: `--i:${n - 1}`, 'aria-hidden': 'true',
-      }, svg('path', { d: STAR_PATH }))))
+    ? h('div', { class: 'confirm__stars', role: 'img', 'aria-label': `${formatRating(rating)} sur 5` },
+      [1, 2, 3, 4, 5].map((n) => {
+        const { full, half } = splitRating(rating);
+        const isHalf = half && n === full + 1; // demi-étoile : moitié gauche colorée (dégradé à bord net)
+        return svg('svg', {
+          class: `confirm__star${n <= full ? ' is-on' : ''}`, viewBox: '0 0 24 24', style: `--i:${n - 1}`, 'aria-hidden': 'true',
+        }, isHalf ? svg('defs', {}, svg('linearGradient', { id: 'confirm-half', x1: '0', x2: '1', y1: '0', y2: '0' },
+          svg('stop', { offset: '50%', style: 'stop-color: var(--accent)' }), svg('stop', { offset: '50%', style: 'stop-color: var(--star-empty)' }))) : null,
+        svg('path', { d: STAR_PATH, fill: isHalf ? 'url(#confirm-half)' : null }));
+      }))
     : null;
   const node = h('div', { class: `confirm${short ? ' confirm--short' : ''}`, role: 'status', 'aria-live': 'assertive' },
     h('div', { class: 'confirm__box' },

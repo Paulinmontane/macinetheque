@@ -31,8 +31,9 @@ function dataTable(caption, data, unit) {
  *   data       : [{ label, name?, value }]  (label = texte sous la barre)
  *   unit       : (n) => « 3 œuvres »        (texte de la bulle)
  *   showValues : affiche la valeur au-dessus de chaque barre (peu de barres)
+ *   labelOffset : quand une étiquette sur 2 est affichée, décale le départ (1 = on commence à la 2e barre)
  */
-export function barChart({ data, caption, unit = (n) => String(n), showValues = false, height = 190 }) {
+export function barChart({ data, caption, unit = (n) => String(n), showValues = false, height = 190, labelOffset = 0 }) {
   const wrap = h('div', { class: 'chart' });
   const tooltip = h('div', { class: 'chart__tip', hidden: true });
   const max = Math.max(...data.map((d) => d.value), 0);
@@ -74,7 +75,7 @@ export function barChart({ data, caption, unit = (n) => String(n), showValues = 
       if (showValues && d.value > 0) {
         group.append(svg('text', { class: 'chart__value', x: x + barW / 2, y: base - barH - 7, 'text-anchor': 'middle' }, formatNumber(d.value)));
       }
-      if (i % every === 0) {
+      if ((i + (every > 1 ? labelOffset : 0)) % every === 0) {
         group.append(svg('text', { class: 'chart__label', x: x + barW / 2, y: height - 7, 'text-anchor': 'middle' }, d.label));
       }
       // zone sensible : toute la hauteur de la colonne, plus large que la barre

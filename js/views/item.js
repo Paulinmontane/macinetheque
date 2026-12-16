@@ -9,6 +9,7 @@
 //             Quand un niveau n'a pas de note directe, la moyenne des niveaux
 //             en dessous est affichée en petit, à titre indicatif seulement.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort } from '../utils.js';
 import { loadItem, loadSeries, recall, remember, enrichFromWikidata } from '../catalog.js';
 import {
@@ -320,7 +321,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       try {
         const fresh = await loadSeries(item.source_id, signal, { numbering: option.key });
         if (saved) {
-          if (rows.length) await changeNumbering(fresh, option.key, fresh.seasons, convertRows(rows, from, to));
+          if (rows.length) await changeNumbering(fresh, option.key, fresh.seasons, convertRows(rows, from, to, { halves: state.v7 }));
           else await updateItem(saved.id, { numbering: option.key, seasons_meta: seasonsMetaOf(fresh.seasons), meta_at: new Date().toISOString() });
         }
         if (signal.aborted) return;
@@ -760,7 +761,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
     function sync() {
       const row = current();
       stars.setValue(row?.rating ?? null);
-      value.textContent = row?.rating ? `${row.rating}/5` : row ? 'Vu, pas encore noté' : 'Pas encore noté';
+      value.textContent = row?.rating ? `${formatRating(row.rating)}/5` : row ? 'Vu, pas encore noté' : 'Pas encore noté';
       clearRating.hidden = !row?.rating;
       if (picker) picker.setValue(row ? row.watched_on : pendingDate);
       if (document.activeElement !== comment && !commentDirty()) comment.value = row?.comment || '';

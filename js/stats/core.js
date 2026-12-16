@@ -21,6 +21,7 @@
 //   - les épisodes d'anime sont comptés aussi à part (« dont X d'anime »).
 // ============================================================================
 
+import { distributionOf } from '../rating.js';
 import { isAnime } from '../anime.js';
 
 export const DEFAULT_FILM_MINUTES = 110;
@@ -249,7 +250,7 @@ export function periodStats(data, ratings, items, period, today) {
   const rated = ratings.filter((row) => row.rating != null && inPeriod(row.watched_on, period) && items.has(row.item_id));
   const workRows = rated.filter((row) => row.episode == null);
   const episodeNotes = rated.filter((row) => row.episode != null).map((row) => row.rating);
-  const distribution = (list) => [1, 2, 3, 4, 5].map((n) => list.filter((value) => value === n).length);
+  const distribution = distributionOf; // une barre par demi-étoile (js/rating.js)
 
   // ---- graphique : une barre par jour (semaine, mois), par mois (année), par année (depuis toujours)
   let buckets = [];
@@ -529,7 +530,7 @@ export function computeRecap(data, ratings, items, cast, period, today) {
     genres: stats.genres.slice(0, 5),
     countries: stats.countries.slice(0, 5),
     average: stats.average,
-    distribution: [0, 1, 2, 3, 4].map((i) => stats.distributionWorks[i] + stats.distributionEpisodes[i]),
+    distribution: stats.distributionWorks.map((n, i) => n + stats.distributionEpisodes[i]),
     recordDay: { date: recordDay, minutes: recordDayMinutes },
     recordMonth: recordMonth && recordMonth.minutes ? { key: recordMonth.key, minutes: recordMonth.minutes } : null,
     top5Films,

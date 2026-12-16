@@ -1,6 +1,6 @@
 # MaCinéthèque
 
-Un site personnel pour **noter les films et les séries que tu regardes** : recherche avec autocomplétion, notes de 1 à 5 étoiles (films, séries, saisons, épisodes), commentaires, dates de visionnage, liste « à voir », suggestions, statistiques détaillées (temps de visionnage par jour, semaine, mois ou année, acteurs), récaps du mois et de l'année, thèmes de couleurs, import de l'historique Netflix et Prime Video. Il fonctionne sur ordinateur comme sur iPhone, où il s'installe comme une application.
+Un site personnel pour **noter les films et les séries que tu regardes** : recherche avec autocomplétion, notes de 0,5 à 5 étoiles, **demi-étoiles comprises** (films, séries, saisons, épisodes), commentaires, dates de visionnage, liste « à voir », suggestions, statistiques détaillées (temps de visionnage par jour, semaine, mois ou année, acteurs), récaps du mois et de l'année, thèmes de couleurs, import de l'historique Netflix et Prime Video. Il fonctionne sur ordinateur comme sur iPhone, où il s'installe comme une application.
 
 - **Site** : HTML / CSS / JavaScript simples, sans étape de fabrication → hébergé gratuitement sur **GitHub Pages**.
 - **Comptes et données** : **Supabase** (offre gratuite). Chaque utilisateur ne voit et ne modifie que ses propres données.
@@ -18,7 +18,7 @@ Un site personnel pour **noter les films et les séries que tu regardes** : rech
 6. [Créer ton compte sur le site](#étape-6--créer-ton-compte-sur-le-site)
 7. [Installer le site sur l'iPhone](#étape-7--installer-le-site-sur-lécran-daccueil-de-liphone)
 
-Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4), [à la version 5](#passer-à-la-version-5) (dont la [sécurité](#54-sécurité-audit-de-décembre-2026)) et [à la version 6](#passer-à-la-version-6).
+Tu avais déjà installé une version précédente ? Va directement à [Passer à la version 2](#passer-à-la-version-2), [à la version 3](#passer-à-la-version-3), puis [à la version 4](#passer-à-la-version-4), [à la version 5](#passer-à-la-version-5) (dont la [sécurité](#54-sécurité-audit-de-décembre-2026)) [à la version 6](#passer-à-la-version-6) et [à la version 7](#passer-à-la-version-7) (demi-étoiles).
 
 Puis : [utilisation](#utilisation), [modifier le site](#modifier-le-site-plus-tard), [dépannage](#dépannage), [comment c'est fait](#comment-cest-fait), [limites à connaître](#limites-à-connaître), [tests réalisés](#tests-réalisés).
 
@@ -435,6 +435,16 @@ Aucun SQL, aucune clé : il suffit de fusionner (après la vérification complè
 
 Les temps sont mesurés avec des sources de films simulées qui répondent **comme les vraies** (même taille et même délai, mesurés sur TVMaze et Wikidata le 10/12/2026). Les anciennes mesures de Prochainement (7,5 s) et de l'import (43 s) venaient de réponses simulées trop grosses ou vides : avec des réponses réalistes, l'ancien site mettait 9,1 s et 11,8 s.
 
+## Passer à la version 7
+
+### 7.1 Les demi-étoiles (1 minute, SQL à coller)
+Tu peux maintenant noter **3,5 ★** : appuie sur la **moitié gauche** d'une étoile pour une demi-étoile, sur la moitié droite pour l'étoile entière. Tes anciennes notes (1 à 5) restent exactement comme elles sont.
+1. Supabase → **SQL Editor** → **New query**.
+2. Colle tout le fichier [`supabase/migration_v7_demi_etoiles.sql`](supabase/migration_v7_demi_etoiles.sql) → **Run** → « Success ». Rien n'est effacé, relançable sans danger.
+3. Recharge le site : les demi-étoiles apparaissent.
+
+**Si tu mets le code en ligne avant de coller le SQL**, le site marche quand même : les étoiles restent entières (une note à demi-étoile déjà enregistrée s'affiche normalement). Le SQL fait passer la colonne des notes d'un entier à un nombre à une décimale (règle : de 0,5 à 5 par pas de 0,5), met à jour les petites fonctions qui renvoient une note aux amis et recrée la vue de l'administrateur.
+
 ## Utilisation
 
 | Action | Comment |
@@ -444,7 +454,7 @@ Les temps sont mesurés avec des sources de films simulées qui répondent **com
 | Chercher une œuvre | Tape au moins 2 lettres dans la barre de recherche : films et séries sont proposés ensemble, avec un badge **Film** / **Série**. |
 | Compléter le titre | Le texte grisé propose le titre le plus probable : **Tab** ou **→** pour l'accepter (sur téléphone : touche la petite flèche). |
 | Naviguer au clavier | **↑ ↓** pour parcourir, **Entrée** pour ouvrir, **Échap** pour fermer. **Entrée** sans sélection affiche tous les résultats. |
-| Noter | Clique sur les étoiles : un grand écran « Note enregistrée » confirme. Note, commentaire et date sont tous facultatifs. |
+| Noter | Clique sur les étoiles : **moitié gauche d'une étoile = demi-étoile** (3,5), moitié droite = étoile entière (4) ; au clavier, **← →** changent la note de 0,5. Un grand écran « Note enregistrée » confirme. Note, commentaire et date sont tous facultatifs. |
 | Série | Note ce que tu veux, sans obligation : la série entière, une saison entière, quelques épisodes, ou tout à la fois. Chaque note est indépendante. La pastille ronde marque un épisode comme vu ; l'icône bulle ouvre commentaire et date. |
 | Moyenne indicative | Une saison sans note mais avec des épisodes notés affiche en gris la moyenne de ces épisodes (« moy. épisodes 4,0 »). Même principe pour la série à partir des saisons. Ce n'est jamais enregistré comme une note. |
 | Date de visionnage | Rien à taper : **Aujourd'hui** (par défaut), **Hier**, **Choisir une date…** (calendrier) ou **Date inconnue**. Les dates futures sont refusées. |
@@ -541,7 +551,7 @@ macinetheque/
     │   └── translate.js    traduction anglais → français (MyMemory) + cache
     ├── ui/
     │   ├── search.js       barre de recherche et autocomplétion
-    │   ├── stars.js        étoiles de notation
+    │   ├── stars.js        étoiles de notation (appui sur la moitié gauche d'une étoile = demi-étoile)
     │   ├── datepicker.js   sélecteur de date (Aujourd'hui, Hier, calendrier, Date inconnue)
     │   ├── confirm.js      confirmation d'enregistrement en grand (et écran d'échec)
     │   ├── password.js     champ mot de passe avec œil + vérification de la confirmation
@@ -581,7 +591,7 @@ macinetheque/
 | Table | Contenu | Qui y a accès |
 |---|---|---|
 | `items` | Les œuvres enregistrées : source, identifiant, type, titre, année, pays, genres, affiche, résumés, durée ; depuis la V2 : identifiant Wikidata, réalisateurs, acteurs principaux | Uniquement son propriétaire |
-| `ratings` | Notes (1 à 5), commentaires, dates — tous facultatifs ; `season` et `episode` vides = l'œuvre entière, `season` seule = une saison. Une seule ligne par (utilisateur, œuvre, saison, épisode). Dates futures refusées | Uniquement son propriétaire |
+| `ratings` | Notes (de 0,5 à 5 par demi-étoiles ; `numeric(2,1)` depuis la V7, les anciennes notes entières n'ont pas changé), commentaires, dates — tous facultatifs ; `season` et `episode` vides = l'œuvre entière, `season` seule = une saison. Une seule ligne par (utilisateur, œuvre, saison, épisode). Dates futures refusées | Uniquement son propriétaire |
 | `watchlist` | La liste à voir | Uniquement son propriétaire |
 | `dismissed_suggestions` | Les suggestions écartées avec « Pas intéressé » (V2) | Uniquement son propriétaire |
 | `suggestions_cache` | Les suggestions calculées, gardées environ 24 h (V2) | Uniquement son propriétaire |
@@ -749,4 +759,5 @@ Le site a été testé dans un vrai navigateur (Chromium piloté automatiquement
 | **Pour toi plus rapide (décembre 2026)** | Mesure dans Chromium du moteur de suggestions (compte de test fictif, sans aucune donnée réelle) avec les vraies sources : **Rafraîchir** passe de 28,6 s à 0,7–1 s. Cause : les 7 grosses questions à Wikidata (genres, séries les plus connues) étaient reposées à chaque fois et dépassaient la limite de 5 à la fois de Wikidata (bouchons, coupures). Maintenant : réponses gardées 7 jours (fiches de films 14 jours, fiches TVMaze 3 jours) dans le navigateur, 4 questions au plus en même temps (la barre de recherche n'attend jamais). Wikidata en panne → mêmes suggestions grâce à la mémoire ; en panne sans mémoire → séries seules, sans erreur. Ordinateur (sombre) et iPhone 13 (clair) : aucune erreur JavaScript. Tests sans navigateur rejoués : numérotation 19/19, formats d'import 31/31, couleurs 14 482 palettes. |
 | **Prochainement, Stats, pages acteur plus rapides (décembre 2026)** | Mesure de tous les écrans dans Chromium avec un faux Supabase (compte fictif de 43 films, 16 séries, 500 notes, aucune vraie donnée) et les vraies sources. Avant → après : **Prochainement** 15–33 s (parfois plus de 90 s, rond qui tournait sans fin quand Wikidata était en panne) → 10 s la 1re fois, 0 s ensuite, 1,9 s le lendemain ; **Pour toi** le lendemain 20 s → 0,2 s (une requête que Wikidata n'arrive pas à traiter, le genre « Drame », n'est plus retentée avant 6 h) ; **pages acteur / réalisateur** jusqu'à 17 s → 0,7–5 s la 1re fois, 0 s ensuite (fiche gardée 7 jours, filmographie 3 jours) ; **Stats / Récaps** : 0 s dès la 2e visite (la 1re reste longue : recherche unique des acteurs et durées). Les autres écrans étaient déjà sous 0,6 s. Recherche « interstellar » : 1 à 4 s, instantanée la 2e fois. Moteur Pour toi rejoué (Rafraîchir 0,7 s, Wikidata en panne sans erreur), ordinateur sombre et iPhone 13 clair sans erreur JavaScript, tests sans navigateur 19/19, 31/31, couleurs OK. |
 | **Rafraîchir de Pour toi instantané (décembre 2026)** | Faux compte (aucune vraie donnée), Chromium, ordinateur et iPhone 13 : après « Rafraîchir », chaque carte redemandait son affiche et son résumé à Wikipédia puis au traducteur, et la liste disparaissait pendant le calcul (jusqu'à 14 à 24 s). Maintenant : affiches, résumés et traductions repris des suggestions précédentes, liste visible pendant le calcul, réalisateurs et acteurs enregistrés même si une partie des requêtes échoue. Résultat : **Rafraîchir 0,1 s, cartes complètes 0,2 s, 0 requête externe** (avant : 54 requêtes). Aucune erreur JavaScript, aucun « null/undefined » affiché ; tests sans navigateur 19/19 et 31/31. |
+| **V7 mission 0 — demi-étoiles** — 13 + 33 contrôles par appareil + suites rejouées | **Sans navigateur** (`node tests/unit/rating.test.mjs`) : arrondi au demi-point, note valide ou refusée (0, 3,3 et 5,5 refusées), « 3,5 » avec virgule, répartition en 10 barres (et lecture des anciens récaps à 5 barres), moyenne de saisons sans arrondi, renumérotation (4 et 5 → 4,5 avec la migration, 5 sans), sauvegarde (3,5 gardée seulement si la base le permet). **Base** : la migration est rejouable ; sur une base à l'ancien format remplie de notes 1 à 5, **les 5 notes sont gardées à l'identique** (1,0 … 5,0), 3,5 et 0,5 acceptés, 3,3 / 0 / 5,5 refusés, la vue admin et les fonctions amis (`friends_ratings`, `friends_activity`, `friends_feed`) renvoient 4,5 comme **nombre**, notification « 4,5★ » avec virgule. **Navigateur** (`PLAYWRIGHT_BROWSERS_PATH=… ENGINE=webkit KEYS_FILE=… node tests/halfstars/ui.test.mjs`, pile locale, comptes de test) : vrais appuis sur la moitié gauche / droite de l'étoile (3,5 puis 4 puis 0,5), flèches du clavier (+0,5), écran « Note enregistrée » avec une demi-étoile, pastille « ★ 3,5 » dans la collection, filtre « ★ 4 et plus », moyenne « 3,1 » et répartition à 10 barres dans Stats, **site sans la migration** (étoiles entières, note 3,5 existante lue), amis (notes 4,5 vues par un ami), aucun « null/NaN », aucun débordement, aucune erreur. **iPhone 17 Pro (moteur de Safari, clair et sombre)**, iPhone SE (clair et sombre), Galaxy S24, Galaxy A55, Pixel 9 (Chrome), ordinateur : 33 / 33 partout. Anciennes suites rejouées : import 28 + 31, séries 19, Pour toi 71 + 28 + 78, amis 67 + 32, copie sur l'appareil 21, navigation 73, sécurité 133 (une vérification adaptée : `5.0` au lieu de `5` en texte), admin 30, TMDB base 19, récap 48. Les 3 contrôles « plateformes » de `tests/bonus/ui.test.mjs` et `tests/tmdb/ui.test.mjs` échouent **de la même façon avec l'ancien code** (rien à voir avec les notes). |
 | **Récap : dernier écran affiché deux fois (décembre 2026)** — 48 contrôles | `node tests/recap/story.ui.test.mjs` (aucune base nécessaire, récap d'année fabriqué, vrais appuis du doigt) : toucher ou flèche → encore sur l'écran final ne le rejoue plus (avant : il disparaissait puis réapparaissait, « 2026 » semblait affiché deux fois) ; « 2026 » une seule fois ; retour en arrière intact ; sur le 1er écran, revenir ne le rejoue pas ; aucune erreur. **iPhone 17 Pro** (moteur de Safari, clair et sombre), iPhone 17 Pro Max, iPhone SE, Galaxy S24, Galaxy A55, Pixel 9 (Chrome), ordinateur. L'ancien code échoue à 16 de ces contrôles. Moteur de Safari : `npx playwright install webkit` puis `npx playwright install-deps webkit` (sinon les iPhone sont testés avec Chromium). |

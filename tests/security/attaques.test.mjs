@@ -73,7 +73,7 @@ await rest(C, `items?id=eq.${item.id}`, { method: 'DELETE' });
 await rest(C, `lists?id=eq.${privList.id}`, { method: 'PATCH', body: { visibility: 'link' } });
 await rest(C, `goals?id=eq.${goal.id}`, { method: 'DELETE' });
 await rest(C, `challenges?id=eq.${chal.id}`, { method: 'PATCH', body: { title: 'pirate' } });
-check('C ne peut ni modifier ni supprimer les données d’A', psql(`select (select rating from public.ratings where item_id = ${item.id}) || (select visibility from public.lists where id = '${privList.id}') || (select count(*) from public.goals where id = '${goal.id}') || (select title from public.challenges where id = '${chal.id}')`) === '5private1Défi');
+check('C ne peut ni modifier ni supprimer les données d’A', psql(`select (select trim_scale(rating) from public.ratings where item_id = ${item.id}) || (select visibility from public.lists where id = '${privList.id}') || (select count(*) from public.goals where id = '${goal.id}') || (select title from public.challenges where id = '${chal.id}')`) === '5private1Défi');
 check('C ne peut pas créer une ligne au nom d’A', !ok(await rest(C, 'items', { method: 'POST', body: { user_id: A.id, source: 'wikidata', source_id: 'Q2', type: 'film', title: 'x' } })));
 check('C ne peut pas noter une œuvre d’A', !ok(await rest(C, 'ratings', { method: 'POST', body: { user_id: C.id, item_id: item.id, rating: 1 } })));
 check('C ne peut pas s’inviter dans le défi d’A', !ok(await rest(C, 'challenge_members', { method: 'POST', body: { challenge_id: chal.id, user_id: C.id, status: 'joined' } })));

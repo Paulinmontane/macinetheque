@@ -11,6 +11,7 @@
 //    Coupé  = section désactivée        Faible = amis compatibles à 70 % ou plus
 //    Normal = compatibilité de 40 % ou plus (par défaut)      Fort = tous les amis
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { sb } from '../supabase.js';
 import { state } from '../store.js';
 import { isExcluded } from './engine.js';
@@ -92,12 +93,12 @@ export function fansLine(fans) {
   if (!list.length) return 'Aimé par tes amis';
   const byRating = new Map();
   for (const fan of list) byRating.set(fan.rating, [...(byRating.get(fan.rating) || []), pseudoOf(fan)]);
-  return [...byRating.entries()].sort((a, b) => b[0] - a[0]).map(([rating, who]) => `${names(who)} : ${rating}★`).join(' · ');
+  return [...byRating.entries()].sort((a, b) => b[0] - a[0]).map(([rating, who]) => `${names(who)} : ${formatRating(rating)}★`).join(' · ');
 }
 
 /** « Marc n'a pas aimé » (note de 1 ou 2★ d'un ami compatible), ou '' */
 export function consLine(cons) {
   const list = (Array.isArray(cons) ? cons : []).filter((f) => f?.rating != null);
   if (!list.length) return '';
-  return `${names(list.map(pseudoOf))} ${list.length > 1 ? 'n’ont pas aimé' : 'n’a pas aimé'} (${Math.min(...list.map((f) => f.rating))}★)`;
+  return `${names(list.map(pseudoOf))} ${list.length > 1 ? 'n’ont pas aimé' : 'n’a pas aimé'} (${formatRating(Math.min(...list.map((f) => f.rating)))}★)`;
 }

@@ -12,6 +12,8 @@
 //   - convertir les notes déjà enregistrées quand on change de numérotation.
 //  Fonctions « pures » (aucun accès au réseau ni à la page) : faciles à tester.
 // ============================================================================
+import { roundHalf } from './rating.js';
+
 
 export const ORIGINAL = 'original';
 
@@ -109,9 +111,12 @@ export function chooseNumbering({ saved = null, options = [], hasRows = false, c
  *     par une seule saison de départ notée (moyenne s'il y en a plusieurs) ;
  *   - épisodes spéciaux (saison 0) : recopiés tels quels.
  * Renvoie [{ season, episode, rating, comment, watched_on, runtime }].
+ *   options.halves : les notes moyennes peuvent être des demi-étoiles (state.v7)
  */
-export function convertRows(rows, from, to) {
+export function convertRows(rows, from, to, { halves = false } = {}) {
   const out = [];
+  // moyenne des notes fusionnées : au demi-point si les demi-étoiles existent (migration V7), sinon à l'entier
+  const averaged = (notes) => (notes.length ? (halves ? roundHalf : Math.round)(notes.reduce((a, b) => a + b, 0) / notes.length) : null);
   const seasonRows = new Map(rows.filter((r) => r.season != null && r.season !== 0 && r.episode == null).map((r) => [r.season, r]));
   const epRows = new Map(rows.filter((r) => r.season != null && r.season !== 0 && r.episode != null).map((r) => [`${r.season}:${r.episode}`, r]));
 
@@ -140,7 +145,7 @@ export function convertRows(rows, from, to) {
       out.push({
         season: season.number,
         episode: ep.number,
-        rating: notes.length ? Math.round(notes.reduce((a, b) => a + b, 0) / notes.length) : null,
+        rating: averaged(notes),
         comment: comments.length ? comments.join('\n\n').slice(0, 5000) : null,
         // une date inconnue sur un des morceaux → date inconnue (comme les stats)
         watched_on: dates.includes(null) ? null : dates.sort().at(-1),
@@ -158,7 +163,7 @@ export function convertRows(rows, from, to) {
       out.push({
         season: season.number,
         episode: null,
-        rating: notes.length ? Math.round(notes.reduce((a, b) => a + b, 0) / notes.length) : null,
+        rating: averaged(notes),
         comment: comments.length ? comments.join('\n\n').slice(0, 5000) : null,
         watched_on: dates.length === parentRows.length ? dates.at(-1) : null,
         runtime: null,

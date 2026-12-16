@@ -2,6 +2,7 @@
 //  Page de résultats (touche Entrée dans la barre de recherche) :
 //  tous les films et séries trouvés, sous forme de grille.
 // ============================================================================
+import { formatRating } from '../rating.js';
 import { h, isAbort } from '../utils.js';
 import { searchAll, thumbnail } from '../catalog.js';
 import { card, grid, skeletonGrid, emptyState, pageHeader, poster, nearLoader } from '../ui/cards.js';
@@ -39,7 +40,7 @@ export function renderResults(root, query) {
       const mine = saved && getRating(saved.id)?.rating;
       const key = [item.source, item.source_id, item.title, item.year, item.thumb_url || item.poster_url || '', mine || ''].join('|');
       if (drawn.has(key)) return drawn.get(key);
-      const node = card(item, { defer: true, badge: mine ? `★ ${mine}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · '), action: state.v4 ? addToListButton(item, { compact: true }) : null });
+      const node = card(item, { defer: true, badge: mine ? `★ ${formatRating(mine)}` : null, meta: [item.year, item.countries?.[0]].filter(Boolean).join(' · '), action: state.v4 ? addToListButton(item, { compact: true }) : null });
       const box = node.querySelector('.poster');
       if (box?.load) near.watch(box, box.load);
       else if (!item.thumb_url && !item.poster_url && box) {

@@ -10,6 +10,7 @@
 import { sb } from './supabase.js';
 import { setRemoteCache } from './api/translate.js';
 import { todayISO } from './utils.js';
+import { roundHalf } from './rating.js';
 import { summarizeRatings, finishTransitions } from './stats/core.js';
 import { makeIndex } from './identity.js';
 import { readCopy, writeCopy, clearCopies } from './localdata.js';
@@ -47,6 +48,8 @@ export const state = {
   // Migration V6 (supabase/migration_v6_suggestions.sql) : types de refus (« pas mon genre », « plus comme ça »…),
   // amis v2. Sans elle, « Pour toi » garde le comportement d'avant (un seul bouton « Pas intéressé »).
   v6: false,
+  // Migration V7 (supabase/migration_v7_demi_etoiles.sql) : notes par demi-étoiles (0,5 à 5). Sans elle, étoiles entières.
+  v7: false,
   // Migration V6 « TMDB » (supabase/migration_v6_tmdb.sql : table item_tmdb = thèmes et note publique des œuvres).
   // null = pas encore testé (la table n'est lue que par « Pour toi »), true / false ensuite.
   tmdb: null,
@@ -135,7 +138,7 @@ async function fetchAll(table, orderColumn, { quiet = false } = {}) {
  * et les tests des migrations. Tout part en même temps (un seul aller-retour réseau).
  */
 async function readSmall(user) {
-  const [probe, probe3, probe4, probe5, probeS, probe6, admin] = await Promise.all([
+  const [probe, probe3, probe4, probe5, probeS, probe6, probe7, admin] = await Promise.all([
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
       sb.from('items').select('credits_at').limit(1),
@@ -165,16 +168,18 @@ async function readSmall(user) {
     ]),
     // … et celles de la V6 (migration_v6_suggestions.sql : type de refus) ?
     sb.from('dismissed_suggestions').select('kind').limit(1),
+    // … et celle de la V7 (migration_v7_demi_etoiles.sql : demi-étoiles) ?
+    sb.rpc('half_stars_ready'),
     // administrateur nommé (table « admins », migration V4, vérifiée par la base) : en même temps que le reste
     // (avant : une requête de plus APRÈS tout le reste, soit un aller-retour réseau d'attente en plus)
     user.app_metadata?.role === 'admin' ? Promise.resolve({ data: { admin: true } }) : sb.rpc('my_admin_status'),
   ]);
   // Une erreur de RÉSEAU n'est pas une migration manquante : on ne doit surtout pas en conclure que les
   // tables n'existent pas (les données seraient vidées) ; on s'arrête et on réessaiera plus tard.
-  const results = [...probe, ...probe3, ...probe4, ...probe5, ...probeS, probe6, admin];
+  const results = [...probe, ...probe3, ...probe4, ...probe5, ...probeS, probe6, probe7, admin];
   const offline = results.find((result) => result?.error && /failed to fetch|networkerror|load failed|network request failed|timeout|aborted/i.test(`${result.error.message} ${result.error.details || ''}`));
   if (offline) throw new Error(`Connexion impossible : ${offline.error.message}`);
-  return { probe, probe3, probe4, probe5, probeS, probe6, admin };
+  return { probe, probe3, probe4, probe5, probeS, probe6, probe7, admin };
 }
 
 /** Lit tout : les trois grosses tables (œuvres, notes, liste à voir) et les petites données. */
@@ -186,7 +191,7 @@ async function readAll(user) {
 }
 
 /** Range dans `state` les petites données lues par readSmall. */
-function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, admin }) {
+function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe7, admin }) {
   state.v2 = !probe[0].error && !probe[1].error;
   state.dismissed = new Map((state.v2 ? probe[1].data : []).map((row) => [`${row.source}:${row.source_id}`, row]));
   state.v3 = state.v2 && probe3.every((result) => !result.error);
@@ -203,6 +208,7 @@ function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, admin
   state.goals = state.social ? probeS[0].data || [] : [];
   state.notifyPrefs = state.social ? probeS[1].data : null;
   state.v6 = state.v2 && !probe6.error;
+  state.v7 = !probe7.error && probe7.data === true;
   // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer), ou table « admins »
   state.isAdmin = user.app_metadata?.role === 'admin' || (state.v4 && !admin?.error && !!admin?.data?.admin);
 }
@@ -244,7 +250,7 @@ function snapshot() {
     recaps: [...state.recaps.values()],
     badges: [...state.badges.entries()],
     settings: state.settings, profile: state.profile, prefs: state.prefs, goals: state.goals, notifyPrefs: state.notifyPrefs,
-    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, admin: state.isAdmin },
+    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, admin: state.isAdmin },
     dataVersion: state.dataVersion,
   };
 }
@@ -264,7 +270,7 @@ function applyCopy(data) {
   state.goals = data.goals || [];
   state.notifyPrefs = data.notifyPrefs ?? null;
   const flags = data.flags || {};
-  for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6']) state[key] = !!flags[key];
+  for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7']) state[key] = !!flags[key];
   state.isAdmin = !!flags.admin;
   state.dataVersion = data.dataVersion ?? null;
 }
@@ -423,7 +429,7 @@ async function readDelta(server) {
 /** Résumé court des petites données (pour savoir s'il faut redessiner la page après une vérification). */
 function smallSignature() {
   return JSON.stringify([[...state.dismissed.keys()], [...state.recaps.values()], state.settings, state.profile, state.prefs,
-    [...state.badges.keys()], state.goals, state.notifyPrefs, state.isAdmin, state.v2, state.v3, state.v4, state.v5, state.social, state.v6]);
+    [...state.badges.keys()], state.goals, state.notifyPrefs, state.isAdmin, state.v2, state.v3, state.v4, state.v5, state.social, state.v6, state.v7]);
 }
 
 /**
@@ -508,6 +514,7 @@ export function reset() {
   state.v5 = false;
   state.social = false;
   state.v6 = false;
+  state.v7 = false;
   state.tmdb = null;
   state.tmdbRows = new Map();
   tmdbLoading = null;
@@ -838,6 +845,8 @@ export const saveRating = serial(async (itemData, target, patch) => {
     ...patch,
   };
   if (typeof row.comment === 'string') row.comment = row.comment.trim() || null;
+  // une note vaut 0,5 à 5 par demi-étoiles ; sans la migration V7 la colonne n'accepte que les entiers
+  if (row.rating != null) row.rating = state.v7 ? roundHalf(row.rating) : Math.min(5, Math.max(1, Math.round(row.rating)));
   if (row.watched_on && row.watched_on > todayISO()) throw new Error('Une date de visionnage ne peut pas être dans le futur.');
   const saved = check(await sb.from('ratings')
     .upsert(row, { onConflict: 'user_id,item_id,season,episode' }).select().single());
