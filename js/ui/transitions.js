@@ -646,7 +646,11 @@ function onPullEnd(event) {
 //  Mise en route
 // ---------------------------------------------------------------------------
 let started = false;
-/** À appeler à chaque nouvelle zone de pages (après la connexion). */
+/**
+ * À appeler à chaque nouvelle zone de pages (après la connexion).
+ * shown : page déjà affichée quand ce fichier arrive (il est chargé juste après le premier affichage) :
+ * elle devient le point de départ de la prochaine transition.
+ */
 export function initTransitions(options) {
   view = options.view;
   tabOf = options.tabOf || tabOf;
@@ -655,6 +659,11 @@ export function initTransitions(options) {
   running = null;
   interactive = null;
   forgetLayers();
+  if (options.shown) {
+    trackIndex(); // numéro de l'entrée d'historique affichée (savoir ensuite si l'on avance ou recule)
+    shownHash = options.shown;
+    root.classList.toggle('page-fiche', isFiche(shownHash));
+  }
   root.classList.toggle('is-standalone', isStandalone());
   root.classList.toggle('is-ios', isIOS());
   if (started) return;

@@ -11,8 +11,7 @@ import { createSearch } from './ui/search.js';
 import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
-import { initTransitions, beforeRoute, afterRoute } from './ui/transitions.js';
-import { startGestures, revealApp } from './ui/gestures.js';
+import { revealApp } from './ui/launch.js';
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
@@ -117,8 +116,26 @@ function showShell() {
         notificationBell())),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
-  initTransitions({ view, tabOf: tabOfHash }); // V7 : pages qui glissent, fiche qui s'agrandit, geste retour
-  startGestures(); // V7 : appui long, cartes à glisser, panneaux à tirer, onglet touché deux fois…
+  transitions?.initTransitions({ view, tabOf: tabOfHash }); // (déjà chargées : nouvelle zone de pages après une reconnexion)
+}
+
+// V7 : transitions entre les pages (pages qui glissent, fiche qui s'agrandit, geste retour) et gestes
+// (appui long, cartes à glisser, panneaux à tirer, onglet touché deux fois…) : ~56 Ko, chargés juste
+// après le premier affichage pour ne pas retarder le démarrage. Avant leur arrivée (une fraction de
+// seconde), une page change simplement sans animation. S'ils ne se chargent pas, le site marche quand même.
+let transitions = null; // js/ui/transitions.js, une fois chargé
+let motionLoading = null;
+function startMotion() {
+  motionLoading ||= Promise.all([import('./ui/transitions.js'), import('./ui/gestures.js')]).then(([moduleT, moduleG]) => {
+    transitions = moduleT;
+    // la page déjà affichée devient le point de départ de la prochaine transition
+    if (view) moduleT.initTransitions({ view, tabOf: tabOfHash, shown: location.hash.startsWith('#/') ? location.hash : '#/' });
+    moduleG.startGestures();
+  }).catch((error) => {
+    motionLoading = null; // (réessayé au prochain affichage)
+    logError(`Gestes et transitions : ${error?.message || error}`);
+  });
+  return motionLoading;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,7 +161,7 @@ function route({ keepScroll = false } = {}) {
   if (shownHash !== null) scrollMemory.set(shownHash, y);
   shownHash = null;
   // V7 : la page affichée est mise de côté (calque) pour la transition vers la nouvelle (js/ui/transitions.js)
-  const plan = beforeRoute(shownNow, { redraw: keepScroll });
+  const plan = transitions ? transitions.beforeRoute(shownNow, { redraw: keepScroll }) : null;
   leaveView?.();
   leaveView = null;
   pageChanged(); // la nouvelle page dira elle-même comment elle s'actualise
@@ -222,7 +239,7 @@ function route({ keepScroll = false } = {}) {
     }
     window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
     shownHash = here;
-    afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer
+    transitions?.afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer
   };
   const mount = (module) => {
     if (token !== routeToken) return; // on est déjà passé à une autre page
@@ -348,6 +365,7 @@ function showApp() {
   showShell();
   route();
   revealApp(splash);
+  requestAnimationFrame(() => setTimeout(startMotion, 0)); // gestes et transitions : juste après la première image
   startLive(redrawInPlace); // actualisation automatique + temps réel
   startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
   if (!state.fromDevice) startBackground(); // (copie de l'appareil : après sa vérification)

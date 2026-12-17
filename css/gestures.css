@@ -40,6 +40,9 @@ html, body { overscroll-behavior-y: none; }
 .is-pressing .poster, .poster.is-pressing { transform: scale(0.94); transition: transform 0.42s cubic-bezier(0.2, 0.7, 0.2, 1); }
 
 /* ---------------------------------------------------------------- transitions entre pages */
+/* une page qui glisse sur le côté ne rend jamais le site plus large que l'écran (sinon, pendant
+   l'animation, le document mesurait deux écrans de large) ; « clip » ne gêne pas la barre du haut collante */
+#app { overflow-x: clip; }
 /* page affichée « soulevée » au-dessus de l'ancienne le temps d'une animation */
 .view.is-lifted { position: relative; z-index: 12; background: var(--bg); will-change: transform; }
 /* fond prolongé sous une page courte (sans changer la hauteur de la page) */

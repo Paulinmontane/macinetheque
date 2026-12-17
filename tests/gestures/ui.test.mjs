@@ -174,6 +174,7 @@ if (want(1)) {
   check('ouverture de l’appli : le logo s’efface en douceur (moins d’une demi-seconde)', !!launch && (await p.locator('.launch').count()) === 0, JSON.stringify(launch));
   // toucher une affiche : elle s'agrandit jusqu'à la fiche
   await p.evaluate(() => { window.MCMotion.log.length = 0; });
+  await p.waitForLoadState('networkidle').catch(() => {}); // (collection plus redessinée par l'actualisation de fond)
   const firstCard = await centerOf(p, '#view .card .poster');
   await tapAt(p, firstCard);
   const flew = await p.waitForSelector('.flyer', { timeout: 700 }).then(() => true, () => false);

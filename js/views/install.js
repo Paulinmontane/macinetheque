@@ -5,7 +5,7 @@
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { isStandalone, isIOS, motionPreference, setMotionPreference, prefersReducedMotion } from '../ui/motion.js';
-import { canPromptInstall, promptInstall } from '../ui/gestures.js';
+import { canPromptInstall, promptInstall } from '../ui/launch.js';
 
 const isAndroid = () => /Android/i.test(navigator.userAgent);
 

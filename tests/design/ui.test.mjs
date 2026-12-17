@@ -34,6 +34,8 @@ const film = (await rest(A, 'items', { method: 'POST', prefer: 'return=represent
 await rest(A, 'ratings', { method: 'POST', body: { item_id: film.id, rating: 4, watched_on: '2026-11-20' } });
 
 // ---------------------------------------------------------------- navigateur
+// (V7 mission 2 : pendant une transition, et pour le geste retour, la page d'avant reste dans le document,
+//  cachée : les contrôles cherchent donc dans la page affichée, #view)
 const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
 async function open({ oldTheme = null, noSharingFn = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });
@@ -92,100 +94,100 @@ if (phone) {
   check('5 onglets assez larges pour le doigt (≥ 44 px)', sizes.every((w) => w >= 44), sizes.map(Math.round).join(','));
 }
 await p.locator(`${navSel} .nav__link[aria-label="Moi"]`).click();
-await p.waitForSelector('.subnav--two');
-check('« Moi » ouvre Réglages, onglet actif', (await p.locator('.subnav--two [aria-current="page"]').textContent()) === 'Réglages');
+await p.waitForSelector('#view .subnav--two');
+check('« Moi » ouvre Réglages, onglet actif', (await p.locator('#view .subnav--two [aria-current="page"]').textContent()) === 'Réglages');
 check('« Moi » est l’onglet actif de la barre', await p.locator(`${navSel} .nav__link[aria-label="Moi"]`).evaluate((n) => n.classList.contains('is-active')));
 
 // ============================================================================ 3. Réglages
 console.log('\n— 3. Onglet Réglages : rangé comme sur l’iPhone (courte liste, une page par catégorie)');
-await p.waitForSelector('.settings--home');
-const cats = await p.$$eval('.settings--home .rowlink', (n) => n.map((x) => x.dataset.section || x.getAttribute('href')));
+await p.waitForSelector('#view .settings--home');
+const cats = await p.$$eval('#view .settings--home .rowlink', (n) => n.map((x) => x.dataset.section || x.getAttribute('href')));
 for (const id of ['apparence', 'notifications', 'objectif', 'statistiques', 'actualisation', 'compte', 'donnees', 'apropos']) check(`ligne « ${id} » présente`, cats.includes(id));
 check('« Mon espace » : objectifs, listes, badges, import', ['#/listes', '#/badges', '#/importer'].every((x) => cats.includes(x)), cats.join(','));
-check('rien n’est déplié sur la page principale (pas de thèmes, pas d’interrupteurs)', (await p.locator('.settings--home .swatch, .settings--home .switch, .settings--home .subs__grid').count()) === 0);
+check('rien n’est déplié sur la page principale (pas de thèmes, pas d’interrupteurs)', (await p.locator('#view .settings--home .swatch, #view .settings--home .switch, #view .settings--home .subs__grid').count()) === 0);
 const homeH = await p.evaluate(() => document.documentElement.scrollHeight);
 check(`page Réglages courte (${homeH} px)`, homeH < 1900, String(homeH));
-check('valeur affichée à droite d’Apparence (« Noir et blanc · … »)', /Noir et blanc/.test(await p.locator('.rowlink[data-section="apparence"] .rowlink__value').textContent()));
+check('valeur affichée à droite d’Apparence (« Noir et blanc · … »)', /Noir et blanc/.test(await p.locator('#view .rowlink[data-section="apparence"] .rowlink__value').textContent()));
 check('Réglages : pas de débordement sur le côté', await noOverflow(p));
 check('Réglages : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
 await shot(p, '02-reglages', true);
 // Apparence : sa propre page, avec un retour
-await p.locator('.rowlink[data-section="apparence"]').click();
+await p.locator('#view .rowlink[data-section="apparence"]').click();
 await p.waitForSelector('#reglages-apparence .swatches-band');
 check('Apparence s’ouvre sur sa page (#/reglages/apparence)', /#\/reglages\/apparence$/.test(p.url()), p.url());
-check('page d’une catégorie : lien « Réglages » en haut, pas de sous-onglets', (await p.locator('.settings--page > .back').textContent()).includes('Réglages') && (await p.locator('.subnav--two').count()) === 0);
-const band = await p.locator('.swatches-band').evaluate((n) => ({ scroll: n.scrollWidth, width: n.clientWidth, count: n.querySelectorAll('.swatch').length }));
+check('page d’une catégorie : lien « Réglages » en haut, pas de sous-onglets', (await p.locator('#view .settings--page > .back').textContent()).includes('Réglages') && (await p.locator('#view .subnav--two').count()) === 0);
+const band = await p.locator('#view .swatches-band').evaluate((n) => ({ scroll: n.scrollWidth, width: n.clientWidth, count: n.querySelectorAll('.swatch').length }));
 check(`thèmes dans un bandeau qu’on fait défiler (${band.count} thèmes)`, band.count >= 11 && (!phone || band.scroll > band.width), JSON.stringify(band));
-check('« Noir et blanc » coché', await p.locator('.swatch[data-preset="sobre"]').getAttribute('aria-checked') === 'true');
+check('« Noir et blanc » coché', await p.locator('#view .swatch[data-preset="sobre"]').getAttribute('aria-checked') === 'true');
 await shot(p, '02b-apparence');
-await p.locator('.swatch[data-preset="givre"]').scrollIntoViewIfNeeded();
-await p.locator('.swatch[data-preset="givre"]').click();
+await p.locator('#view .swatch[data-preset="givre"]').scrollIntoViewIfNeeded();
+await p.locator('#view .swatch[data-preset="givre"]').click();
 await p.waitForTimeout(300);
 check('ancienne apparence « Bleu givré » toujours au choix (accent bleu)', !isGray(await cssVar(p, '--accent')));
-await p.locator('.settings__actions .btn').first().click();
+await p.locator('#view .settings__actions .btn').first().click();
 await p.waitForTimeout(300);
 check('« Revenir au Noir et blanc »', (await p.evaluate(() => window.MCTheme.get().preset)) === 'sobre' && isGray(await cssVar(p, '--accent')));
-await p.locator('.settings--page > .back').click();
-await p.waitForSelector('.settings--home');
-check('« ‹ Réglages » ramène à la liste, onglets de Moi revenus', /#\/reglages$/.test(p.url()) && (await p.locator('.subnav--two').count()) === 1, p.url());
+await p.locator('#view .settings--page > .back').click();
+await p.waitForSelector('#view .settings--home');
+check('« ‹ Réglages » ramène à la liste, onglets de Moi revenus', /#\/reglages$/.test(p.url()) && (await p.locator('#view .subnav--two').count()) === 1, p.url());
 // Statistiques : bilan de l'année désactivé par défaut, s'enregistre
-await p.locator('.rowlink[data-section="statistiques"]').click();
+await p.locator('#view .rowlink[data-section="statistiques"]').click();
 await p.waitForSelector('#pref-year-recap', { state: 'attached' });
 const recap = p.locator('#pref-year-recap');
 check('« Ton année ciné » désactivé par défaut', !(await recap.isChecked()));
-await p.locator('label[for="pref-year-recap"]').click();
+await p.locator('#view label[for="pref-year-recap"]').click();
 await p.waitForTimeout(1200);
 const prefs = (await rest(A, 'user_settings?select=prefs')).data[0]?.prefs || {};
 check('« Ton année ciné » activé et enregistré dans la base', prefs.year_recap === true, JSON.stringify(prefs));
 // Notifications : sa page (plus de longue liste dépliée dans Réglages)
 await go(p, '#/reglages/notifications', '#reglages-notifications .panel');
-check('Notifications : page à part avec retour', (await p.locator('.settings--page > .back').count()) === 1 && !(await emojisOn(p)) && await noOverflow(p));
+check('Notifications : page à part avec retour', (await p.locator('#view .settings--page > .back').count()) === 1 && !(await emojisOn(p)) && await noOverflow(p));
 await shot(p, '02c-notifications');
 // anciennes adresses
 await go(p, '#/compte', '#reglages-compte');
-check('#/compte → page Compte (avec retour)', (await p.locator('.settings--page > .back').count()) === 1);
-check('l’adresse du compte est affichée', (await p.locator('.account__email').textContent()) === A.email);
+check('#/compte → page Compte (avec retour)', (await p.locator('#view .settings--page > .back').count()) === 1);
+check('l’adresse du compte est affichée', (await p.locator('#view .account__email').textContent()) === A.email);
 await go(p, '#/reglages?section=donnees', '#reglages-donnees');
 check('#/reglages?section=donnees → page Mes données', (await p.locator('#reglages-donnees .data').count()) === 1);
 
 // ============================================================================ 4. Profil
 console.log('\n— 4. Onglet Profil : en-tête + courte liste, une page par réglage');
-await go(p, '#/reglages', '.settings--home');
-await p.locator('.subnav--two a', { hasText: 'Profil' }).click();
-await p.waitForSelector('.me--home', { timeout: 15000 });
-check('onglet Profil actif', (await p.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
-check('mon pseudo en titre', (await p.locator('.me__head .page-title').textContent()) === A.pseudo);
-const profRows = await p.$$eval('.me--home .rowlink', (n) => n.map((x) => x.dataset.section));
+await go(p, '#/reglages', '#view .settings--home');
+await p.locator('#view .subnav--two a', { hasText: 'Profil' }).click();
+await p.waitForSelector('#view .me--home', { timeout: 15000 });
+check('onglet Profil actif', (await p.locator('#view .subnav--two [aria-current="page"]').textContent()) === 'Profil');
+check('mon pseudo en titre', (await p.locator('#view .me__head .page-title').textContent()) === A.pseudo);
+const profRows = await p.$$eval('#view .me--home .rowlink', (n) => n.map((x) => x.dataset.section));
 check('lignes : favoris, aperçu, partage, ami par ami, visibilité, fin d’année, bloqués', ['favoris', 'partage', 'ami-par-ami', 'visibilite', 'fin-annee', 'bloques'].every((x) => profRows.includes(x)), profRows.join(','));
-check('rien n’est déplié sur le Profil', (await p.locator('.me--home .switch').count()) === 0);
+check('rien n’est déplié sur le Profil', (await p.locator('#view .me--home .switch').count()) === 0);
 check('Profil : pas de débordement', await noOverflow(p));
 check('Profil : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
 await shot(p, '03-profil', true);
-await p.locator('.rowlink[data-section="partage"]').click();
+await p.locator('#view .rowlink[data-section="partage"]').click();
 await p.waitForSelector('#profil-partage', { timeout: 15000 });
-check('« Pour tous mes amis » : sa page, avec « ‹ Profil »', (await p.locator('.me--page > .back').textContent()).includes('Profil') && (await p.locator('.subnav--two').count()) === 0);
+check('« Pour tous mes amis » : sa page, avec « ‹ Profil »', (await p.locator('#view .me--page > .back').textContent()).includes('Profil') && (await p.locator('#view .subnav--two').count()) === 0);
 check('9 catégories avec une icône fine (aucun emoji)', (await p.locator('#profil-partage .privacy__emoji svg').count()) === 9);
 check('« Mes statistiques » fait partie des choix', (await p.locator('#profil-partage .privacy__row', { hasText: 'Mes statistiques' }).count()) === 1);
 await p.locator('#profil-partage label[for="share-stats"]').click();
 await p.waitForTimeout(1200);
 check('catégorie « statistiques » partagée → enregistrée', (await rest(A, `profiles?user_id=eq.${A.id}&select=share_stats`)).data[0]?.share_stats === true);
 await shot(p, '03b-partage');
-await p.locator('.me--page > .back').click();
-await p.waitForSelector('.me--home');
+await p.locator('#view .me--page > .back').click();
+await p.waitForSelector('#view .me--home');
 check('« ‹ Profil » ramène à la liste du Profil', /#\/profil$/.test(p.url()), p.url());
-await p.locator('.rowlink[data-section="fin-annee"]').click();
-await p.waitForSelector('label[for="pref-year-ranking"]');
-await p.locator('label[for="pref-year-ranking"]').click();
+await p.locator('#view .rowlink[data-section="fin-annee"]').click();
+await p.waitForSelector('#view label[for="pref-year-ranking"]');
+await p.locator('#view label[for="pref-year-ranking"]').click();
 await p.waitForTimeout(1200);
 const prefs2 = (await rest(A, 'user_settings?select=prefs')).data[0]?.prefs || {};
 check('classement de fin d’année activé (et bilan gardé)', prefs2.year_ranking === true && prefs2.year_recap === true, JSON.stringify(prefs2));
 await go(p, '#/profil/ami-par-ami', '#profil-ami-par-ami');
 check('« Ami par ami » : page à part', (await p.locator('#profil-ami-par-ami .person').count()) === 3);
 await go(p, '#/confidentialite', '#profil-partage');
-check('#/confidentialite → « Pour tous mes amis »', (await p.locator('.me--page > .back').count()) === 1);
-await p.locator('[data-testid="preview"]').click();
-await p.waitForSelector('.profile__preview');
-check('« Voir mon profil comme un ami » : aperçu, sans les onglets de Moi', (await p.locator('.subnav--two').count()) === 0);
+check('#/confidentialite → « Pour tous mes amis »', (await p.locator('#view .me--page > .back').count()) === 1);
+await p.locator('#view [data-testid="preview"]').click();
+await p.waitForSelector('#view .profile__preview');
+check('« Voir mon profil comme un ami » : aperçu, sans les onglets de Moi', (await p.locator('#view .subnav--two').count()) === 0);
 
 // ============================================================================ 4b. bouton retour partout
 console.log('\n— 4b. Un bouton retour sur chaque page ouverte depuis Moi (et Notifications, Mes refus, Carte des goûts)');
@@ -197,41 +199,41 @@ for (const [hash, label] of [['#/objectifs', 'Réglages'], ['#/listes', 'Réglag
   check(`${hash} : bouton retour « ${label} »`, text === label, text);
   await r.close();
 }
-await go(p, '#/reglages', '.settings--home');
-await p.locator('.rowlink[href="#/objectifs"]').click();
+await go(p, '#/reglages', '#view .settings--home');
+await p.locator('#view .rowlink[href="#/objectifs"]').click();
 await p.waitForSelector('#view .back');
 await shot(p, '05-objectifs');
 await p.locator('#view .back').first().click();
-await p.waitForSelector('.settings--home');
+await p.waitForSelector('#view .settings--home');
 check('Objectifs → « ‹ Réglages » revient aux Réglages', /#\/reglages$/.test(p.url()), p.url());
-await go(p, '#/profil', '.me--home');
+await go(p, '#/profil', '#view .me--home');
 await go(p, '#/objectifs', '#view .back');
 check('ouvert depuis le Profil : le bouton s’appelle « Retour »', (await p.locator('#view .back').first().textContent()).trim() === 'Retour');
 await p.locator('#view .back').first().click();
-await p.waitForSelector('.me--home');
+await p.waitForSelector('#view .me--home');
 check('« Retour » ramène au Profil', /#\/profil$/.test(p.url()), p.url());
 
 // ============================================================================ 5. Amis
 console.log('\n— 5. Page Amis : aérée, triée (qui me partage le plus en haut)');
-await go(p, '#/amis', '.friend-row');
+await go(p, '#/amis', '#view .friend-row');
 await p.waitForTimeout(600);
-const order = await p.$$eval('.friend-row__name', (n) => n.map((x) => x.textContent));
+const order = await p.$$eval('#view .friend-row__name', (n) => n.map((x) => x.textContent));
 check('ordre : Bastien (tout) > Chloé (3) > Dora (rien)', order.join(',') === [B.pseudo, C.pseudo, D.pseudo].join(','), order.join(','));
-const lines = await p.$$eval('.friend-row__line', (n) => n.map((x) => x.textContent));
+const lines = await p.$$eval('#view .friend-row__line', (n) => n.map((x) => x.textContent));
 check('« Te partage tout » / « 3 catégories » / « rien »', lines[0] === 'Te partage tout' && /3 catégories sur 9/.test(lines[1]) && lines[2] === 'Ne te partage rien', lines.join(' | '));
-const rowH = await p.$$eval('.friend-row__link', (n) => n.map((x) => x.getBoundingClientRect().height));
+const rowH = await p.$$eval('#view .friend-row__link', (n) => n.map((x) => x.getBoundingClientRect().height));
 check('lignes aérées (≥ 64 px de haut)', rowH.every((v) => v >= 64), rowH.map(Math.round).join(','));
-const noteSize = await p.locator('.friend-row__sees').first().evaluate((n) => parseFloat(getComputedStyle(n).fontSize));
+const noteSize = await p.locator('#view .friend-row__sees').first().evaluate((n) => parseFloat(getComputedStyle(n).fontSize));
 check(`infos de confidentialité en petit (${noteSize} px)`, noteSize <= 13);
-check('plus de gros bloc « Ce que mes amis voient » : un simple raccourci', (await p.locator('.friends__top').count()) === 0 && (await p.locator('.friends__privacy').count()) === 1);
-check('« Retirer » caché derrière « … »', !(await p.locator('.friend-row__menu').first().isVisible()));
-await p.locator('.friend-row__more').first().click();
-check('« … » montre Retirer et Bloquer', await p.locator('.friend-row__menu').first().isVisible() && (await p.locator('.friend-row__menu').first().locator('button').count()) === 2);
+check('plus de gros bloc « Ce que mes amis voient » : un simple raccourci', (await p.locator('#view .friends__top').count()) === 0 && (await p.locator('#view .friends__privacy').count()) === 1);
+check('« Retirer » caché derrière « … »', !(await p.locator('#view .friend-row__menu').first().isVisible()));
+await p.locator('#view .friend-row__more').first().click();
+check('« … » montre Retirer et Bloquer', await p.locator('#view .friend-row__menu').first().isVisible() && (await p.locator('#view .friend-row__menu').first().locator('button').count()) === 2);
 check('Amis : pas de débordement', await noOverflow(p));
 check('Amis : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
 await shot(p, '04-amis');
-await p.locator('.friend-row__link').first().click();
-await p.waitForSelector('.profile__head');
+await p.locator('#view .friend-row__link').first().click();
+await p.waitForSelector('#view .profile__head');
 check('toucher la ligne ouvre le profil de l’ami (onglet Amis actif)', /#\/profil\//.test(p.url()) && await p.locator(`${navSel} .nav__link[aria-label="Amis"]`).evaluate((n) => n.classList.contains('is-active')));
 
 // ============================================================================ 6. toutes les pages : sans emoji, sans débordement
@@ -260,9 +262,9 @@ await p.context().close();
 console.log('\n— 7. Sans migration_v7_design.sql : la page Amis est triée quand même');
 const q = await open({ noSharingFn: true });
 await login(q, A);
-await go(q, '#/amis', '.friend-row');
+await go(q, '#/amis', '#view .friend-row');
 await q.waitForTimeout(800);
-const order2 = await q.$$eval('.friend-row__name', (n) => n.map((x) => x.textContent));
+const order2 = await q.$$eval('#view .friend-row__name', (n) => n.map((x) => x.textContent));
 check('même ordre sans la fonction de tri (repli)', order2.join(',') === [B.pseudo, C.pseudo, D.pseudo].join(','), order2.join(','));
 check('aucune erreur JavaScript (repli)', !q.errors.length, q.errors.join(' | '));
 await q.context().close();

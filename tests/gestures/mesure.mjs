@@ -48,10 +48,24 @@ async function measure(name, site) {
   await p.waitForTimeout(2500);
   out.retour = await time(() => p.reload(), '#view .card__title');
   await p.waitForTimeout(2500);
-  // fiche : toucher une affiche → la fiche est là (titre) ; puis fin de l'animation
-  const box = await p.evaluate(() => { const r = document.querySelector('#view .card:nth-child(2) .poster').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  // fiche : toucher une affiche → la fiche est là ; (si la collection se redessinait pile pendant le toucher,
+  // le navigateur ignore ce toucher : on retouche, et on mesure depuis le dernier toucher)
+  await p.waitForLoadState('networkidle').catch(() => {});
   await p.evaluate(() => { if (window.MCMotion) window.MCMotion.log.length = 0; });
-  out.fiche = await time(() => p.touchscreen.tap(box[0], box[1]), '#view .item');
+  for (let attempt = 0; attempt < 3 && !out.fiche; attempt += 1) {
+    const box = await p.evaluate(async () => {
+      const el = document.querySelector('#view .card:nth-child(2) .poster');
+      el.scrollIntoView({ block: 'center' });
+      await new Promise((ok) => setTimeout(ok, 400));
+      const r = el.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    });
+    const t0 = Date.now();
+    await p.touchscreen.tap(box[0], box[1]);
+    if (await p.waitForSelector('#view .item', { timeout: 8000 }).then(() => true, () => false)) out.fiche = Date.now() - t0;
+    else if (process.env.DEBUG) { console.log('pas de fiche :', await p.evaluate(() => location.hash), await p.evaluate(() => document.querySelector('#view')?.innerText.slice(0, 300))); await p.screenshot({ path: `/tmp/mesure-${name}.png` }); }
+  }
+  if (!out.fiche) throw new Error(`${name} : la fiche ne s'ouvre pas`);
   await p.waitForTimeout(1500);
   out.retourCollection = await time(() => p.evaluate(() => history.back()), '#view .card__title');
   await p.waitForTimeout(1500);

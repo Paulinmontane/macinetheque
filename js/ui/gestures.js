@@ -11,23 +11,8 @@
 import { h, icon, toast } from '../utils.js';
 import { state, findItem, isInWatchlist, addToWatchlist, removeFromWatchlist } from '../store.js';
 import { recall } from '../catalog.js';
-import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, EASE_IN, frameMeter } from './motion.js';
+import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
 import { historyIndex } from './transitions.js';
-
-// Android / Chrome / ordinateur : la proposition « Installer l'appli » du navigateur est gardée pour le
-// bouton de Réglages > Appli (sans bandeau imposé en bas de l'écran)
-let installEvent = null;
-window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installEvent = event; });
-window.addEventListener('appinstalled', () => { installEvent = null; });
-export const canPromptInstall = () => !!installEvent;
-/** Ouvre la fenêtre d'installation du navigateur ; renvoie true si la personne a accepté. */
-export async function promptInstall() {
-  const event = installEvent;
-  if (!event) return false;
-  installEvent = null;
-  event.prompt();
-  try { return (await event.userChoice).outcome === 'accepted'; } catch { return false; }
-}
 
 let started = false;
 export function startGestures() {
@@ -36,26 +21,6 @@ export function startGestures() {
   watchSheets();
   document.addEventListener('click', onClick);
   if (isTouch()) startLongPress();
-}
-
-// ---------------------------------------------------------------------------
-//  Ouverture de l'appli : le logo de l'écran de démarrage s'efface en grandissant
-//  un peu, la page apparaît dessous (moins d'une demi-seconde, rien à attendre)
-// ---------------------------------------------------------------------------
-export function revealApp(splash) {
-  if (!splash) return;
-  const layer = h('div', { class: 'launch', 'aria-hidden': 'true' }, splash);
-  document.body.append(layer);
-  const done = () => layer.remove();
-  if (prefersReducedMotion()) { play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: EASE_OUT }).then(done, done); return; }
-  const logo = splash.querySelector('.brand') || splash;
-  const meter = frameMeter('ouverture');
-  Promise.all([
-    play(logo, [{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(1.12)', opacity: 0 }], { duration: 300, easing: EASE_IN }),
-    play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, delay: 120, easing: EASE_OUT }),
-  ]).then(done, done).then(() => meter.stop());
-  const view = document.getElementById('view');
-  if (view) play(view, [{ transform: 'translate3d(0,14px,0) scale(0.985)' }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: 380, delay: 60, easing: EASE_OUT }).then(() => release(view), () => release(view));
 }
 
 // ---------------------------------------------------------------------------
