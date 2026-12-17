@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v17'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v18'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -37,7 +37,7 @@ const SHELL = [
   // suggestion de notation, bannissement (V5 admin et bonus)
   'css/bonus.css', 'js/views/ratehint.js',
   // V6 : import sans doublon, suggestions v2, « Mes amis ont aimé », « Mes refus »
-  'css/reco.css', 'js/identity.js', 'js/reco/friends.js', 'js/ui/reactions.js', 'js/views/friendsloved.js', 'js/views/dismissed.js',
+  'css/reco.css', 'css/v7.css', 'js/identity.js', 'js/reco/friends.js', 'js/ui/reactions.js', 'js/views/friendsloved.js', 'js/views/dismissed.js',
   // V6 mission 2 : police Manrope hébergée sur le site (plus de Google Fonts)
   'css/fonts.css', 'fonts/manrope-latin.woff2', 'fonts/manrope-latin-ext.woff2',
   // V6 mission 3 : TMDB (thèmes, où regarder, écran « Choisis 5 films », abonnements, À propos)

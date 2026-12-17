@@ -26,17 +26,21 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
   { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'explorer', 'gouts', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
-  { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil', 'confidentialite'] },
+  { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
+  // V7 : « Moi » réunit les Réglages (tous les paramètres de l'appli, compte compris) et le Profil (ce que
+  // mes amis voient de moi), en 2 onglets. Il remplace la roue dentée et le bonhomme de l'en-tête.
+  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin'] },
 ];
-// « Compte » (mon espace : listes, badges, import, admin…) est dans l'en-tête, à côté des réglages
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
 const GROUPS = [
   { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['explorer', 'Explorer'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
   { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
+  // « compte » et « confidentialite » (anciennes adresses) ouvrent l'onglet correspondant, à la bonne section
+  { label: 'Moi', tabs: [['reglages', 'Réglages'], ['profil', 'Profil']], alias: { compte: 'reglages', confidentialite: 'profil' } },
 ];
-const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page)) || null;
+const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page) || g.alias?.[page]) || null;
 // « Mes amis ont aimé » demande les fonctions « amis » : sinon l'onglet n'apparaît pas
 const visibleTabs = (group) => group.tabs.filter(([id]) => id !== 'amis-ont-aime' || state.social);
 
@@ -101,9 +105,7 @@ function showShell() {
         createSearch(),
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
         h('button', { class: 'icon-btn topbar__refresh', type: 'button', 'aria-label': 'Actualiser', title: 'Actualiser (Ctrl+R)', onClick: () => refreshNow({ source: 'button' }) }, icon('refresh', 20)),
-        notificationBell(),
-        h('a', { class: 'icon-btn topbar__settings', href: '#/reglages', 'aria-label': 'Réglages', title: 'Réglages', dataset: { match: 'reglages' } }, icon('gear', 20)),
-        h('a', { class: 'icon-btn topbar__settings topbar__account', href: '#/compte', 'aria-label': 'Mon compte', title: 'Mon compte', dataset: { match: 'compte importer listes liste badges admin objectifs' } }, icon('user', 20)))),
+        notificationBell())),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
 }
@@ -136,14 +138,20 @@ function route({ keepScroll = false } = {}) {
   const parts = path.split('/').filter(Boolean).map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
   const page = parts[0] || '';
 
-  // page d'un groupe (Pour toi, Statistiques) : sous-onglets + zone de la page
+  // Mon profil (#/profil, #/confidentialite) est dans « Moi » ; le profil d'un ami (#/profil/<id>) et
+  // l'aperçu « comme un ami » (?apercu=) restent des pages à part, avec leur lien « retour »
+  const myProfile = (page === 'profil' && (!parts[1] || parts[1] === 'moi' || parts[1] === state.user?.id) && !/(^|&)apercu=/.test(query)) || page === 'confidentialite';
+  const navKey = myProfile ? 'mon-profil' : page;
+
+  // page d'un groupe (Pour toi, Statistiques, Moi) : sous-onglets + zone de la page
   let root = view;
-  const group = groupOf(page);
+  const group = page === 'profil' && !myProfile ? null : groupOf(page);
   if (group) {
+    const current = group.alias?.[page] || page;
     root = h('div', { class: 'subview' });
     view.replaceChildren(
-      h('nav', { class: 'segmented subnav', 'aria-label': group.label },
-        visibleTabs(group).map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === page ? 'page' : null }, label))),
+      h('nav', { class: `segmented subnav${group.label === 'Moi' ? ' subnav--two' : ''}`, 'aria-label': group.label },
+        visibleTabs(group).map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === current ? 'page' : null }, label))),
       root);
   }
 
@@ -158,7 +166,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
   else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
   else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
-  else if (page === 'reglages') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(view));
+  else if (page === 'reglages' || page === 'compte') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(root, { section: page === 'compte' ? 'compte' : new URLSearchParams(query).get('section') }));
   else if (page === 'badges') target = lazy(() => import('./views/badges.js'), (m) => m.renderBadges(view));
   else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
   else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
@@ -169,8 +177,8 @@ function route({ keepScroll = false } = {}) {
     if (state.social) { location.replace(`#/profil/${encodeURIComponent(parts[1])}`); return; }
     target = lazy(() => import('./views/friends.js'), (m) => m.renderFriend(view, parts[1]));
   } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) target = lazy(() => import('./views/profile.js'), (m) => m.renderFriendWork(view, parts[1], parts[3], parts[4]));
+  else if (myProfile) target = lazy(() => import('./views/profile.js'), (m) => m.renderMyProfile(root, { section: page === 'confidentialite' ? 'partage' : null }));
   else if (page === 'profil') target = lazy(() => import('./views/profile.js'), (m) => m.renderProfile(view, parts[1] || '', query));
-  else if (page === 'confidentialite') target = lazy(() => import('./views/privacy.js'), (m) => m.renderPrivacy(view));
   else if (page === 'objectifs') target = lazy(() => import('./views/goals.js'), (m) => m.renderGoals(view));
   else if (page === 'notifications') target = lazy(() => import('./views/notifications.js'), (m) => m.renderNotifications(view));
   else if (page === 'listes') target = lazy(() => import('./views/lists.js'), (m) => m.renderLists(view));
@@ -178,7 +186,6 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'l' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderPublicList(view, parts[1], { links: true }));
   else if (page === 'personne' && parts[1]) target = lazy(() => import('./views/person.js'), (m) => m.renderPerson(view, parts[1]));
   else if (page === 'stats') target = lazy(() => import('./views/stats.js'), (m) => { m.renderStats(root); }); // (son nettoyage n'est volontairement pas utilisé : la préparation des données continue en arrière-plan)
-  else if (page === 'compte') target = lazy(() => import('./views/account.js'), (m) => m.renderAccount(view));
   else if (page === 'recherche' && parts[1]) target = lazy(() => import('./views/results.js'), (m) => m.renderResults(view, parts.slice(1).join('/')));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {
     target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter') }));
@@ -188,8 +195,8 @@ function route({ keepScroll = false } = {}) {
   const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
   const here = location.hash;
   const finish = () => {
-    for (const node of document.querySelectorAll('.nav__link, .topbar__settings')) {
-      const active = node.dataset.match.split(' ').includes(page);
+    for (const node of document.querySelectorAll('.nav__link')) {
+      const active = node.dataset.match.split(' ').includes(navKey);
       node.classList.toggle('is-active', active);
       if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     }

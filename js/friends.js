@@ -136,17 +136,17 @@ export function compatibility(mine, theirNotes) {
 //  fil d'activité. Toutes les règles de visibilité sont vérifiées par la base
 //  (supabase/migration_v5_social.sql) : le site ne fait que les afficher.
 // ---------------------------------------------------------------------------
-/** Les 9 catégories (clé dans la base, colonne du réglage commun, icône, textes). */
+/** Les 9 catégories (clé dans la base, colonne du réglage commun, icône fine (js/utils.js), textes). */
 export const CATEGORIES = [
-  { key: 'notes', column: 'share_notes', emoji: '⭐', label: 'Mes notes', text: 'Les étoiles que je mets aux films et aux séries.' },
-  { key: 'comments', column: 'share_comments', emoji: '💬', label: 'Mes commentaires', text: 'Ce que j’écris sous mes notes (seulement si mes notes sont visibles).' },
-  { key: 'watchlist', column: 'share_watchlist', emoji: '🔖', label: 'Ma liste « à voir »', text: 'Les films et séries que je veux voir.' },
-  { key: 'stats', column: 'share_stats', emoji: '📊', label: 'Mes statistiques', text: 'Nombre de films, séries, épisodes, note moyenne et badges récents.' },
-  { key: 'progress', column: 'share_progress', emoji: '▶️', label: 'Mes séries en cours', text: 'Où j’en suis dans les séries que je regarde (ex. S03 · 7/10).' },
-  { key: 'recent', column: 'share_recent', emoji: '🕒', label: 'Mes derniers visionnages', text: 'Les derniers films vus et les séries terminées.' },
-  { key: 'goals', column: 'share_goals', emoji: '🎯', label: 'Mes objectifs', text: 'Les objectifs que j’ai rendus visibles et leur progression.' },
-  { key: 'lists', column: 'share_lists', emoji: '📋', label: 'Mes listes', text: 'Mes listes partagées par lien.' },
-  { key: 'activity', column: 'share_activity', emoji: '📰', label: 'Mon activité dans le fil', text: '« a terminé Dark », « a noté Dune 5★ »… dans le fil de mes amis.' },
+  { key: 'notes', column: 'share_notes', icon: 'star', label: 'Mes notes', text: 'Les étoiles que je mets aux films et aux séries.' },
+  { key: 'comments', column: 'share_comments', icon: 'comment', label: 'Mes commentaires', text: 'Ce que j’écris sous mes notes (seulement si mes notes sont visibles).' },
+  { key: 'watchlist', column: 'share_watchlist', icon: 'bookmark', label: 'Ma liste « à voir »', text: 'Les films et séries que je veux voir.' },
+  { key: 'stats', column: 'share_stats', icon: 'chart', label: 'Mes statistiques', text: 'Nombre de films, séries, épisodes, note moyenne et badges récents.' },
+  { key: 'progress', column: 'share_progress', icon: 'play', label: 'Mes séries en cours', text: 'Où j’en suis dans les séries que je regarde (ex. S03 · 7/10).' },
+  { key: 'recent', column: 'share_recent', icon: 'clock', label: 'Mes derniers visionnages', text: 'Les derniers films vus et les séries terminées.' },
+  { key: 'goals', column: 'share_goals', icon: 'target', label: 'Mes objectifs', text: 'Les objectifs que j’ai rendus visibles et leur progression.' },
+  { key: 'lists', column: 'share_lists', icon: 'list', label: 'Mes listes', text: 'Mes listes partagées par lien.' },
+  { key: 'activity', column: 'share_activity', icon: 'pulse', label: 'Mon activité dans le fil', text: '« a terminé Dark », « a noté Dune 5★ »… dans le fil de mes amis.' },
 ];
 export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key);
 /** Préréglages des boutons rapides. */
@@ -199,6 +199,26 @@ export async function profileView(userId, asViewer = null) {
   return check(await sb.rpc('profile_view', asViewer ? { target: userId, as_viewer: asViewer } : { target: userId }));
 }
 export const DEFAULT_VIEWER = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * V7 (tri de la page Amis) : combien de catégories (sur 9) chaque ami me laisse voir.
+ * Map(id de l'ami → nombre). Par la fonction friends_sharing (migration_v7_design.sql) ;
+ * sans elle, en lisant le profil de chaque ami (plus lent, même résultat). Gardé 60 s.
+ */
+let sharingCache = null; // { at, ids, map }
+export async function sharedWithMe(friendIds) {
+  const ids = [...friendIds].sort().join(',');
+  if (sharingCache && sharingCache.ids === ids && Date.now() - sharingCache.at < 60 * 1000) return sharingCache.map;
+  let map;
+  const { data, error } = await sb.rpc('friends_sharing');
+  if (!error && Array.isArray(data)) map = new Map(data.map((r) => [r.friend, Number(r.shared) || 0]));
+  else {
+    const pairs = await Promise.all(friendIds.map((id) => profileView(id).then((v) => [id, sharedCount(v?.shares)], () => [id, 0])));
+    map = new Map(pairs);
+  }
+  sharingCache = { at: Date.now(), ids, map };
+  return map;
+}
 
 /** Ce qu'un ami a fait d'une œuvre (vue détaillée), ou null. */
 export async function friendWork(friendId, source, id) {

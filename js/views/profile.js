@@ -8,21 +8,21 @@
 //  section absente n'est simplement pas affichée, sans message d'erreur.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, icon, toast, formatNumber, formatDate } from '../utils.js';
-import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection } from '../store.js';
+import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js';
+import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
 import { poster, itemUrl, typeLabel, emptyState } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
-import { friendsRatingsBlock } from './friends.js';
+import { friendsRatingsBlock, privacyPanel } from './friends.js';
 import { BADGES } from '../badges.js';
 import {
   profileView, friendWork, DEFAULT_VIEWER, loadFriendShares, defaultShares, friendRequest, friendAccept,
   follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS,
 } from '../friends.js';
-import { privacyBadge, chooseForFriend, sharesSummary, initialsOf, socialMigrationBanner } from './privacy.js';
+import { privacyBadge, chooseForFriend, sharesSummary, initialsOf, socialMigrationBanner, mountPrivacy } from './privacy.js';
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const sinceLabel = (iso) => (iso ? `Membre depuis ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : '');
@@ -59,6 +59,68 @@ function miniCard(href, work, line = '', badge = null) {
 const section = (title, ...content) => h('section', { class: 'panel profile__section' }, h('h2', { class: 'panel__title' }, title), ...content);
 
 // ---------------------------------------------------------------------------
+//  Onglet « Profil » de « Moi » (V7) : uniquement ce que mes amis voient de
+//  moi, et la gestion de ce que je partage (catégories dont les stats, ami par
+//  ami, classement de fin d'année). Mon profil tel qu'un ami le voit : bouton
+//  « Voir mon profil comme un ami » (#/profil?apercu=tous).
+// ---------------------------------------------------------------------------
+export function renderMyProfile(root, { section = null } = {}) {
+  if (!state.social) {
+    // base sans la migration V5 : l'ancien réglage « Amis et confidentialité » (V4), ou l'explication
+    root.replaceChildren(h('div', { class: 'me' }, state.v4 ? privacyPanel() : socialMigrationBanner()));
+    return () => {};
+  }
+  const me = state.profile || {};
+  const head = h('header', { class: 'profile__head me__head' },
+    h('div', { class: 'profile__avatar', 'aria-hidden': 'true' }, initialsOf(me.pseudo)),
+    h('div', { class: 'profile__who' },
+      h('h1', { class: 'page-title' }, me.pseudo || 'Mon profil'),
+      h('p', { class: 'page-sub' }, me.pseudo ? 'C’est ce nom que tes amis voient.' : 'Choisis d’abord ton pseudo pour que tes amis te trouvent.'),
+      ...(me.pseudo ? [privacyBadge(0)] : [h('a', { class: 'btn btn--small btn--primary', href: '#/amis' }, 'Choisir mon pseudo')])));
+
+  // ---- favoris épinglés (visibles par tous tes amis, sur ton profil)
+  const favList = h('div', { class: 'profile__favs' });
+  const paintFavs = () => favList.replaceChildren(...[['fav_film', 'Film préféré'], ['fav_serie', 'Série préférée']].map(([field, label]) => {
+    const work = state.profile?.[field];
+    return h('div', { class: 'profile__fav' },
+      h('p', { class: 'field__label profile__fav-label' }, icon('pin', 14), label),
+      work ? miniCard(itemUrl(work), work, work.year ? String(work.year) : '') : h('p', { class: 'muted' }, 'Rien d’épinglé.'),
+      h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: () => pickFavorite(field, paintFavs) }, work ? 'Changer' : 'Épingler'));
+  }));
+  paintFavs();
+  const favs = h('section', { class: 'panel', id: 'profil-favoris' },
+    h('h2', { class: 'panel__title' }, 'Mes favoris'),
+    h('p', { class: 'panel__sub privacy__note' }, 'Épinglés en haut de ton profil.'),
+    favList);
+
+  // ---- fin d'année : classement entre amis (activable ; utilisé par la page Statistiques)
+  const rankingInput = h('input', { type: 'checkbox', class: 'switch__input', id: 'pref-year-ranking', checked: state.prefs?.year_ranking === true || null });
+  rankingInput.addEventListener('change', async () => {
+    rankingInput.disabled = true;
+    try { await savePrefs({ year_ranking: rankingInput.checked }); toast(rankingInput.checked ? 'Classement de fin d’année activé' : 'Classement de fin d’année désactivé'); } catch (error) { rankingInput.checked = !rankingInput.checked; toast(error.message, 'error'); }
+    rankingInput.disabled = false;
+  });
+  const yearEnd = () => [h('section', { class: 'panel', id: 'profil-fin-annee' },
+    h('h2', { class: 'panel__title' }, 'Fin d’année'),
+    h('div', { class: 'switches' }, h('label', { class: 'switch privacy__row', for: 'pref-year-ranking' },
+      h('span', { class: 'privacy__emoji', 'aria-hidden': 'true' }, icon('trophy', 18)),
+      h('span', { class: 'privacy__text' }, h('strong', {}, 'Classement entre amis'),
+        h('span', { class: 'muted' }, 'En décembre seulement : ta place parmi tes amis qui l’ont aussi activé.')),
+      rankingInput, h('span', { class: 'switch__track', 'aria-hidden': 'true' }))))];
+
+  const sharing = h('div', { class: 'social privacy' });
+  root.replaceChildren(h('div', { class: 'me' }, head, favs, sharing));
+  const stop = mountPrivacy(sharing, { extra: yearEnd });
+  // arrivée par l'ancienne adresse #/confidentialite : directement à « Ce que tes amis voient »
+  if (section === 'partage') {
+    const go = () => { const node = document.getElementById('profil-partage'); if (node) node.scrollIntoView({ block: 'start' }); else if (Date.now() - t0 < 4000) setTimeout(go, 120); };
+    const t0 = Date.now();
+    go();
+  }
+  return stop;
+}
+
+// ---------------------------------------------------------------------------
 //  Page profil
 // ---------------------------------------------------------------------------
 /**
@@ -74,7 +136,7 @@ export function renderProfile(root, target = '', query = '') {
   const key = `${userId}|${asViewer || ''}`;
   const hash = location.hash;
 
-  const back = mine && !preview ? [] : [h('a', { class: 'back', href: preview ? '#/confidentialite' : '#/amis' }, icon('back', 18), preview ? 'Ce que mes amis voient' : 'Mes amis')];
+  const back = mine && !preview ? [] : [h('a', { class: 'back', href: preview ? '#/profil' : '#/amis' }, icon('back', 18), preview ? 'Mon profil' : 'Mes amis')];
   if (!state.social) {
     root.replaceChildren(...back, h('h1', { class: 'page-title' }, 'Profil'), socialMigrationBanner(),
       ...(mine ? [] : [h('p', {}, h('a', { class: 'btn', href: `#/ami/${userId}` }, 'Voir l’ancienne page de cet ami'))]));
@@ -86,7 +148,8 @@ export function renderProfile(root, target = '', query = '') {
 
   async function load({ fresh = false } = {}) {
     const hit = cache.get(key);
-    if (hit && !fresh && Date.now() - hit.at < CACHE_MS) return hit.view;
+    // l'aperçu « comme un ami » est toujours relu : il doit montrer les réglages de partage d'à l'instant
+    if (hit && !fresh && !asViewer && Date.now() - hit.at < CACHE_MS) return hit.view;
     const view = await profileView(userId, asViewer);
     cache.set(key, { at: Date.now(), view });
     return view;
@@ -133,13 +196,13 @@ function build(view, { mine, preview, choice, redraw }) {
     out.push(h('div', { class: 'banner profile__preview' },
       h('p', {}, h('strong', {}, preview === 'tous' ? 'Aperçu : ton profil vu par un ami' : 'Aperçu : ton profil vu par cet ami')),
       h('p', {}, CATEGORY_KEYS.some((k) => sh[k]) ? 'Voici exactement ce qu’il voit avec tes réglages actuels.' : 'Avec tes réglages actuels, il ne voit que ton pseudo.'),
-      h('a', { class: 'btn btn--small', href: '#/confidentialite' }, 'Changer mes réglages')));
+      h('a', { class: 'btn btn--small', href: '#/confidentialite' }, 'Changer ce que je partage')));
   }
 
   // ---- en-tête
   const actions = [];
   if (mine) {
-    actions.push(h('a', { class: 'btn btn--primary profile__privacy-btn', href: '#/confidentialite', 'data-testid': 'privacy-button' }, '🔒 Ce que mes amis voient'));
+    actions.push(h('a', { class: 'btn profile__privacy-btn', href: '#/confidentialite', 'data-testid': 'privacy-button' }, icon('lock', 16), 'Ce que mes amis voient'));
   } else if (view.relation === 'friend' && !preview) {
     const current = !choice ? null : (choice.shares || defaultShares());
     const edit = h('button', { class: 'btn btn--small', type: 'button' }, choice ? 'Modifier' : 'Choisir');
@@ -167,7 +230,7 @@ function build(view, { mine, preview, choice, redraw }) {
     const work = view[field];
     if (!work && !mine) return null;
     return h('div', { class: 'profile__fav' },
-      h('p', { class: 'field__label' }, `📌 ${label}`),
+      h('p', { class: 'field__label profile__fav-label' }, icon('pin', 14), label),
       work ? miniCard(workHref(view, work), work, work.year ? String(work.year) : '') : h('p', { class: 'muted' }, 'Rien d’épinglé.'),
       ...(mine ? [h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: () => pickFavorite(field, redraw) }, work ? 'Changer' : 'Épingler')] : []));
   }).filter(Boolean);
@@ -214,7 +277,7 @@ function build(view, { mine, preview, choice, redraw }) {
       h('div', { class: 'friend__tiles' },
         [[st.films, 'films'], [st.series, 'séries'], [st.episodes, 'épisodes'], [st.average != null ? formatNumber(Number(st.average), 1) : '—', 'note moyenne']]
           .map(([value, label]) => h('div', { class: 'friend__tile' }, h('strong', {}, String(value ?? 0)), h('span', {}, label)))),
-      ...(badges.length ? [h('p', { class: 'field__label social__who' }, 'Badges récents'), h('ul', { class: 'profile__badges' }, badges.map((b) => h('li', { title: b.text }, `🏅 ${b.name}`)))] : [])));
+      ...(badges.length ? [h('p', { class: 'field__label social__who' }, 'Badges récents'), h('ul', { class: 'profile__badges' }, badges.map((b) => h('li', { title: b.text }, icon('medal', 14), b.name)))] : [])));
   }
 
   // ---- objectifs (instantané calculé par le site de la personne)
@@ -237,7 +300,7 @@ function build(view, { mine, preview, choice, redraw }) {
   if (sh.lists && lists.length) {
     out.push(section(mine ? 'Mes listes partagées' : 'Ses listes', h('ul', { class: 'profile__lists' }, lists.map((l) => h('li', {},
       h('a', { class: 'profile__list', href: mine ? `#/liste/${l.id}` : `#/l/${l.token}` },
-        h('span', { class: 'profile__list-emoji', 'aria-hidden': 'true' }, l.emoji || '📋'),
+        h('span', { class: 'profile__list-emoji', 'aria-hidden': 'true' }, listIcon(l.emoji)),
         h('span', {}, h('strong', {}, l.name), h('span', { class: 'muted' }, ` · ${l.count} œuvre${l.count > 1 ? 's' : ''}`))))))));
   }
 
@@ -383,7 +446,7 @@ export function renderFriendWork(root, friendId, source, id) {
       });
       if (seasonBlocks.length) theirs.push(h('div', { class: 'friendwork__seasons' }, seasonBlocks));
     }
-    if (data.in_watchlist) theirs.push(h('p', { class: 'muted' }, '🔖 Dans sa liste à voir'));
+    if (data.in_watchlist) theirs.push(h('p', { class: 'muted icon-line' }, icon('bookmark', 14), 'Dans sa liste à voir'));
     if (!theirs.length) theirs.push(h('p', { class: 'muted' }, 'Pas de note partagée pour cette œuvre.'));
 
     // ---- moi
@@ -395,10 +458,10 @@ export function renderFriendWork(root, friendId, source, id) {
         : mineItem && (myRating || state.ratings.some((r) => r.item_id === mineItem.id)) ? [h('span', { class: 'muted' }, 'Vu, pas encore noté')]
           : [h('span', { class: 'muted' }, 'Pas encore vu')];
     const itemData = { ...it, source_id: String(it.source_id) };
-    const watchBtn = h('button', { class: 'btn btn--small', type: 'button', disabled: (mineItem && isInWatchlist(mineItem.id)) || null }, mineItem && isInWatchlist(mineItem.id) ? '🔖 Dans ta liste à voir' : 'Ajouter à ma liste à voir');
+    const watchBtn = h('button', { class: 'btn btn--small', type: 'button', disabled: (mineItem && isInWatchlist(mineItem.id)) || null }, ...(mineItem && isInWatchlist(mineItem.id) ? [icon('bookmark', 14), 'Dans ta liste à voir'] : ['Ajouter à ma liste à voir']));
     watchBtn.addEventListener('click', async () => {
       watchBtn.disabled = true;
-      try { await addToWatchlist(itemData); showSaved({ label: 'Ajouté à ta liste à voir', title: it.title, short: true }); watchBtn.textContent = '🔖 Dans ta liste à voir'; } catch (error) { toast(error.message, 'error'); watchBtn.disabled = false; }
+      try { await addToWatchlist(itemData); showSaved({ label: 'Ajouté à ta liste à voir', title: it.title, short: true }); watchBtn.replaceChildren(icon('bookmark', 14), 'Dans ta liste à voir'); } catch (error) { toast(error.message, 'error'); watchBtn.disabled = false; }
     });
     const rateBtn = h('button', { class: 'btn btn--primary btn--small', type: 'button' }, myRating?.rating ? 'Modifier ma note' : 'Je l’ai vu → noter');
     rateBtn.addEventListener('click', () => openQuickRate(itemData, { onSaved: () => { if (alive) draw(); } }));

@@ -211,7 +211,7 @@ async function syncProgress({ silent = false } = {}) {
     const title = goalTitle(goal);
     const detail = status.streak > 1 ? streakText(goal.period, status.streak) : status.label;
     if (!silent) celebrateGoal({ title, detail });
-    sb.rpc('notify_goal', { goal: goal.id, period: key, title: 'Objectif atteint 🎯', body: `${title} (${status.label})`, seen: !silent })
+    sb.rpc('notify_goal', { goal: goal.id, period: key, title: 'Objectif atteint', body: `${title} (${status.label})`, seen: !silent })
       .then(({ error }) => { if (error) console.warn('[Objectifs] notification :', error.message); }, () => {});
     if (goal.visible) publishActivity('goal', null, { detail: `${title} (${status.label})`.slice(0, 300) });
   }

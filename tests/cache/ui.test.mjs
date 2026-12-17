@@ -161,7 +161,8 @@ if (want(1)) {
   await login(q, u);
   await q.waitForSelector('#view .card__title');
   await waitCopy(q, u.id, (c) => c?.format === 1);
-  await q.click('.topbar__account');
+  await q.evaluate(() => { location.hash = '#/compte'; }); // V7 : le compte est dans « Moi » → Réglages
+  await q.waitForSelector('#reglages-compte');
   await q.locator('button', { hasText: /Se déconnecter/ }).first().click();
   await q.waitForSelector('#auth-email', { timeout: 10000 });
   await q.waitForTimeout(800);

@@ -69,7 +69,58 @@ const ICONS = {
   calendar: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',
   download: 'M12 3v12M7.5 10.5L12 15l4.5-4.5M5 15v5h14v-5',
   'thumb-down': 'M8 14V4h9.5a2 2 0 0 1 2 1.6l1.2 6a2 2 0 0 1-2 2.4H14l.7 3.6a2 2 0 0 1-3.6 1.5zM8 14H4V4h4',
+  // ---- V7 : icônes fines qui remplacent tous les emojis du site
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
+  lock: 'M6 11h12v9.5H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  list: 'M9.5 6H20M9.5 12H20M9.5 18H20M4.6 6h.8M4.6 12h.8M4.6 18h.8',
+  play: 'M8 5.5v13l10.5-6.5z',
+  target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM11.6 12h.8',
+  pulse: 'M3 12h4l2.5-6 5 12 2.5-6h4',
+  heart: 'M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.8C19.5 15.4 12 20 12 20z',
+  flame: 'M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.4-5.3 3.6-8.3.5 2 1.5 3 2.6 3.6.3-2.8 1.5-5 3.3-6.6.2 3.6 3.5 5.5 3.5 10.5 0 4-2.7 7-6.5 7z',
+  laugh: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 13.5c.9 2 2.3 3 4 3s3.1-1 4-3zM8.6 9.5h.8M14.6 9.5h.8',
+  wow: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 17.2a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM8.6 9.5h.8M14.6 9.5h.8',
+  clap: 'M8 10.5V20H4v-9.5zM8 10.5l3.4-6.3a1.8 1.8 0 0 1 3.3 1.2L14 9.5h5a2 2 0 0 1 2 2.3l-1.2 6.2A2.6 2.6 0 0 1 17.2 20H8',
+  popcorn: 'M6 10.5h12L16.4 21H7.6zM10 10.5l.5 10.5M14 10.5l-.5 10.5M7 10.5A2.4 2.4 0 0 1 8.4 6a3 3 0 0 1 5.4-1.6 2.6 2.6 0 0 1 3.9 2.3 2 2 0 0 1-.7 3.8',
+  film: 'M4 4h16v16H4zM8 4v16M16 4v16M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4',
+  ghost: 'M5 20V10a7 7 0 0 1 14 0v10l-2.3-1.7L14.3 20 12 18.3 9.7 20l-2.4-1.7zM9.1 10.5h.8M14.1 10.5h.8',
+  rocket: 'M12 3c3.5 2 5 5.5 5 9.5L15 16H9l-2-3.5C7 8.5 8.5 5 12 3zM9 16l-2.5 3.5L10 19M15 16l2.5 3.5L14 19M11.6 10h.8',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.5 5.5 3.5 9s-1.1 6.5-3.5 9c-2.4-2.5-3.5-5.5-3.5-9s1.1-6.5 3.5-9z',
+  masks: 'M4 4.5h10V10a5 5 0 0 1-10 0zM7 8h.8M10.2 8h.8M7 11.5c1.1.9 2.9.9 4 0M14 8.5h6v5a5 5 0 0 1-7.6 4.3',
+  tv: 'M3 7h18v12.5H3zM8 3l4 4 4-4',
+  sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+  pin: 'M12 21v-6M8 3.5h8l-1 6 3 3v2.5H6v-2.5l3-3z',
+  medal: 'M12 15.5a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM8.6 14l-1.6 7 5-2.5 5 2.5-1.6-7',
+  trophy: 'M8 4h8v5.5a4 4 0 0 1-8 0zM8 6H4.5a3.5 3.5 0 0 0 3.8 4.2M16 6h3.5a3.5 3.5 0 0 1-3.8 4.2M12 13.5V17M8.5 20.5h7M10 17h4v3.5h-4z',
+  more: 'M5 12a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0M10.8 12a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0M16.6 12a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0',
+  logout: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10',
+  key: 'M7.5 16a4 4 0 1 1 3.7-5.5H21v3h-2v2.5h-3v-2.5h-4.8A4 4 0 0 1 7.5 16zM6.6 12h.8',
+  palette: 'M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.9-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3zM7.1 12h.8M8.6 7.5h.8M14.1 7h.8',
+  data: 'M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M11.6 7.5h.8',
+  warning: 'M12 4l9 16H3zM12 10v4M11.6 17h.8',
+  ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
+  bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5zM10 20.5a2.2 2.2 0 0 0 4 0',
+  mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+  upload: 'M12 15V3M7.5 7.5L12 3l4.5 4.5M5 15v5h14v-5',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  shield: 'M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z',
 };
+
+/**
+ * Icônes des anciens emojis (V7) : les réactions du fil et les icônes de listes
+ * restent enregistrées telles quelles dans la base, mais s'affichent en icône fine.
+ */
+export const EMOJI_ICONS = {
+  '❤️': 'heart', '❤': 'heart', '🔥': 'flame', '😂': 'laugh', '😮': 'wow', '👏': 'clap', '🍿': 'popcorn',
+  '🎬': 'film', '⭐': 'star', '👻': 'ghost', '🚀': 'rocket', '🌍': 'globe', '🎭': 'masks', '📺': 'tv', '📋': 'list',
+};
+/** Icône d'une liste : clé d'icône (V7), ancien emoji converti, sinon l'icône « liste ». */
+export function listIcon(value, size = 18) {
+  const key = ICONS[value] ? value : EMOJI_ICONS[value] || 'list';
+  return icon(key, size);
+}
+export const hasIcon = (name) => !!ICONS[name];
 export function icon(name, size = 20) {
   return svg('svg', {
     viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor',

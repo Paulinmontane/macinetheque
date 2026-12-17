@@ -1,15 +1,20 @@
 // ============================================================================
-//  Page « Réglages » : apparence (thèmes de couleurs, couleur personnalisée,
-//  mode sombre / clair / automatique). Tout change en direct, sans recharger.
+//  Onglet « Réglages » de « Moi » (V7) : TOUS les paramètres de l'appli, dans
+//  des blocs bien séparés (Mon espace, Apparence, Notifications, Objectif,
+//  Statistiques, Actualisation, Abonnements, Compte, Mes données, À propos).
+//  Ce que les amis voient de moi est dans l'autre onglet, « Profil ».
+//
+//  Apparence : thèmes (bandeau qu'on fait défiler), couleur personnalisée,
+//  mode sombre / clair / automatique. Tout change en direct, sans recharger.
 //  Le thème est gardé dans ce navigateur et, si la migration V3 est en place,
 //  dans Supabase pour le retrouver sur tous les appareils.
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
-import { state, saveSettings } from '../store.js';
-import { pageHeader } from '../ui/cards.js';
+import { state, saveSettings, savePrefs } from '../store.js';
 import { logo } from '../ui/logo.js';
-import { privacyPanel } from './friends.js';
 import { goalSection, autoRefreshSection } from './extras-settings.js';
+import { accountPanels, spaceLinks } from './account.js';
+import { dataSection } from './data.js';
 import { notifySettingsSection } from './notify-settings.js';
 import { subscriptionsSection, aboutSection } from './watch-settings.js';
 
@@ -37,7 +42,7 @@ export function chooseTheme(patch) {
 
 /** Mini-carte d'aperçu (logo, étoiles, bouton) dessinée avec la palette d'un thème. */
 function preview(theme) {
-  const p = window.MCTheme.palette(window.MCTheme.normalize(theme), window.MCTheme.resolvedMode());
+  const p = window.MCTheme.palette(window.MCTheme.normalize({ ...theme, v: 7 }), window.MCTheme.resolvedMode());
   const style = Object.fromEntries(Object.entries(p).map(([k, v]) => [`--${k}`, v]));
   const star = (on) => h('span', { class: `swatch__star${on ? ' is-on' : ''}` },
     (() => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', STAR); s.append(path); return s; })());
@@ -49,7 +54,26 @@ function preview(theme) {
   return card;
 }
 
-export function renderSettings(root) {
+/**
+ * Bloc « Statistiques » (V7) : le bilan « Ton année ciné » est une option à activer (désactivé par
+ * défaut, demandé par Paulin). Il est gardé dans prefs.year_recap (table user_settings, sans migration).
+ */
+function statsSection() {
+  const input = h('input', { type: 'checkbox', class: 'switch__input', id: 'pref-year-recap', checked: state.prefs?.year_recap === true || null });
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try { await savePrefs({ year_recap: input.checked }); toast(input.checked ? 'Bilan de l’année activé' : 'Bilan de l’année désactivé'); } catch (error) { input.checked = !input.checked; toast(error.message, 'error'); }
+    input.disabled = false;
+  });
+  return h('section', { class: 'panel' },
+    h('h2', { class: 'panel__title' }, 'Statistiques'),
+    h('div', { class: 'switches' }, h('label', { class: 'switch privacy__row', for: 'pref-year-recap' },
+      h('span', { class: 'privacy__text' }, h('strong', {}, 'Ton année ciné'),
+        h('span', { class: 'muted' }, 'Un bilan complet de ton année (films vus, genre préféré, heures passées…), proposé en fin d’année.')),
+      input, h('span', { class: 'switch__track', 'aria-hidden': 'true' }))));
+}
+
+export function renderSettings(root, { section = null } = {}) {
   const T = window.MCTheme;
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Thème de couleurs' });
   const custom = h('input', { type: 'color', class: 'color-input', 'aria-label': 'Choisir une couleur personnalisée' });
@@ -68,7 +92,7 @@ export function renderSettings(root) {
   /** Met à jour la carte personnalisée sans la reconstruire. */
   function syncCustom() {
     const theme = T.get();
-    const p = T.palette(T.normalize({ preset: 'custom', accent: theme.accent }), T.resolvedMode());
+    const p = T.palette(T.normalize({ preset: 'custom', accent: theme.accent, v: 7 }), T.resolvedMode());
     Object.entries(p).forEach(([k, v]) => customPreview.style.setProperty(`--${k}`, v));
     customCheck.hidden = theme.preset !== 'custom';
     if (document.activeElement !== custom && custom.value !== theme.accent.toLowerCase()) custom.value = theme.accent.toLowerCase();
@@ -122,30 +146,47 @@ export function renderSettings(root) {
     if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) liveColor(value);
   });
 
-  const reset = h('button', { class: 'btn', type: 'button', onClick: () => { chooseTheme(T.DEFAULT); syncChecks(); syncCustom(); toast('Thème Bleu givré rétabli'); } }, icon('refresh', 16), 'Réinitialiser');
+  const reset = h('button', { class: 'btn btn--small', type: 'button', onClick: () => { chooseTheme({ ...T.DEFAULT, mode: T.get().mode }); syncChecks(); syncCustom(); toast('Noir et blanc rétabli'); } }, icon('refresh', 16), 'Revenir au Noir et blanc');
 
-  root.replaceChildren(
-    pageHeader('Réglages'),
-    h('section', { class: 'panel' },
+  // ---- blocs de la page (une ancre par bloc : #/reglages?section=notifications, #/compte → « compte »)
+  const block = (id, ...nodes) => h('div', { class: 'settings__block', id: `reglages-${id}` }, ...nodes);
+  const blocks = [
+    ['espace', 'Mon espace', block('espace', h('section', { class: 'panel panel--list' },
+      h('h2', { class: 'panel__title' }, 'Mon espace'),
+      h('div', { class: 'rowlinks' }, spaceLinks())))],
+    ['apparence', 'Apparence', block('apparence', h('section', { class: 'panel' },
       h('h2', { class: 'panel__title' }, 'Apparence'),
-      h('p', { class: 'panel__sub' }, 'Touche un thème : le site change tout de suite. Ton choix est gardé sur tous tes appareils.'),
-      h('h3', { class: 'field__label settings__label' }, 'Thème'),
-      swatches,
-      h('h3', { class: 'field__label settings__label' }, 'Couleur personnalisée'),
-      h('div', { class: 'settings__custom' }, customCard, h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Code (facultatif)'), hex)),
       h('h3', { class: 'field__label settings__label' }, 'Mode'),
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Mode d’affichage' }, modes),
       h('p', { class: 'muted settings__hint' }, 'Automatique : suit le réglage clair / sombre de ton téléphone ou de ton ordinateur.'),
+      h('h3', { class: 'field__label settings__label' }, 'Thème'),
+      h('p', { class: 'muted settings__hint' }, 'Fais défiler pour voir les autres thèmes. Ton choix est gardé sur tous tes appareils.'),
+      h('div', { class: 'swatches-band' }, swatches, customCard),
+      h('div', { class: 'settings__custom' }, h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Couleur personnalisée (code, facultatif)'), hex)),
       h('div', { class: 'settings__actions' }, reset)),
     ...(state.v3 ? [] : [h('div', { class: 'banner' },
       h('p', {}, h('strong', {}, 'Thème gardé sur cet appareil seulement.')),
-      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))]),
-    privacyPanel(), // « Amis et confidentialité » (V4)
-    goalSection(), // « Objectif de l'année » (V4)
-    notifySettingsSection(), // « Notifications » (V5 : par type, heures calmes, résumé ; repli V4 sans migration)
-    autoRefreshSection(), // « Actualisation automatique » (V5)
-    ...[subscriptionsSection()].filter(Boolean), // « Mes abonnements » (V6 : seulement avec une clé TMDB)
-    aboutSection()); // « À propos et sources » (V6 : mentions TMDB / JustWatch)
+      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))]))],
+    ['notifications', 'Notifications', block('notifications', notifySettingsSection())], // V5 : par type, heures calmes, résumé ; repli V4 sans migration
+    ['objectif', 'Objectif', block('objectif', goalSection())], // « Objectif de l'année » (V4)
+    ['statistiques', 'Statistiques', block('statistiques', statsSection())], // V7 : bilan de l'année (à activer)
+    ['actualisation', 'Actualisation', block('actualisation', autoRefreshSection())], // V5
+    ...[subscriptionsSection()].filter(Boolean).map((node) => ['abonnements', 'Abonnements', block('abonnements', node)]), // V6 : seulement avec une clé TMDB
+    ['compte', 'Compte', block('compte', ...accountPanels())],
+    ['donnees', 'Mes données', block('donnees', dataSection())], // exports, réimport, sauvegardes, suppression du compte (js/views/data.js)
+    ['apropos', 'À propos', block('apropos', aboutSection())], // V6 : mentions TMDB / JustWatch
+  ];
+
+  // sommaire : une rangée de raccourcis qu'on fait défiler (téléphone), pour ne pas parcourir toute la page
+  const index = h('nav', { class: 'settings__index', 'aria-label': 'Sections des réglages' },
+    blocks.map(([id, label]) => h('a', { class: 'chipbtn', href: `#/reglages?section=${id}`, onClick: (event) => {
+      event.preventDefault();
+      document.getElementById(`reglages-${id}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    } }, label)));
+
+  root.replaceChildren(h('div', { class: 'settings' }, index, blocks.map(([, , node]) => node)));
+  // arrivée par #/compte ou #/reglages?section=… : on va directement au bon bloc
+  if (section) requestAnimationFrame(() => document.getElementById(`reglages-${section}`)?.scrollIntoView({ block: 'start' }));
   paint();
   return () => {};
 }

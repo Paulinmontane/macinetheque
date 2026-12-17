@@ -1,16 +1,18 @@
 // ============================================================================
-//  Page « Compte » : email, déconnexion, changement de mot de passe,
-//  export de ses données.
+//  Compte (V7 : dans l'onglet Réglages) : email, déconnexion, changement de
+//  mot de passe, liens « Mon espace ».
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, collection } from '../store.js';
-import { pageHeader } from '../ui/cards.js';
 import { authMessage } from './auth.js';
 import { passwordField, linkConfirmation, NEW_PASSWORD_MIN } from '../ui/password.js';
-import { dataSection } from './data.js';
 
-export function renderAccount(root) {
+/**
+ * Partie « Compte » de l'onglet Réglages (V7) : adresse, déconnexion,
+ * changement de mot de passe. Renvoie un tableau de blocs (jamais de null).
+ */
+export function accountPanels() {
   const count = collection().length;
 
   // ---- changement de mot de passe : l'ancien est redemandé (Supabase le vérifie),
@@ -43,20 +45,22 @@ export function renderAccount(root) {
     // l'écran de connexion s'affiche via onAuthStateChange (app.js)
   });
 
-  root.replaceChildren(
-    pageHeader('Compte'),
-    h('div', { class: 'account__links' },
-      // « mon espace » : toutes les pages qui ne sont pas dans la barre de navigation
-      ...[...(state.social ? [['#/profil', 'user', 'Mon profil'], ['#/confidentialite', 'friends', 'Ce que mes amis voient'], ['#/objectifs', 'check', 'Objectifs et défis']] : []),
-        ['#/listes', 'grid', 'Mes listes'], ['#/badges', 'sparkles', state.social ? 'Badges' : 'Badges et objectif'],
-        ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'], ['#/reglages', 'gear', 'Réglages'],
-        ...(state.isAdmin ? [['admin.html', 'chart', 'Administration']] : [])]
-        .map(([href, name, label]) => h('a', { class: 'btn account__settings', href }, icon(name, 18), label))),
+  return [
     h('section', { class: 'panel' },
-      h('h2', { class: 'panel__title' }, 'Connecté en tant que'),
+      h('h2', { class: 'panel__title' }, 'Compte'),
+      h('p', { class: 'field__label' }, 'Connecté en tant que'),
       h('p', { class: 'account__email' }, state.user?.email || ''),
       h('p', { class: 'muted' }, `${count} œuvre${count > 1 ? 's' : ''} dans ta collection · ${state.watchlist.size} à voir. Tes données sont privées : toi seul peux les voir.`),
       logout),
     h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Mot de passe'), form),
-    dataSection()); // « Mes données » : exports, réimport, sauvegardes, suppression du compte (js/views/data.js)
+  ];
+}
+
+/** « Mon espace » : les pages qui ne sont pas dans la barre de navigation (lignes cliquables). */
+export function spaceLinks() {
+  return [...(state.social ? [['#/objectifs', 'target', 'Objectifs et défis']] : []),
+    ['#/listes', 'list', 'Mes listes'], ['#/badges', 'medal', state.social ? 'Badges' : 'Badges et objectif'],
+    ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'],
+    ...(state.isAdmin ? [['admin.html', 'chart', 'Administration']] : [])]
+    .map(([href, name, label]) => h('a', { class: 'rowlink', href }, h('span', { class: 'rowlink__icon' }, icon(name, 18)), h('span', { class: 'rowlink__label' }, label), icon('chevron', 16)));
 }

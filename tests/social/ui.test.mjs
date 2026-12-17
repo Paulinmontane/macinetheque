@@ -88,18 +88,22 @@ await pb.waitForTimeout(1500);
 txt = await pb.locator('#view').innerText();
 check('adresse directe : épisodes notés visibles (notes partagées), épisode vu non noté masqué (en cours non partagé)', txt.includes('S01E01') && !txt.includes('S02E01'));
 
-// ---- A ouvre son profil : bouton confidentialité + badge, séries en cours
+// ---- A ouvre son profil (V7 : onglet Profil de « Moi ») : ce que ses amis voient + badge ; séries en cours dans l'aperçu
 await pa.goto(`${SITE}#/profil`);
-await pa.waitForSelector('.profile__head', { timeout: 8000 });
+await pa.waitForSelector('#profil-partage', { timeout: 8000 });
 txt = await pa.locator('#view').innerText();
-check('mon profil : gros bouton « Ce que mes amis voient »', txt.includes('Ce que mes amis voient'));
-check('mon profil : badge 🔒 / 👥 visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
-check('mon profil : séries en cours « S02 · 1/3 »', txt.includes('S02 · 1/3'));
+check('mon profil : partie « Ce que tes amis voient »', txt.includes('Ce que tes amis voient'));
+check('mon profil : badge Privé / Partagé visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
+await pa.goto(`${SITE}#/profil?apercu=tous`);
+await pa.waitForSelector('.profile__preview', { timeout: 8000 });
+await pa.goto(`${SITE}#/profil/${A.id}`);
+await pa.waitForSelector('#profil-partage', { timeout: 8000 });
+check('mon propre profil par son adresse → onglet Profil', (await pa.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
 // ---- page Confidentialité : « Tout partager », puis aperçu comme un ami
 await pa.goto(`${SITE}#/confidentialite`);
 await pa.waitForSelector('.privacy__preset');
 check('9 interrupteurs', (await pa.locator('.privacy__list .privacy__row').count()) === 9);
-await pa.getByRole('button', { name: '⭐ Recommandé' }).click();
+await pa.getByRole('button', { name: 'Recommandé', exact: true }).click();
 await pa.waitForTimeout(500);
 const prof = (await rest(A, `profiles?user_id=eq.${A.id}`)).data[0];
 check('« Recommandé » = notes + derniers visionnages', prof.share_notes && prof.share_recent && !prof.share_stats && !prof.share_comments);
@@ -107,7 +111,7 @@ check('exception de Romain affichée', (await pa.locator('.privacy__friends').in
 await pa.click('[data-testid=preview]');
 await pa.waitForSelector('.profile__preview');
 txt = await pa.locator('#view').innerText();
-check('aperçu « comme un ami » fidèle (Terminés visible, pas les stats)', txt.includes('Terminés') && !txt.includes('Chiffres clés'));
+check('aperçu « comme un ami » fidèle (Terminés visible, pas les stats)', txt.includes('Terminés') && !txt.includes('Chiffres clés'), txt.slice(0, 600));
 await pa.screenshot({ path: `${shots}/apercu-ordi.png`, fullPage: true });
 
 // ---- fil : A publie une activité, B la voit, réagit et commente

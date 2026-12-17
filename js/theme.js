@@ -1,5 +1,5 @@
 // ============================================================================
-//  Thèmes de couleurs (« Bleu givré » par défaut) — script classique, chargé
+//  Thèmes de couleurs (« Noir et blanc » par défaut depuis la V7) — script classique, chargé
 //  dans le <head> AVANT l'affichage de la page : la bonne couleur est posée
 //  dès le premier dessin, sans flash de l'ancienne.
 //
@@ -20,7 +20,10 @@
   var STORAGE_KEY = 'macinetheque:theme';
 
   // ---- thèmes prédéfinis -----------------------------------------------------
+  // V7 : « Noir et blanc » (aucune couleur d'accent : noir, blanc, gris) est
+  // le thème par défaut ; les anciennes apparences restent au choix.
   var PRESETS = [
+    { id: 'sobre', name: 'Noir et blanc', accent: '#F4F4F5' },
     { id: 'givre', name: 'Bleu givré', accent: '#9ABAE6' },
     { id: 'acier', name: 'Bleu acier', accent: '#84AFE9' },
     { id: 'argent-bleute', name: 'Argent bleuté', accent: '#AFC4E3' },
@@ -32,7 +35,7 @@
     { id: 'sauge', name: 'Vert sauge', accent: '#6FBF8E' },
     { id: 'violet', name: 'Violet nuit', accent: '#9B7BF0' },
   ];
-  var DEFAULT = { preset: 'givre', accent: '#9ABAE6', mode: 'dark' };
+  var DEFAULT = { preset: 'sobre', accent: '#F4F4F5', mode: 'auto', v: 7 }; // « auto » : suit le réglage clair / sombre du téléphone
 
   // Palette sombre exacte du « Bleu givré » (les autres sont calculées)
   var GIVRE_DARK = {
@@ -40,6 +43,23 @@
     text: '#E8EEF6', muted: '#8B97A8', accent: '#9ABAE6', 'accent-strong': '#B3CBEE',
     'accent-press': '#84A6D6', 'accent-ink': '#0D1015', 'star-empty': '#2E3642',
     success: '#7FC8A9', danger: '#E07A7A',
+  };
+
+  // Palettes exactes du « Noir et blanc » (V7) : uniquement des gris neutres.
+  // Seul « danger » (supprimer, erreur) garde un rouge très discret pour rester reconnaissable.
+  var SOBRE = {
+    dark: {
+      bg: '#0A0A0B', surface: '#141416', 'surface-2': '#1C1C1F', line: '#27272A', 'line-strong': '#3A3A3F',
+      'star-empty': '#333338', text: '#F4F4F5', muted: '#A1A1A7', faint: '#8F8F93',
+      accent: '#F4F4F5', 'accent-text': '#F4F4F5', 'accent-strong': '#FFFFFF', 'accent-press': '#D4D4D8', 'accent-ink': '#0A0A0B',
+      success: '#D4D4D8', warning: '#C4C4C9', danger: '#E07A76',
+    },
+    light: {
+      bg: '#F4F4F5', surface: '#FFFFFF', 'surface-2': '#EBEBED', line: '#DEDEE1', 'line-strong': '#C6C6CB',
+      'star-empty': '#D4D4D8', text: '#111113', muted: '#55555B', faint: '#606066',
+      accent: '#111113', 'accent-text': '#111113', 'accent-strong': '#2A2A2E', 'accent-press': '#3A3A3F', 'accent-ink': '#FFFFFF',
+      success: '#404044', warning: '#505054', danger: '#B23A43',
+    },
   };
 
   // ---- petites fonctions de couleur -----------------------------------------
@@ -106,6 +126,7 @@
 
   /** Toutes les variables CSS d'un thème dans un mode ('dark' ou 'light'). */
   function palette(theme, mode) {
+    if (theme && theme.preset === 'sobre') return sobrePalette(mode);
     var preset = presetOf(theme) || {};
     var accent = accentOf(theme);
     var hs = rgbToHsl(hexToRgb(accent));
@@ -187,15 +208,47 @@
     return p;
   }
 
+  /** Palette « Noir et blanc » : valeurs fixes + transparences calculées. */
+  function sobrePalette(mode) {
+    var base = SOBRE[mode === 'light' ? 'light' : 'dark'];
+    var p = {};
+    Object.keys(base).forEach(function (k) { p[k] = base[k]; });
+    if (mode === 'light') {
+      p.overlay = rgba(p.bg, 0.8);
+      p['overlay-strong'] = rgba(p.surface, 0.94);
+      p.scrim = rgba('#E4E4E7', 0.78);
+      p.shimmer = 'rgba(0, 0, 0, 0.04)';
+      p['shadow-color'] = 'rgba(0, 0, 0, 0.12)';
+      p.scheme = 'light';
+    } else {
+      p.overlay = rgba(p.bg, 0.78);
+      p['overlay-strong'] = rgba(p.bg, 0.9);
+      p.scrim = rgba('#000000', 0.72);
+      p.shimmer = 'rgba(255, 255, 255, 0.05)';
+      p['shadow-color'] = 'rgba(0, 0, 0, 0.5)';
+      p.scheme = 'dark';
+    }
+    p['accent-soft'] = rgba(p.accent, mode === 'light' ? 0.07 : 0.09);
+    p['accent-line'] = rgba(p.accent, mode === 'light' ? 0.35 : 0.4);
+    p.logo = p.text;
+    p.title = p.text;
+    return p;
+  }
+
   // ---- lecture / application ----------------------------------------------
   function normalize(theme) {
     theme = theme && typeof theme === 'object' ? theme : {};
+    // Passage à la V7 (une seule fois) : un thème enregistré avant la V7 (sans « v: 7 »)
+    // devient « Noir et blanc », en gardant le mode (sombre / clair / automatique).
+    // Les anciennes apparences restent ensuite au choix dans Réglages.
+    if (!(Number(theme.v) >= 7)) theme = { preset: 'sobre', mode: theme.mode, v: 7 };
     // couleur personnalisée invalide (valeur abîmée dans le navigateur ou dans Supabase) → Bleu givré
     var validCustom = theme.preset === 'custom' && !!hexToRgb(theme.accent);
     var out = {
       preset: validCustom || presetOf(theme) ? theme.preset : DEFAULT.preset,
       accent: hexToRgb(theme.accent) ? rgbToHex(hexToRgb(theme.accent)) : DEFAULT.accent,
       mode: theme.mode === 'light' || theme.mode === 'auto' ? theme.mode : 'dark',
+      v: 7,
     };
     if (out.preset !== 'custom') out.accent = accentOf(out);
     return out;
