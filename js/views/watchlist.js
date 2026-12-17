@@ -79,9 +79,11 @@ export function renderWatchlist(root) {
     remove.addEventListener('click', async () => {
       remove.disabled = true;
       try {
+        const copy = { ...item };
         await removeFromWatchlist(item.id);
-        toast('Retiré de ta liste à voir');
         renderWatchlist(root);
+        // V7 : « Annuler » pendant quelques secondes (comme en glissant la carte)
+        undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy); renderWatchlist(root); });
       } catch (error) {
         toast(`Impossible de retirer : ${error.message}`, 'error');
         remove.disabled = false;

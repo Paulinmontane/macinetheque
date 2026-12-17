@@ -549,6 +549,8 @@ function onPullMove(event) {
   const dy = t.clientY - pull.y0;
   pull.moves.add(t.clientX, t.clientY);
   if (!pull.active) {
+    // doigt qui descend tout en haut de la fiche : pas de rebond de Safari pendant qu'on décide
+    if (dy >= 2 && Math.abs(dx) < dy && event.cancelable) event.preventDefault();
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
     if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { pull.layer?.classList.remove('is-warm'); pull = null; return; }
     startPull();

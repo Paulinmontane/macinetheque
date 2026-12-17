@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v19'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v20'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -46,6 +46,8 @@ const SHELL = [
   'js/reco/bonus.js', 'js/views/explorer.js', 'js/views/tastemap.js', 'js/views/duo.js',
   // après la V6 : copie des données sur l'appareil (ouverture instantanée)
   'js/localdata.js',
+  // V7 mission 2 : gestes et transitions « façon iPhone », Réglages > Appli
+  'css/gestures.css', 'js/ui/motion.js', 'js/ui/transitions.js', 'js/ui/gestures.js', 'js/ui/swipe.js', 'js/views/install.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

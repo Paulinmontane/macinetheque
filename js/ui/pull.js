@@ -56,6 +56,8 @@ export function startPullToRefresh() {
     const dx = event.touches[0].clientX - startX;
     const dy = event.touches[0].clientY - startY;
     if (!pulling) {
+      // V7 : doigt qui descend tout en haut : pas de rebond du navigateur pendant qu'on décide
+      if (dy >= 2 && Math.abs(dx) < dy && event.cancelable) event.preventDefault();
       // on décide au premier vrai mouvement : vers le bas et surtout vertical
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
       if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { tracking = false; return; }

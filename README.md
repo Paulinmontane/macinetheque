@@ -196,10 +196,10 @@ Les comptes sont alors créés sans email de confirmation. En contrepartie, le �
 ## Étape 7 — Installer le site sur l'écran d'accueil de l'iPhone
 
 1. Sur l'iPhone, ouvre **Safari** et va sur `https://<ton-pseudo>.github.io/macinetheque/`.
-2. Touche le bouton **Partager** (le carré avec une flèche vers le haut).
+2. Touche le bouton **Partager** (le carré avec une flèche vers le haut ; sur iOS 26, il peut être dans le menu **•••**).
 3. Fais défiler et touche **Sur l'écran d'accueil**.
-4. Touche **Ajouter**.
-5. L'icône **MaCinéthèque** (une petite caméra ambre) apparaît sur l'écran d'accueil. Ouvre le site depuis cette icône : il s'affiche en plein écran, comme une application, avec la barre de navigation en bas.
+4. Laisse **Ouvrir comme app web** activé, puis touche **Ajouter**.
+5. L'icône **MaCinéthèque** (une petite caméra) apparaît sur l'écran d'accueil. Ouvre le site depuis cette icône : il s'affiche en plein écran, comme une application (écran de démarrage, barre de navigation en bas, retour en glissant depuis le bord gauche). Ces étapes sont aussi dans **Moi → Réglages → Appli et animations**.
 6. Connecte-toi une fois : tu restes connecté ensuite.
 
 *Sur Android (Chrome) : menu ⋮ → **Ajouter à l'écran d'accueil** / **Installer l'application**. Sur ordinateur (Chrome, Edge) : icône d'installation dans la barre d'adresse.*
@@ -453,6 +453,20 @@ Le site passe en **noir, blanc et gris**, sans aucune couleur d'accent, et **san
 
 Pour le tri de la page Amis, colle [`supabase/migration_v7_design.sql`](supabase/migration_v7_design.sql) (Supabase → **SQL Editor** → **New query** → coller → **Run**). Il n'ajoute qu'une petite fonction et ne touche à aucune donnée ; relançable sans danger. **Sans lui, le tri marche quand même**, un peu plus lentement (le site lit le profil de chaque ami).
 
+### 7.3 Gestes et transitions « façon iPhone » (rien à coller)
+Le site se manie maintenant comme une appli de l'iPhone, avec des animations fluides (60 images par seconde) :
+- **Pages qui glissent** : une page ouverte « par-dessus » (une catégorie des Réglages, une liste…) arrive de la droite ; **‹ Retour** la renvoie à droite. Changer d'onglet : un fondu très court.
+- **L'affiche qui s'agrandit** : touche une affiche, elle grandit jusqu'à devenir la fiche ; au retour, elle retourne se ranger dans sa carte. La fiche se prépare dès que ton doigt touche l'affiche (elle s'ouvre déjà remplie).
+- **Retour en glissant depuis le bord gauche** de l'écran (appli installée sur l'écran d'accueil ; dans Safari, c'est le geste de Safari) : la page d'avant apparaît dessous et suit ton doigt.
+- **Fiche tirée vers le bas** (tout en haut de la fiche) : elle se referme, l'affiche retourne dans sa carte.
+- **Appui long sur une affiche** : un menu rapide flouté (ouvrir la fiche, noter, ajouter à / retirer de À voir, partager avec le menu de partage du téléphone).
+- **Glisser une carte** (Pour toi, À voir) : **vers la gauche = retirer** (« Pas intéressé », ou retirer de À voir), **vers la droite = À voir**. Un bandeau **Annuler** apparaît quelques secondes.
+- **Glisser le doigt sur les étoiles** pour choisir la note (demi-étoiles comprises).
+- **Panneaux** (noter, nouvelle liste, résumé…) : ils montent du bas ; on les ferme en les tirant vers le bas, et le **retour** du téléphone les ferme au lieu de quitter la page.
+- **Onglet touché une 2e fois** ou **barre du haut touchée** : retour en haut de la page. Boutons qui « s'enfoncent » au toucher, plus de zoom involontaire dans les champs, plus de rebond qui fait sortir la page.
+- **Appli installée** : écran de démarrage clair ou sombre (selon ton iPhone), ouverture animée (moins d'une demi-seconde). **Moi → Réglages → Appli et animations** explique comment l'installer et permet de choisir les animations : *Automatiques* (par défaut : de simples fondus si le téléphone a du mal à suivre, ou si « Réduire les animations » est activé dans les réglages de l'iPhone), *Complètes* ou *Légères*.
+- **Vibrations : pas possibles sur iPhone.** Safari ne donne aucun accès au vibreur (et l'astuce qui le permettait a été fermée par Apple dans iOS 26.5) : cette partie n'a pas été ajoutée (à revoir en V8). « Glisser entre les onglets » n'a pas été ajouté non plus : il se battrait avec le glisser des cartes.
+
 ## Utilisation
 
 | Action | Comment |
@@ -462,6 +476,7 @@ Pour le tri de la page Amis, colle [`supabase/migration_v7_design.sql`](supabase
 | Se repérer | 5 onglets (en bas sur iPhone, en haut sur ordinateur) : **Collection**, **Pour toi** (sous-onglets **Suggestions**, **Explorer**, **Mes amis ont aimé**, **À voir**, **Prochainement**), **Amis**, **Stats** (sous-onglets **Statistiques**, **Récaps**) et **Moi** (sous-onglets **Réglages** et **Profil**). En haut : la recherche, **Actualiser** et la cloche. |
 | Réglages | **Moi → Réglages** : rangé comme les Réglages de l'iPhone. Une courte liste en 4 groupes : **Mon espace** (objectifs, listes, badges, import, administration), **Préférences** (Apparence, Notifications, Mes plateformes), **Habitudes** (Objectif de l'année, Statistiques — « Ton année ciné », **désactivé par défaut** —, Actualisation), **Compte et données** (Compte, Mes données, À propos). Chaque ligne ouvre **sa propre page**, avec **‹ Réglages** en haut pour revenir. |
 | Profil | **Moi → Profil** : uniquement ce que tes amis voient de toi. En haut ton pseudo et ton badge Privé / Partagé, puis une courte liste : **Mes favoris**, **Voir mon profil comme un ami**, **Pour tous mes amis** (9 catégories, dont tes statistiques), **Ami par ami**, **Me trouver et me suivre**, **Fin d'année** (classement entre amis en décembre, à activer), **Personnes bloquées**. Chaque ligne ouvre sa page, avec **‹ Profil** pour revenir. |
+| Gestes (téléphone) | **Bord gauche → droite** : retour (appli installée). **Fiche tirée vers le bas** : la referme. **Appui long sur une affiche** : menu rapide (fiche, noter, À voir, partager). **Carte glissée** (Pour toi, À voir) : gauche = retirer, droite = À voir, avec **Annuler**. **Doigt glissé sur les étoiles** : choisir la note. **Panneau tiré vers le bas** : le ferme (le retour du téléphone aussi). **Onglet touché deux fois** ou **barre du haut** : retour en haut. Animations : **Moi → Réglages → Appli et animations**. |
 | Chercher une œuvre | Tape au moins 2 lettres dans la barre de recherche : films et séries sont proposés ensemble, avec un badge **Film** / **Série**. |
 | Compléter le titre | Le texte grisé propose le titre le plus probable : **Tab** ou **→** pour l'accepter (sur téléphone : touche la petite flèche). |
 | Naviguer au clavier | **↑ ↓** pour parcourir, **Entrée** pour ouvrir, **Échap** pour fermer. **Entrée** sans sélection affiche tous les résultats. |
@@ -689,6 +704,16 @@ node tests/perf/tableau.mjs plein                              # tableau avant �
 - **Import** (`js/import/match.js`) : 5 œuvres à la fois, files d'attente par source (TVMaze 2, Wikidata 4), nouvel essai après « trop de demandes ».
 - **`findItem`** (`js/store.js`) : un index (source + identifiant, identifiant Wikidata) remplace le parcours des milliers d'œuvres à chaque appel ; il se met à jour tout seul quand la liste des œuvres change.
 - **Banc de mesure réaliste** (`tests/perf/serve.mjs`) : programmes TVMaze de ~38 Ko compressés par jour (tous pays), prochain épisode ~1 Ko, `updates/shows`, recherches TVMaze et Wikidata qui trouvent le titre exact, sorties de films Wikidata ; délais de réponse des vraies sources (TVMaze 60 ms, Wikidata 350 ms, iTunes 150 ms) ; le JSON compte pour sa taille compressée (`tests/perf/mesure.mjs`). Nouveaux scénarios : `recherche-entree` (taper puis Entrée) et `prochainement-lendemain` (copies vieillies de 7 h).
+
+### Gestes et transitions (V7, mission 2)
+
+**Comment c'est fait** (aucune bibliothèque : tout est écrit à la main, environ 1 400 lignes)
+- **`js/ui/motion.js`** : ressorts « façon iOS » (la courbe d'un ressort amorti est calculée une fois puis jouée par le navigateur avec `linear()` dans les Web Animations, sans script à chaque image ; repli `cubic-bezier` sur les vieux navigateurs), vitesse du doigt (100 dernières ms) pour lancer le ressort au lâcher, compteur d'images par seconde (`window.MCMotion.log`), **effets allégés** automatiques (plus d'un tiers d'images trop lentes deux fois de suite, téléphone à 2 Go de mémoire ou moins, ou « Réduire les animations ») ; choix forcé dans Réglages > Appli (`localStorage` `macinetheque:mouvement` = `complet` / `leger`).
+- **`js/ui/transitions.js`** : juste avant de dessiner une page, la page affichée est **déplacée telle quelle** dans un calque fixe (`.ghost`) ; la nouvelle page se dessine à sa place, puis les deux bougent ensemble (`transform` et `opacity` uniquement). Le sens (avancer / reculer) vient d'un numéro rangé dans chaque entrée d'historique (`history.state.mcIdx`). Après une ouverture, le calque de la page d'avant est gardé caché (`content-visibility: hidden`, 4 au plus) : c'est lui qui apparaît sous le doigt pendant le geste retour. Safari qui a déjà animé son propre geste retour (`hasUAVisualTransition`) : aucune animation en plus.
+- **`js/ui/gestures.js`** : panneaux (chaque `.modal` reçoit une entrée d'historique, une poignée, et se tire vers le bas), appui long (420 ms, menu `.ctx`), retour en haut, ouverture de l'appli, proposition d'installation d'Android gardée pour le bouton des Réglages.
+- **`js/ui/swipe.js`** : cartes à glisser (`touch-action: pan-y` : le défilement vertical reste au navigateur ; un geste commencé collé au bord est laissé au retour de Safari). **`js/ui/stars.js`** : glisser sur les étoiles.
+- **`css/gestures.css`** : styles de tout ça (couleurs du thème uniquement), boutons qui s'enfoncent, champs en 16 px, plus de rebond de la page (`overscroll-behavior: none`).
+- **Écrans de démarrage de l'iPhone** : `icons/demarrage/` (11 tailles d'iPhone × clair / sombre), fabriqués depuis le vrai écran d'ouverture du site par `node tests/unit/splash.mjs` (qui met aussi à jour les balises de `index.html`).
 
 ## Limites à connaître
 

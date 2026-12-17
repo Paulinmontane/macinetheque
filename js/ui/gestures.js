@@ -14,6 +14,21 @@ import { recall } from '../catalog.js';
 import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, EASE_IN, frameMeter } from './motion.js';
 import { historyIndex } from './transitions.js';
 
+// Android / Chrome / ordinateur : la proposition « Installer l'appli » du navigateur est gardée pour le
+// bouton de Réglages > Appli (sans bandeau imposé en bas de l'écran)
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installEvent = event; });
+window.addEventListener('appinstalled', () => { installEvent = null; });
+export const canPromptInstall = () => !!installEvent;
+/** Ouvre la fenêtre d'installation du navigateur ; renvoie true si la personne a accepté. */
+export async function promptInstall() {
+  const event = installEvent;
+  if (!event) return false;
+  installEvent = null;
+  event.prompt();
+  try { return (await event.userChoice).outcome === 'accepted'; } catch { return false; }
+}
+
 let started = false;
 export function startGestures() {
   if (started) return;
@@ -171,6 +186,7 @@ function onSheetTouchMove(entry, event) {
   if (!drag.active) {
     const dy = t.clientY - drag.y0;
     const dx = t.clientX - drag.x0;
+    if (dy >= 2 && Math.abs(dx) < dy && entry.panel.scrollTop <= 0 && event.cancelable) event.preventDefault(); // (pas de rebond pendant qu'on décide)
     if (Math.abs(dy) < 6 && Math.abs(dx) < 6) return;
     if (dy <= 0 || Math.abs(dx) > dy || entry.panel.scrollTop > 0) { entry.drag = null; return; } // le contenu défile normalement
   }
@@ -231,6 +247,7 @@ const PRESS_MS = 420;
 const POSTER_LINK = 'a[href^="#/oeuvre/"]';
 let press = null;
 let swallowUntil = 0;
+let swallowAt = null; // endroit du doigt de l'appui long
 
 function posterBoxOf(link) {
   return link.querySelector('.poster') || link.closest('.reco, .card, article, li')?.querySelector('.poster') || null;
@@ -242,7 +259,7 @@ function startLongPress() {
     const link = event.target.closest?.(POSTER_LINK);
     if (!link || link.closest('.ctx, .ghost, .modal, .search') || !posterBoxOf(link)) return;
     press = { link, x: event.clientX, y: event.clientY, id: event.pointerId };
-    press.timer = setTimeout(() => { const current = press; press = null; if (current) openMenu(current.link); }, PRESS_MS);
+    press.timer = setTimeout(() => { const current = press; press = null; if (current) openMenu(current.link, current); }, PRESS_MS);
     link.classList.add('is-pressing');
   }, { passive: true });
   const cancel = () => { if (!press) return; clearTimeout(press.timer); press.link.classList.remove('is-pressing'); press = null; };
@@ -254,9 +271,16 @@ function startLongPress() {
   window.addEventListener('scroll', cancel, { passive: true });
   // Android : l'appui long ouvre aussi le menu du navigateur → on le remplace par le nôtre
   document.addEventListener('contextmenu', (event) => { if (event.target.closest?.(POSTER_LINK) && isTouch() && (press || ctx)) event.preventDefault(); });
-  // le doigt levé après l'appui long ne doit pas ouvrir la fiche
+  // le doigt levé après l'appui long ne doit ni ouvrir la fiche, ni refermer le menu qui vient de s'ouvrir :
+  // le « clic » que le navigateur envoie à cet endroit est ignoré (un seul, au même endroit que le doigt)
   document.addEventListener('click', (event) => {
-    if (performance.now() < swallowUntil && !event.target.closest?.('.ctx')) { event.preventDefault(); event.stopPropagation(); swallowUntil = 0; }
+    if (performance.now() > swallowUntil || !swallowAt) return;
+    if (event.detail === 0 && event.clientX === 0 && event.clientY === 0) return; // clic au clavier
+    if (Math.hypot(event.clientX - swallowAt.x, event.clientY - swallowAt.y) > 30) return;
+    event.preventDefault();
+    event.stopPropagation();
+    swallowUntil = 0;
+    swallowAt = null;
   }, true);
 }
 
@@ -270,12 +294,22 @@ function itemFromLink(link) {
   return { source: match[1], id, href: `#/oeuvre/${match[1]}/${match[2]}` };
 }
 
-function openMenu(link) {
+function openMenu(link, at = null) {
   link.classList.remove('is-pressing');
   const ref = itemFromLink(link);
   const box = posterBoxOf(link);
   if (!ref || !box || ctx) return;
-  swallowUntil = performance.now() + 900;
+  // (le doigt est encore posé : son « clic » au moment où il se lèvera sera ignoré, même plusieurs secondes après)
+  swallowUntil = performance.now() + 10000;
+  swallowAt = at ? { x: at.x, y: at.y } : null;
+  const lifted = (event) => {
+    if (at && event.pointerId !== at.id) return;
+    document.removeEventListener('pointerup', lifted, true);
+    document.removeEventListener('pointercancel', lifted, true);
+    swallowUntil = performance.now() + 450; // le clic arrive juste après le doigt levé
+  };
+  document.addEventListener('pointerup', lifted, true);
+  document.addEventListener('pointercancel', lifted, true);
   const saved = findItem(ref.source, ref.id);
   const known = saved || recall(ref.source, ref.id);
   const title = known?.title || link.getAttribute('aria-label') || link.textContent.trim() || 'Cette œuvre';
@@ -373,7 +407,8 @@ async function toggleWatch(saved, known, inList) {
   } catch (error) { toast(`Impossible : ${error.message}`, 'error'); }
 }
 
-async function share(ref, title) {
+/** Menu de partage du téléphone (sinon : lien copié) pour une œuvre : { href: '#/oeuvre/…' } ; aussi utilisé par la fiche. */
+export async function share(ref, title) {
   const url = `${location.origin}${location.pathname}${ref.href}`;
   try {
     if (navigator.share) { await navigator.share({ title, text: `${title} — sur MaCinéthèque`, url }); return; }

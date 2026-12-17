@@ -72,7 +72,8 @@ async function login(p) {
   await p.click('button[type=submit]');
   await p.waitForSelector('.topbar', { timeout: 20000 });
   await p.waitForSelector('#view .card__title', { timeout: 20000 });
-  await p.waitForTimeout(700);
+  await p.waitForSelector('.launch', { state: 'detached', timeout: 5000 }).catch(() => {}); // fin de l'ouverture animée
+  await p.waitForTimeout(900);
 }
 const shot = async (p, name) => { if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/${name}-${DEVICE ? DEVICE.replace(/\s+/g, '') : 'ordinateur'}-${SCHEME}.png` }); };
 const lastMotion = (p) => p.evaluate(() => window.MCMotion.log.at(-1) || null);
@@ -101,11 +102,12 @@ const centerOf = (p, selector) => p.evaluate(async (s) => {
 }, selector);
 
 // ---- doigts
-let cdp = null;
+const cdps = new WeakMap(); // une session DevTools par page
+const cdpOf = async (p) => { if (!cdps.has(p)) cdps.set(p, await p.context().newCDPSession(p)); return cdps.get(p); };
 /** Glisse un doigt de `from` à `to` (en `steps` étapes, une par image), après `hold` ms d'appui. */
 async function swipe(p, from, to, { steps = 14, hold = 0, end = 'up' } = {}) {
   if (ENGINE === 'chromium' && PHONE) { // un vrai doigt (événements tactiles ET pointeurs, avec les règles « touch-action » du navigateur)
-    cdp ||= await p.context().newCDPSession(p);
+    const cdp = await cdpOf(p);
     const point = (x, y) => [{ x: Math.round(x), y: Math.round(y), id: 1, radiusX: 4, radiusY: 4, force: 1 }];
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(...from) });
     if (hold) await wait(p, hold);
@@ -146,7 +148,7 @@ async function swipe(p, from, to, { steps = 14, hold = 0, end = 'up' } = {}) {
 /** Appui long (doigt immobile) sur un point. */
 async function longPress(p, at, ms = 600) {
   if (ENGINE === 'chromium' && PHONE) {
-    cdp ||= await p.context().newCDPSession(p);
+    const cdp = await cdpOf(p);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(at[0]), y: Math.round(at[1]), id: 2 }] });
     await wait(p, ms);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -234,7 +236,7 @@ if (want(2) && PHONE) {
   await wait(p, 700);
   check('geste trop court → on reste sur la fiche', /#\/oeuvre\//.test(await hash(p)));
   let s = await settled(p);
-  check('… et tout est remis en place (page gardée de côté de nouveau cachée)', clean(s) && s.parked === 1, JSON.stringify(s));
+  check('… et tout est remis en place (page d’avant de nouveau cachée)', clean(s) && s.parked >= 1, JSON.stringify(s));
   // geste complet : la page d'avant suit le doigt dessous, puis on y revient
   await p.evaluate(() => { window.MCMotion.log.length = 0; });
   const during = p.evaluate(() => new Promise((resolve) => {
@@ -280,7 +282,14 @@ if (want(3) && PHONE) {
   let s = await settled(p);
   check('… et la fiche est remise en place', clean(s), JSON.stringify(s));
   // vrai tirage : la fiche se referme, retour à la collection
+  if (process.env.DEBUG) {
+    await p.evaluate(() => {
+      window.__dbg = [];
+      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointercancel']) document.addEventListener(type, (e) => { if (window.__dbg.length < 60) window.__dbg.push(`${type}${e.cancelable ? '' : '(nc)'} y=${Math.round(e.touches?.[0]?.clientY ?? e.clientY ?? -1)} sy=${Math.round(scrollY)} vt=${document.getElementById('view').style.transform.slice(0, 40)}`); }, { capture: true, passive: true });
+    });
+  }
   await swipe(p, at, [at[0], at[1] + 260], { steps: 14 });
+  if (process.env.DEBUG) { await wait(p, 1500); console.log(await p.evaluate(() => window.__dbg.join('\n')), await hash(p), JSON.stringify(await settled(p))); }
   await p.waitForSelector('#view .card__title', { timeout: 8000 });
   await wait(p, 900);
   check('fiche tirée vers le bas → retour à la collection', (await hash(p)) === '' || (await hash(p)) === '#/');

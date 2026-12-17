@@ -35,18 +35,31 @@ export const isPhoneLayout = () => window.innerWidth < 860;
 // Forçage possible (tests, ou pour comparer) : localStorage « macinetheque:mouvement » = « complet » ou « leger ».
 const FORCE_KEY = 'macinetheque:mouvement';
 const AUTO_KEY = 'macinetheque:mouvement-auto';
-const forced = (() => { try { return localStorage.getItem(FORCE_KEY); } catch { return null; } })();
+let forced = (() => { try { return localStorage.getItem(FORCE_KEY); } catch { return null; } })();
+// très peu de mémoire ou de processeurs : on allège d'emblée
+const weakDevice = () => (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 2);
 let lite = (() => {
   if (forced === 'complet') return false;
   if (forced === 'leger') return true;
   try { if (sessionStorage.getItem(AUTO_KEY) === 'leger') return true; } catch { /* navigation privée */ }
-  // très peu de mémoire ou de processeurs : on allège d'emblée
-  return (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 2);
+  return weakDevice();
 })();
 let slowRuns = 0;
 
 /** Effets allégés : « moins d'animations » demandé par le téléphone, ou téléphone trop lent. */
 export const liteMotion = () => lite || prefersReducedMotion();
+
+/** Choix fait dans Réglages > Appli : « auto » (par défaut), « complet » ou « leger ». */
+export const motionPreference = () => (forced === 'complet' || forced === 'leger' ? forced : 'auto');
+export function setMotionPreference(value) {
+  forced = value === 'complet' || value === 'leger' ? value : null;
+  try {
+    if (forced) localStorage.setItem(FORCE_KEY, forced); else localStorage.removeItem(FORCE_KEY);
+    sessionStorage.removeItem(AUTO_KEY);
+  } catch { /* navigation privée */ }
+  lite = forced === 'leger' ? true : forced === 'complet' ? false : weakDevice();
+  slowRuns = 0;
+}
 
 // Journal des dernières animations (images par seconde), lisible par les tests : window.MCMotion.log
 const log = [];

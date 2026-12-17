@@ -20,6 +20,8 @@ import { notifySettingsSection } from './notify-settings.js';
 import { subscriptionsSection, aboutSection } from './watch-settings.js';
 import { backLink } from '../ui/cards.js';
 import * as tmdb from '../api/tmdb.js';
+import { appSection } from './install.js';
+import { isStandalone } from '../ui/motion.js';
 
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 let saveTimer = null;
@@ -180,6 +182,7 @@ export function renderSettings(root, { section = null } = {}) {
     [
       ['apparence', 'Apparence', 'palette', appearance, themeValue],
       ['notifications', 'Notifications', 'bell', () => [notifySettingsSection()]], // V5 : par type, heures calmes, résumé
+      ['appli', 'Appli et animations', 'download', () => appSection(), () => (isStandalone() ? 'Installée' : '')], // V7 : écran d'accueil, animations
       ...(tmdb.isEnabled() ? [['abonnements', 'Mes plateformes', 'tv', () => [subscriptionsSection()],
         () => (providers ? `${providers} choisie${providers > 1 ? 's' : ''}` : '')]] : []), // V6 : seulement avec une clé TMDB
     ],

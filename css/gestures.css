@@ -7,6 +7,9 @@
    ========================================================================== */
 
 /* ---------------------------------------------------------------- toucher */
+/* pas de rebond qui fait « sortir » la page en haut ou en bas (barres comprises) : nos gestes
+   (tirer pour actualiser, tirer la fiche) prennent le relais */
+html, body { overscroll-behavior-y: none; }
 @media (pointer: coarse) {
   /* la page ne défile que verticalement : un glissement horizontal reste à nos gestes
      (retour depuis le bord, cartes) ; le zoom à deux doigts reste possible.
@@ -154,3 +157,10 @@
   .poster, .is-pressing .poster, .poster.is-pressing { transition: none; transform: none; }
   .swipe { transition: none; }
 }
+
+/* ---------------------------------------------------------------- Réglages > Appli */
+.install__steps { display: grid; gap: 10px; margin: 6px 0 4px; }
+.install__steps li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); line-height: 1.45; }
+.install__num { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--text); color: var(--bg); font-size: 0.8rem; font-weight: 800; }
+.install__icon { display: inline-grid; vertical-align: -3px; }
+.install__done { display: flex; align-items: center; gap: 10px; font-weight: 600; }
