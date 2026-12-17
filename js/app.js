@@ -1,7 +1,7 @@
 // ============================================================================
 //  MaCinéthèque — point d'entrée : connexion, navigation, affichage des pages.
 // ============================================================================
-import { h, icon, toast } from './utils.js';
+import { h, icon, toast, navTrail } from './utils.js';
 import { sb, isConfigured, urlAuth } from './supabase.js';
 import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError } from './store.js';
 import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
@@ -40,6 +40,8 @@ const GROUPS = [
   // « compte » et « confidentialite » (anciennes adresses) ouvrent l'onglet correspondant, à la bonne section
   { label: 'Moi', tabs: [['reglages', 'Réglages'], ['profil', 'Profil']], alias: { compte: 'reglages', confidentialite: 'profil' } },
 ];
+// V7 : pages de « Mon profil » (#/profil/<id>) — un identifiant d'utilisateur, lui, est un long code
+const PROFILE_PAGES = ['favoris', 'partage', 'ami-par-ami', 'visibilite', 'fin-annee', 'bloques'];
 const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page) || g.alias?.[page]) || null;
 // « Mes amis ont aimé » demande les fonctions « amis » : sinon l'onglet n'apparaît pas
 const visibleTabs = (group) => group.tabs.filter(([id]) => id !== 'amis-ont-aime' || state.social);
@@ -126,6 +128,9 @@ let routeToken = 0; // numéro de la navigation en cours (une page chargée en r
 function route({ keepScroll = false } = {}) {
   if (!state.user || !view) return;
   const token = ++routeToken;
+  // page d'avant / page actuelle (liens « retour » des pages secondaires, js/ui/cards.js backLink)
+  const shownNow = location.hash.startsWith('#/') ? location.hash : '#/';
+  if (shownNow !== navTrail.current) { navTrail.prev = navTrail.current; navTrail.current = shownNow; }
   const y = window.scrollY;
   if (shownHash !== null) scrollMemory.set(shownHash, y);
   shownHash = null;
@@ -140,12 +145,16 @@ function route({ keepScroll = false } = {}) {
 
   // Mon profil (#/profil, #/confidentialite) est dans « Moi » ; le profil d'un ami (#/profil/<id>) et
   // l'aperçu « comme un ami » (?apercu=) restent des pages à part, avec leur lien « retour »
-  const myProfile = (page === 'profil' && (!parts[1] || parts[1] === 'moi' || parts[1] === state.user?.id) && !/(^|&)apercu=/.test(query)) || page === 'confidentialite';
+  const myProfile = (page === 'profil' && (!parts[1] || parts[1] === 'moi' || parts[1] === state.user?.id || PROFILE_PAGES.includes(parts[1])) && !/(^|&)apercu=/.test(query)) || page === 'confidentialite';
+  // V7 : page d'une catégorie de Réglages (#/reglages/<id>, #/compte, ?section=) ou du Profil (#/profil/<id>) :
+  // pas de sous-onglets, mais un lien retour (comme sur l'iPhone)
+  const settingsSection = page === 'compte' ? 'compte' : page === 'reglages' ? (parts[1] || new URLSearchParams(query).get('section')) : null;
+  const profileSection = page === 'confidentialite' ? 'partage' : myProfile && PROFILE_PAGES.includes(parts[1]) ? parts[1] : null;
   const navKey = myProfile ? 'mon-profil' : page;
 
   // page d'un groupe (Pour toi, Statistiques, Moi) : sous-onglets + zone de la page
   let root = view;
-  const group = page === 'profil' && !myProfile ? null : groupOf(page);
+  const group = (page === 'profil' && !myProfile) || settingsSection || profileSection ? null : groupOf(page);
   if (group) {
     const current = group.alias?.[page] || page;
     root = h('div', { class: 'subview' });
@@ -166,7 +175,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
   else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
   else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
-  else if (page === 'reglages' || page === 'compte') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(root, { section: page === 'compte' ? 'compte' : new URLSearchParams(query).get('section') }));
+  else if (page === 'reglages' || page === 'compte') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(root, { section: settingsSection }));
   else if (page === 'badges') target = lazy(() => import('./views/badges.js'), (m) => m.renderBadges(view));
   else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
   else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
@@ -177,7 +186,7 @@ function route({ keepScroll = false } = {}) {
     if (state.social) { location.replace(`#/profil/${encodeURIComponent(parts[1])}`); return; }
     target = lazy(() => import('./views/friends.js'), (m) => m.renderFriend(view, parts[1]));
   } else if (page === 'profil' && parts[1] && parts[2] === 'oeuvre' && parts[3] && parts[4]) target = lazy(() => import('./views/profile.js'), (m) => m.renderFriendWork(view, parts[1], parts[3], parts[4]));
-  else if (myProfile) target = lazy(() => import('./views/profile.js'), (m) => m.renderMyProfile(root, { section: page === 'confidentialite' ? 'partage' : null }));
+  else if (myProfile) target = lazy(() => import('./views/profile.js'), (m) => m.renderMyProfile(root, { section: profileSection }));
   else if (page === 'profil') target = lazy(() => import('./views/profile.js'), (m) => m.renderProfile(view, parts[1] || '', query));
   else if (page === 'objectifs') target = lazy(() => import('./views/goals.js'), (m) => m.renderGoals(view));
   else if (page === 'notifications') target = lazy(() => import('./views/notifications.js'), (m) => m.renderNotifications(view));

@@ -423,3 +423,9 @@ export function toast(message, kind = 'info') {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => box.classList.remove('is-visible'), kind === 'error' ? 5000 : 2600);
 }
+
+/**
+ * V7 : page d'avant et page actuelle (adresses « #/… »), tenues à jour par app.js à chaque changement
+ * de page. Sert aux liens « retour » : revenir en arrière dans l'historique quand on vient bien de là.
+ */
+export const navTrail = { prev: null, current: null };

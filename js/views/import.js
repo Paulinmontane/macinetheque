@@ -188,7 +188,7 @@ export function renderImport(root) {
       extra);
 
     root.replaceChildren(
-      pageHeader('Importer mon historique', 'Ajoute d’un coup tout ce que tu as regardé. Ton fichier est lu sur ton appareil ; rien n’est enregistré avant ta validation.'),
+      pageHeader('Importer mon historique', 'Ajoute d’un coup tout ce que tu as regardé. Ton fichier est lu sur ton appareil ; rien n’est enregistré avant ta validation.', ['#/reglages', 'Réglages']),
       ...(job && job.done.length < job.works.length ? [h('div', { class: 'banner import__resume' },
         h('p', {}, h('strong', {}, 'Un import n’est pas terminé. '), `${job.done.length} sur ${job.works.length} œuvres déjà importées (${job.platform}).`),
         h('div', { class: 'import__actions' },
@@ -208,7 +208,7 @@ export function renderImport(root) {
 
   // ------------------------------------------------------------ lecture
   async function readFiles(file) {
-    root.replaceChildren(pageHeader('Lecture du fichier…'), h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), file.name));
+    root.replaceChildren(pageHeader('Lecture du fichier…', '', ['#/reglages', 'Réglages']), h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), file.name));
     try {
       const entries = await readFile(file);
       let firstError = null;
@@ -228,7 +228,7 @@ export function renderImport(root) {
   /** Questions éventuelles (profil, ordre des dates), puis vérification. */
   function analyse(result, entry) {
     if (result.profiles?.length > 1 && !result.profile) {
-      root.replaceChildren(pageHeader('Quel profil importer ?', 'Ce fichier Netflix contient plusieurs profils.'),
+      root.replaceChildren(pageHeader('Quel profil importer ?', 'Ce fichier Netflix contient plusieurs profils.', ['#/reglages', 'Réglages']),
         h('div', { class: 'import__choices' }, result.profiles.map((name) => h('button', { class: 'btn', type: 'button', onClick: () => analyse(onlyProfile(result, name), entry) },
           name, h('span', { class: 'muted' }, ` · ${plural(result.viewings.filter((v) => v.profile === name).length, 'visionnage')}`)))));
       return;
@@ -236,7 +236,7 @@ export function renderImport(root) {
     if (result.dateAmbiguous) {
       const sample = (entry.content && typeof entry.content === 'string' ? entry.content.split(/\r?\n/)[1] : '') || '';
       const again = (dayFirst) => analyse(readHistory(entry.content, { fileName: entry.name, dayFirst }), entry);
-      root.replaceChildren(pageHeader('Dans quel ordre sont les dates ?', 'Le fichier ne permet pas de le deviner (aucun jour après le 12).'),
+      root.replaceChildren(pageHeader('Dans quel ordre sont les dates ?', 'Le fichier ne permet pas de le deviner (aucun jour après le 12).', ['#/reglages', 'Réglages']),
         h('p', { class: 'muted' }, `Exemple dans ton fichier : ${sample.slice(0, 80)}`),
         h('div', { class: 'import__choices' },
           h('button', { class: 'btn', type: 'button', onClick: () => again(true) }, 'Jour / mois / année (France)'),
@@ -267,7 +267,7 @@ export function renderImport(root) {
     const bar = h('div', { class: 'import__bar' }, h('span', { class: 'import__count' }), go);
     root.replaceChildren(
       pageHeader(`Import ${parsed.platform}${parsed.profile ? ` · ${parsed.profile}` : ''}`,
-        `${plural(parsed.viewings.length, 'ligne lue', 'lignes lues')} · ${plural(films, 'film')} · ${plural(works.length - films, 'série')}${parsed.skipped ? ` · ${plural(parsed.skipped, 'ignorée')} (bandes-annonces, lectures de moins de 2 min)` : ''}${dates.length ? ` · du ${formatDate(dates[0])} au ${formatDate(dates.at(-1))}` : ''}`),
+        `${plural(parsed.viewings.length, 'ligne lue', 'lignes lues')} · ${plural(films, 'film')} · ${plural(works.length - films, 'série')}${parsed.skipped ? ` · ${plural(parsed.skipped, 'ignorée')} (bandes-annonces, lectures de moins de 2 min)` : ''}${dates.length ? ` · du ${formatDate(dates[0])} au ${formatDate(dates.at(-1))}` : ''}`, ['#/reglages', 'Réglages']),
       parsed.platform === 'Netflix' ? h('p', { class: 'muted' }, 'Netflix note aussi ce qui a seulement été commencé : décoche ce que tu n’as pas vraiment regardé.') : h('p', { class: 'muted' }, 'Rien n’est enregistré avant que tu touches « Importer ».'),
       progress, meter,
       h('div', { class: 'import__filters' }, tabs, types, acceptAll),
@@ -389,7 +389,7 @@ export function renderImport(root) {
   async function importStep(job) {
     const status = h('p', { class: 'import__progress', 'aria-live': 'polite' });
     const meter = h('progress', { class: 'import__meter', max: job.works.length, value: job.done.length });
-    root.replaceChildren(pageHeader(`Import ${job.platform}`, 'Tu peux fermer la page : l’import reprendra là où il s’est arrêté.'), h('section', { class: 'panel' }, status, meter));
+    root.replaceChildren(pageHeader(`Import ${job.platform}`, 'Tu peux fermer la page : l’import reprendra là où il s’est arrêté.', ['#/reglages', 'Réglages']), h('section', { class: 'panel' }, status, meter));
     const done = new Set(job.done);
     for (const [i, work] of job.works.entries()) {
       if (controller.signal.aborted) return;
@@ -433,7 +433,7 @@ export function renderImport(root) {
 
   function doneStep(job) {
     root.replaceChildren(
-      pageHeader('Import terminé'),
+      pageHeader('Import terminé', '', ['#/reglages', 'Réglages']),
       h('section', { class: 'panel import__done' },
         h('div', { class: 'import__done-icon' }, icon('check', 30)),
         h('p', { class: 'import__done-title' }, `${plural(job.episodes, 'épisode')}, ${plural(job.series, 'série')} et ${plural(job.films, 'film')} importés · ${plural(job.ignored + job.failed.length, 'ignoré')}`),
@@ -452,7 +452,7 @@ export function renderImport(root) {
   async function watchlistStep(result) {
     works = groupViewings(result.viewings.map((v) => ({ ...v, date: null })), result.platform, todayISO()).filter((w) => w.title);
     const status = h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Recherche des œuvres…');
-    root.replaceChildren(pageHeader('Ta liste « à voir » Prime Video', `${plural(works.length, 'œuvre')} trouvée${works.length > 1 ? 's' : ''} dans ce fichier.`), status);
+    root.replaceChildren(pageHeader('Ta liste « à voir » Prime Video', `${plural(works.length, 'œuvre')} trouvée${works.length > 1 ? 's' : ''} dans ce fichier.`, ['#/reglages', 'Réglages']), status);
     await matchAll(works, controller.signal, (d, t) => { status.lastChild.textContent = `Recherche des œuvres… ${d} / ${t}`; });
     const found = works.filter((w) => w.match);
     status.replaceChildren(`${found.length} reconnue${found.length > 1 ? 's' : ''}.`);
@@ -495,7 +495,7 @@ export function renderImport(root) {
       }));
     }, 350);
     field.addEventListener('input', run);
-    root.replaceChildren(pageHeader('Saisie express', 'Cherche ce que tu as vu, touche « Vu », et continue. La date choisie s’applique à chaque ajout.'),
+    root.replaceChildren(pageHeader('Saisie express', 'Cherche ce que tu as vu, touche « Vu », et continue. La date choisie s’applique à chaque ajout.', ['#/reglages', 'Réglages']),
       h('section', { class: 'panel import__express' }, h('p', { class: 'field__label' }, 'Vu le'), picker, field, added),
       results,
       h('button', { class: 'btn', type: 'button', onClick: () => chooseStep() }, icon('back', 16), 'Retour à l’import'));

@@ -1,7 +1,8 @@
 // ============================================================================
-//  Onglet « Réglages » de « Moi » (V7) : TOUS les paramètres de l'appli, dans
-//  des blocs bien séparés (Mon espace, Apparence, Notifications, Objectif,
-//  Statistiques, Actualisation, Abonnements, Compte, Mes données, À propos).
+//  Onglet « Réglages » de « Moi » (V7) : TOUS les paramètres de l'appli, rangés
+//  comme les Réglages de l'iPhone : une courte liste de catégories (Mon espace,
+//  Apparence, Notifications, Plateformes, Objectif, Statistiques, Actualisation,
+//  Compte, Mes données, À propos) ; chacune ouvre sa page, avec un lien retour.
 //  Ce que les amis voient de moi est dans l'autre onglet, « Profil ».
 //
 //  Apparence : thèmes (bandeau qu'on fait défiler), couleur personnalisée,
@@ -17,6 +18,8 @@ import { accountPanels, spaceLinks } from './account.js';
 import { dataSection } from './data.js';
 import { notifySettingsSection } from './notify-settings.js';
 import { subscriptionsSection, aboutSection } from './watch-settings.js';
+import { backLink } from '../ui/cards.js';
+import * as tmdb from '../api/tmdb.js';
 
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 let saveTimer = null;
@@ -148,13 +151,11 @@ export function renderSettings(root, { section = null } = {}) {
 
   const reset = h('button', { class: 'btn btn--small', type: 'button', onClick: () => { chooseTheme({ ...T.DEFAULT, mode: T.get().mode }); syncChecks(); syncCustom(); toast('Noir et blanc rétabli'); } }, icon('refresh', 16), 'Revenir au Noir et blanc');
 
-  // ---- blocs de la page (une ancre par bloc : #/reglages?section=notifications, #/compte → « compte »)
-  const block = (id, ...nodes) => h('div', { class: 'settings__block', id: `reglages-${id}` }, ...nodes);
-  const blocks = [
-    ['espace', 'Mon espace', block('espace', h('section', { class: 'panel panel--list' },
-      h('h2', { class: 'panel__title' }, 'Mon espace'),
-      h('div', { class: 'rowlinks' }, spaceLinks())))],
-    ['apparence', 'Apparence', block('apparence', h('section', { class: 'panel' },
+  // ---- V7 (retour de Paulin) : rangé comme les Réglages de l'iPhone. La page « Réglages » n'est qu'une
+  // liste courte de catégories ; chacune ouvre SA page (#/reglages/<id>) avec un lien retour en haut.
+  // Les anciennes adresses marchent toujours : #/compte → Compte, #/reglages?section=<id> → cette catégorie.
+  // Chaque bloc n'est construit que quand on l'ouvre (pas de chargement inutile, ex. la liste des plateformes TMDB).
+  const appearance = () => [h('section', { class: 'panel' },
       h('h2', { class: 'panel__title' }, 'Apparence'),
       h('h3', { class: 'field__label settings__label' }, 'Mode'),
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Mode d’affichage' }, modes),
@@ -166,27 +167,62 @@ export function renderSettings(root, { section = null } = {}) {
       h('div', { class: 'settings__actions' }, reset)),
     ...(state.v3 ? [] : [h('div', { class: 'banner' },
       h('p', {}, h('strong', {}, 'Thème gardé sur cet appareil seulement.')),
-      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))]))],
-    ['notifications', 'Notifications', block('notifications', notifySettingsSection())], // V5 : par type, heures calmes, résumé ; repli V4 sans migration
-    ['objectif', 'Objectif', block('objectif', goalSection())], // « Objectif de l'année » (V4)
-    ['statistiques', 'Statistiques', block('statistiques', statsSection())], // V7 : bilan de l'année (à activer)
-    ['actualisation', 'Actualisation', block('actualisation', autoRefreshSection())], // V5
-    ...[subscriptionsSection()].filter(Boolean).map((node) => ['abonnements', 'Abonnements', block('abonnements', node)]), // V6 : seulement avec une clé TMDB
-    ['compte', 'Compte', block('compte', ...accountPanels())],
-    ['donnees', 'Mes données', block('donnees', dataSection())], // exports, réimport, sauvegardes, suppression du compte (js/views/data.js)
-    ['apropos', 'À propos', block('apropos', aboutSection())], // V6 : mentions TMDB / JustWatch
+      h('p', {}, 'Pour le retrouver sur tous tes appareils, colle le fichier supabase/migration_v3.sql dans Supabase (voir le README).'))])];
+  const themeValue = () => {
+    const theme = T.get();
+    const name = theme.preset === 'custom' ? 'Personnalisée' : (T.PRESETS.find((p) => p.id === theme.preset)?.name || '');
+    return [name, { dark: 'sombre', light: 'clair', auto: 'auto' }[theme.mode]].filter(Boolean).join(' · ');
+  };
+  const providers = (state.prefs?.providers || []).length;
+
+  // [id, nom, icône, contenu (construit à l'ouverture), petite valeur affichée à droite (facultative)]
+  const groups = [
+    [
+      ['apparence', 'Apparence', 'palette', appearance, themeValue],
+      ['notifications', 'Notifications', 'bell', () => [notifySettingsSection()]], // V5 : par type, heures calmes, résumé
+      ...(tmdb.isEnabled() ? [['abonnements', 'Mes plateformes', 'tv', () => [subscriptionsSection()],
+        () => (providers ? `${providers} choisie${providers > 1 ? 's' : ''}` : '')]] : []), // V6 : seulement avec une clé TMDB
+    ],
+    [
+      ['objectif', 'Objectif de l’année', 'target', () => [goalSection()]], // V4
+      ['statistiques', 'Statistiques', 'chart', () => [statsSection()]], // V7 : bilan de l'année (à activer)
+      ['actualisation', 'Actualisation', 'refresh', () => [autoRefreshSection()]], // V5
+    ],
+    [
+      ['compte', 'Compte', 'user', () => accountPanels(), () => state.user?.email || ''],
+      ['donnees', 'Mes données', 'data', () => [dataSection()]], // exports, réimport, sauvegardes, suppression du compte
+      ['apropos', 'À propos', 'info', () => [aboutSection()]], // V6 : mentions TMDB / JustWatch
+    ],
   ];
+  const all = groups.flat();
+  const current = all.find(([id]) => id === section);
 
-  // sommaire : une rangée de raccourcis qu'on fait défiler (téléphone), pour ne pas parcourir toute la page
-  const index = h('nav', { class: 'settings__index', 'aria-label': 'Sections des réglages' },
-    blocks.map(([id, label]) => h('a', { class: 'chipbtn', href: `#/reglages?section=${id}`, onClick: (event) => {
-      event.preventDefault();
-      document.getElementById(`reglages-${id}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-    } }, label)));
+  if (current) {
+    // ---- page d'une catégorie : retour + son contenu
+    const [id, , , build] = current;
+    root.replaceChildren(h('div', { class: 'settings settings--page' },
+      backLink('#/reglages', 'Réglages'),
+      h('div', { class: 'settings__block', id: `reglages-${id}` }, ...build().filter(Boolean))));
+    if (id === 'apparence') paint();
+    window.scrollTo(0, 0);
+    return () => {};
+  }
 
-  root.replaceChildren(h('div', { class: 'settings' }, index, blocks.map(([, , node]) => node)));
-  // arrivée par #/compte ou #/reglages?section=… : on va directement au bon bloc
-  if (section) requestAnimationFrame(() => document.getElementById(`reglages-${section}`)?.scrollIntoView({ block: 'start' }));
-  paint();
+  // ---- liste des catégories (un « groupe » = un bloc arrondi, comme sur l'iPhone)
+  const row = ([id, label, iconName, , value]) => {
+    const text = value ? value() : '';
+    return h('a', { class: 'rowlink', href: `#/reglages/${id}`, dataset: { section: id } },
+      h('span', { class: 'rowlink__icon' }, icon(iconName, 18)),
+      h('span', { class: 'rowlink__label' }, label),
+      ...(text ? [h('span', { class: 'rowlink__value' }, text)] : []),
+      icon('chevron', 16));
+  };
+  root.replaceChildren(h('div', { class: 'settings settings--home' },
+    h('h1', { class: 'page-title settings__title' }, 'Réglages'),
+    h('p', { class: 'settings__group-label' }, 'Mon espace'),
+    h('section', { class: 'panel panel--list', id: 'reglages-espace' }, h('div', { class: 'rowlinks' }, spaceLinks())),
+    ...groups.map((list, i) => [
+      h('p', { class: 'settings__group-label' }, ['Préférences', 'Habitudes', 'Compte et données'][i]),
+      h('section', { class: 'panel panel--list' }, h('div', { class: 'rowlinks' }, list.map(row)))])));
   return () => {};
 }

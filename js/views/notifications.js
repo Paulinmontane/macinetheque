@@ -128,7 +128,7 @@ export function renderNotifications(root) {
     h('a', { class: 'btn btn--small', href: '#/reglages' }, icon('gear', 16), 'Réglages'));
 
   if (!state.social) {
-    root.replaceChildren(pageHeader('Notifications'),
+    root.replaceChildren(pageHeader('Notifications', '', ['#/', 'Collection']),
       emptyState({ iconName: 'clock', title: 'Bientôt ici', text: 'Le centre de notifications apparaîtra quand le fichier supabase/migration_v5_social.sql sera collé dans Supabase (voir le README).' }));
     return () => {};
   }
@@ -197,7 +197,7 @@ export function renderNotifications(root) {
     if (error) throw new Error(error.message);
   }
 
-  root.replaceChildren(pageHeader('Notifications', 'Les 30 derniers jours'), bar, body);
+  root.replaceChildren(pageHeader('Notifications', 'Les 30 derniers jours', ['#/', 'Collection']), bar, body);
   draw();
   load().catch(() => {});
   const onChange = () => load().catch(() => {});

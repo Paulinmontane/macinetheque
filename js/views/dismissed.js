@@ -12,7 +12,7 @@ const KIND_LABELS = { skip: 'Pas intéressé', genre: 'Pas mon genre', more: 'Pl
 export function renderDismissed(root) {
   const list = h('ul', { class: 'refused' });
   root.replaceChildren(
-    pageHeader('Mes refus', 'Les suggestions que tu as écartées. Annule un refus pour qu’elles puissent te être reproposées.'),
+    pageHeader('Mes refus', 'Les suggestions que tu as écartées. Annule un refus pour qu’elles puissent te être reproposées.', ['#/pour-toi', 'Pour toi']),
     h('p', {}, h('a', { href: '#/pour-toi' }, '← Retour aux suggestions')),
     list);
 

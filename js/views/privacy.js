@@ -193,7 +193,7 @@ export function privacyBadge(exceptions = 0) {
  * me trouver / me suivre, personnes bloquées. `extra()` = blocs ajoutés à la fin (ex. « Fin d'année »).
  * Renvoie la fonction de nettoyage.
  */
-export function mountPrivacy(body, { extra = () => [] } = {}) {
+export function mountPrivacy(body, { extra = () => [], only = null } = {}) {
   let alive = true;
   body.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
 
@@ -295,26 +295,29 @@ export function mountPrivacy(body, { extra = () => [] } = {}) {
       }))))] : [];
     if (!alive) return;
 
-    body.replaceChildren(
-      h('section', { class: 'panel', id: 'profil-partage' },
+    // V7 : « only » = n'afficher qu'une partie (Mon profil est rangé en petites pages, comme sur l'iPhone)
+    const parts = {
+      partage: () => [h('section', { class: 'panel', id: 'profil-partage' },
         h('h2', { class: 'panel__title' }, 'Ce que tes amis voient'),
         h('p', { class: 'panel__sub privacy__note' }, 'Pour tous tes amis, catégorie par catégorie. Ce qui est privé reste invisible, même par l’adresse directe.'),
         summary,
         h('div', { class: 'privacy__quick' }, quick('Tout privé', 'none'), quick('Tout partager', 'all'), quick('Recommandé', 'recommended')),
         h('p', { class: 'panel__sub' }, '« Recommandé » = tes notes et tes derniers visionnages seulement.'),
         switches.node,
-        h('a', { class: 'btn privacy__preview', href: '#/profil?apercu=tous', 'data-testid': 'preview' }, icon('eye', 18), 'Voir mon profil comme un ami')),
-      h('section', { class: 'panel' },
+        h('a', { class: 'btn privacy__preview', href: '#/profil?apercu=tous', 'data-testid': 'preview' }, icon('eye', 18), 'Voir mon profil comme un ami'))],
+      'ami-par-ami': () => [h('section', { class: 'panel', id: 'profil-ami-par-ami' },
         h('h2', { class: 'panel__title' }, 'Ami par ami'),
         h('p', { class: 'panel__sub' }, 'À chaque nouvel ami, tu choisis ce qu’il voit. Une exception ne change que pour cette personne.'),
-        friendsBox),
-      h('section', { class: 'panel' },
+        friendsBox)],
+      visibilite: () => [h('section', { class: 'panel', id: 'profil-visibilite' },
         h('h2', { class: 'panel__title' }, 'Me trouver et me suivre'),
         h('div', { class: 'switches' },
           profileSwitch('discoverable', 'Me trouver par mon pseudo', 'Mon pseudo apparaît dans les suggestions quand quelqu’un cherche un ami (jamais mon email).', true),
-          profileSwitch('allow_follow', 'On peut me suivre', 'Quelqu’un qui n’est pas mon ami peut me suivre et voir ce que montre mon réglage « Pour tous mes amis ».', false))),
-      ...extra(),
-      ...blockedBox);
+          profileSwitch('allow_follow', 'On peut me suivre', 'Quelqu’un qui n’est pas mon ami peut me suivre et voir ce que montre mon réglage « Pour tous mes amis ».', false)))],
+      'fin-annee': () => extra(),
+      bloques: () => blockedBox.length ? blockedBox : [h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Personnes bloquées'), h('p', { class: 'muted' }, 'Personne n’est bloqué.'))],
+    };
+    body.replaceChildren(...(only ? parts[only]?.() || [] : [...parts.partage(), ...parts['ami-par-ami'](), ...parts.visibilite(), ...extra(), ...blockedBox]));
   }
   draw();
   onPageRefresh(() => draw());

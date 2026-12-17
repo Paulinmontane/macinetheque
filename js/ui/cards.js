@@ -2,7 +2,7 @@
 //  Affiches, grilles, squelettes de chargement et états vides.
 // ============================================================================
 import { isAnime } from '../anime.js';
-import { h, icon } from '../utils.js';
+import { h, icon, navTrail } from '../utils.js';
 
 /** Adresse de la fiche d'une œuvre. */
 export function itemUrl(item) {
@@ -127,8 +127,28 @@ export function emptyState({ iconName = 'grid', title, text, action = null }) {
 }
 
 /** En-tête de page : titre + sous-titre. */
-export function pageHeader(title, subtitle = '') {
+/**
+ * V7 : lien « retour » en haut d'une page secondaire (ouverte depuis Moi, Pour toi, la cloche…).
+ * - parent : la page d'où l'on vient normalement (ex. « #/reglages ») ;
+ * - si on arrive d'une autre page du site (ex. Objectifs ouvert depuis le Profil), le lien ramène
+ *   simplement à la page d'avant (comme le geste retour de l'iPhone) et s'appelle « Retour ».
+ * Sans page d'avant (adresse ouverte directement), il mène au parent.
+ */
+export function backLink(parent, label) {
+  const prev = navTrail.prev;
+  const fromParent = prev === parent || (prev && prev.split('?')[0] === parent);
+  const elsewhere = !fromParent && prev && prev !== navTrail.current;
+  const link = h('a', { class: 'back', href: parent }, icon('back', 18), elsewhere ? 'Retour' : label);
+  link.addEventListener('click', (event) => {
+    if (fromParent || elsewhere) { event.preventDefault(); history.back(); }
+  });
+  return link;
+}
+
+/** En-tête de page. back = [adresse parente, nom] : ajoute le lien « retour » au-dessus du titre (V7). */
+export function pageHeader(title, subtitle = '', back = null) {
   return h('header', { class: 'page-head' },
+    ...(back ? [backLink(...back)] : []),
     h('h1', { class: 'page-title' }, title),
     subtitle && h('p', { class: 'page-sub' }, subtitle));
 }

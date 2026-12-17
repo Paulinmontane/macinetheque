@@ -18,6 +18,7 @@ import { sb } from '../supabase.js';
 import { authMessage } from './auth.js';
 import { captchaBox } from '../ui/captcha.js';
 import { barChart } from '../ui/charts.js';
+import { backLink } from '../ui/cards.js';
 
 const CHECK_NAMES = {
   site: 'Site en ligne', database: 'Base de données', tvmaze: 'TVMaze (séries)', itunes: 'iTunes (films)',
@@ -110,7 +111,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
         h('button', { class: 'btn btn--small', type: 'button', onClick: () => refresh(true) }, icon('refresh', 15), 'Rafraîchir'),
         ...(standalone ? [h('a', { class: 'btn btn--small', href: './' }, icon('back', 15), 'Le site'),
           h('button', { class: 'btn btn--small', type: 'button', onClick: async () => { await sb.auth.signOut(); loginScreen(); } }, 'Se déconnecter')] : [])));
-    root.replaceChildren(...(standalone ? [h('div', { class: 'admin__page' }, head, tabs, body)] : [head, tabs, body]));
+    root.replaceChildren(...(standalone ? [h('div', { class: 'admin__page' }, head, tabs, body)] : [backLink('#/reglages', 'Réglages'), head, tabs, body])); // V7 : retour vers Moi → Réglages
   }
 
   // ------------------------------------------------------------------ données
