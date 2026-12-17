@@ -1,0 +1,182 @@
+/* ============================================================================
+   MaCinéthèque — V7 mission 1 : design sobre et mobile d'abord.
+   Chargée en dernier : elle affine les autres feuilles sans les réécrire.
+   - noir, blanc, gris (thème « Noir et blanc » de js/theme.js), aucune couleur
+     d'accent ; toutes les couleurs restent des variables du thème, donc les
+     anciennes apparences (choisies dans Réglages) gardent leur couleur ;
+   - icônes fines au trait (js/utils.js) à la place des emojis ;
+   - beaucoup d'air sur téléphone (iPhone d'abord), cibles tactiles ≥ 44 px ;
+   - flou réservé aux barres (haut et bas) : rien de flouté dans les listes.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- base */
+:root { --radius: 14px; --radius-sm: 10px; --tabbar: 64px; }
+body { letter-spacing: -0.005em; }
+.page-title { font-weight: 750; letter-spacing: -0.035em; }
+.page-head { margin-bottom: 22px; }
+.page-sub { font-size: 0.92rem; }
+.muted { color: var(--muted); }
+
+/* ---------------------------------------------------------------- en-tête */
+.topbar { border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent); }
+.topbar__inner { gap: 8px; padding-block: 10px; }
+.icon-btn { width: 40px; height: 40px; }
+
+/* ---------------------------------------------------------------- barre du bas : 5 onglets */
+.nav--bottom {
+  grid-template-columns: repeat(5, 1fr);
+  border-top-color: color-mix(in srgb, var(--line) 70%, transparent);
+}
+.nav--bottom .nav__link { gap: 4px; font-size: 0.64rem; font-weight: 600; min-height: 44px; }
+.nav--bottom .nav__link .icon { padding: 4px 14px; }
+.nav--bottom .nav__link.is-active { color: var(--text); }
+.nav--bottom .nav__link.is-active .icon { background: var(--surface-2); }
+.nav__link.is-active { color: var(--text); }
+@media (min-width: 860px) {
+  .nav--top .nav__link.is-active { background: var(--surface-2); color: var(--text); }
+}
+
+/* ---------------------------------------------------------------- boutons et champs */
+.btn { min-height: 44px; font-weight: 600; }
+.btn--small { min-height: 36px; }
+.btn--primary { box-shadow: none; }
+.btn--active { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
+.badge--serie { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
+.input, .select { min-height: 44px; border-radius: var(--radius-sm); }
+.link--small { font-size: 0.8rem; }
+.icon-line { display: inline-flex; align-items: center; gap: 6px; }
+.banner { border-color: var(--line-strong); background: var(--surface); }
+.banner strong { color: var(--title); }
+
+/* ---------------------------------------------------------------- blocs */
+.panel { border-radius: 18px; padding: 20px 18px; margin-bottom: 14px; }
+.panel__title { font-size: 1.02rem; font-weight: 700; margin-bottom: 12px; }
+.panel__sub { margin: -6px 0 14px; }
+/* petites infos de confidentialité : discrètes (demande de Paulin) */
+.privacy__note { color: var(--faint); font-size: 0.78rem; line-height: 1.45; }
+
+/* ---------------------------------------------------------------- sous-onglets */
+.subnav { margin-bottom: 20px; }
+/* « Moi » : 2 onglets qui prennent toute la largeur sur téléphone */
+.subnav--two { display: grid; grid-template-columns: 1fr 1fr; width: 100%; max-width: 420px; }
+.subnav--two .subnav__link { text-align: center; padding-block: 9px; }
+
+/* ---------------------------------------------------------------- Réglages */
+.settings { display: block; min-width: 0; }
+.settings__block { scroll-margin-top: calc(var(--safe-top) + 76px); }
+.settings__index {
+  display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
+  margin: -4px calc(var(--gutter) * -1) 18px; padding: 2px var(--gutter);
+  -webkit-overflow-scrolling: touch;
+}
+.settings__index::-webkit-scrollbar { display: none; }
+.settings__index .chipbtn { flex: none; white-space: nowrap; text-decoration: none; }
+
+/* lignes cliquables façon réglages d'iPhone */
+.panel--list { padding-bottom: 6px; }
+.rowlinks { display: grid; margin: 0 -6px; }
+.rowlink {
+  display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 6px;
+  border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 0.95rem;
+  transition: background-color 0.2s var(--ease);
+}
+.rowlink:first-child { border-top: 0; }
+.rowlink:hover { background: var(--surface-2); border-radius: 10px; }
+.rowlink__icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface-2); color: var(--text); flex: none; }
+.rowlink__label { flex: 1; min-width: 0; }
+.rowlink > .icon:last-child { color: var(--faint); }
+
+/* thèmes : un bandeau qu'on fait défiler (au lieu d'une grande grille) */
+.swatches-band {
+  display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin;
+  margin: 0 -18px; padding: 4px 18px 10px; -webkit-overflow-scrolling: touch;
+}
+.swatches-band .swatches { display: flex; gap: 10px; }
+.swatches-band .swatch { flex: none; width: 132px; scroll-snap-align: start; }
+.settings__custom { grid-template-columns: 1fr; max-width: 320px; margin-top: 14px; }
+.swatch[aria-checked='true'] { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+.swatch__check { background: var(--text); color: var(--bg); }
+
+/* ---------------------------------------------------------------- interrupteurs */
+.switch { min-height: 52px; }
+.privacy__row { padding: 14px 0; gap: 14px; }
+.privacy__emoji { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface-2); color: var(--text); font-size: inherit; }
+.privacy__text strong { font-size: 0.95rem; font-weight: 650; }
+.privacy__text .muted { font-size: 0.8rem; color: var(--faint); line-height: 1.4; }
+/* état « Visible / Privé » : petit texte, plus de grosse pastille */
+.privacy__state { padding: 0; border: 0; background: none; color: var(--faint); font-size: 0.74rem; font-weight: 600; margin-top: 2px; }
+.privacy__state.is-on { border: 0; background: none; color: var(--text); }
+.privacy__summary { font-size: 0.92rem; }
+.privacy__quick .btn { min-height: 38px; }
+.privacy__preview { margin-top: 16px; }
+.privacy-badge { gap: 6px; padding: 5px 11px; font-size: 0.78rem; font-weight: 600; color: var(--muted); background: transparent; border-color: var(--line); }
+.privacy-badge.is-shared { color: var(--text); background: transparent; border-color: var(--line-strong); }
+
+/* ---------------------------------------------------------------- Profil (onglet de « Moi ») */
+.me { display: block; min-width: 0; }
+.me__head { margin: 4px 0 20px; }
+.profile__avatar { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong); font-weight: 700; }
+.person__avatar { background: var(--surface-2); border-color: var(--line-strong); color: var(--text); font-weight: 700; }
+.profile__fav-label { display: inline-flex; align-items: center; gap: 6px; }
+.profile__badges li { display: inline-flex; align-items: center; gap: 6px; }
+.profile__list-emoji { display: grid; place-items: center; color: var(--muted); font-size: inherit; }
+.profile__privacy-btn { min-height: 46px; font-size: 0.95rem; }
+#profil-partage, #profil-fin-annee { scroll-margin-top: calc(var(--safe-top) + 76px); }
+
+/* ---------------------------------------------------------------- Amis : liste aérée et triée */
+.friends__list .panel__head { margin-bottom: 6px; }
+.friends__privacy { color: var(--faint); text-decoration: none; }
+.friends__list > .privacy__note { margin: 0 0 8px; }
+.friend-rows { display: grid; margin: 0 -6px; }
+.friend-row { border-top: 1px solid var(--line); }
+.friend-row:first-child { border-top: 0; }
+.friend-row__main { display: flex; align-items: center; gap: 4px; }
+.friend-row__link {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
+  min-height: 72px; padding: 12px 6px; border-radius: 12px; color: var(--text);
+  transition: background-color 0.2s var(--ease);
+}
+.friend-row__link:hover { background: var(--surface-2); }
+.friend-row__link > .icon:last-child { color: var(--faint); margin-left: auto; }
+.friend-row .person__avatar { width: 46px; height: 46px; font-size: 1rem; }
+.friend-row__text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.friend-row__name { font-size: 1.02rem; font-weight: 650; overflow-wrap: anywhere; }
+.friend-row__line { color: var(--muted); font-size: 0.82rem; }
+.friend-row__sees { color: var(--faint); font-size: 0.74rem; }
+.friend-row__sees.is-pending { color: var(--text); font-weight: 600; }
+.friend-row__more { color: var(--faint); }
+.friend-row__menu { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 6px 14px; }
+.friends__foot { margin-top: 8px; font-size: 0.8rem; color: var(--faint); }
+.people > .person { padding: 12px 0; gap: 14px; }
+
+/* fil : réactions en icônes fines */
+.feed__react { color: var(--muted); gap: 4px; min-height: 34px; }
+.feed__react .icon { display: block; }
+.feed__react.is-mine { color: var(--text); border-color: var(--text); background: var(--surface-2); }
+
+/* ---------------------------------------------------------------- listes : icône au lieu de l'emoji */
+.list-icon { display: inline-grid; place-items: center; vertical-align: -0.12em; margin-right: 0.35em; color: var(--muted); }
+.page-title .list-icon .icon { width: 0.9em; height: 0.9em; }
+.listcard__emoji { color: var(--faint); font-size: inherit; display: grid; place-items: center; }
+.emojis__btn { display: grid; place-items: center; width: 44px; height: 44px; color: var(--muted); font-size: inherit; }
+.emojis__btn[aria-checked='true'] { color: var(--bg); background: var(--text); border-color: var(--text); }
+
+/* ---------------------------------------------------------------- ordinateur */
+@media (min-width: 860px) {
+  .settings, .me { max-width: 760px; }
+  .subnav--two { max-width: 360px; }
+  .settings__index { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; }
+  .swatches-band { margin-inline: 0; padding-inline: 0; }
+  .friends__list { max-width: 760px; }
+}
+
+/* petits téléphones (iPhone SE) : un peu moins de marge, tout tient */
+@media (max-width: 360px) {
+  .panel { padding: 18px 14px; }
+  .nav--bottom .nav__link .icon { padding: 4px 10px; }
+  .friend-row__link { gap: 12px; }
+}
+
+/* un bandeau qui défile ne doit jamais élargir la page (sinon tout déborde sur iPhone) */
+.subview, .settings__block, .panel { min-width: 0; max-width: 100%; }
+.swatches-band { max-width: calc(100% + 36px); }

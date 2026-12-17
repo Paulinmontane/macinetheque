@@ -190,7 +190,7 @@ function checkSeriesBlock() {
       what.textContent = 'Actualisation…';
       try {
         await refreshItem(item);
-        what.textContent = 'Fiche actualisée ✓';
+        what.textContent = 'Fiche actualisée';
         fix.hidden = true;
       } catch (error) { what.textContent = error.message; }
       fix.disabled = false;

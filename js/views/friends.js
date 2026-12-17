@@ -4,7 +4,7 @@
 //  confidentialité et bloc « Tes amis l'ont noté » des fiches.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, icon, toast, formatNumber, formatDate, debounce } from '../utils.js';
+import { h, icon, EMOJI_ICONS, toast, formatNumber, formatDate, debounce } from '../utils.js';
 import { state } from '../store.js';
 import { SITE_URL } from '../supabase.js';
 import { onPageRefresh } from '../live.js';
@@ -14,7 +14,7 @@ import {
   PSEUDO_RE, SHARE_FIELDS, saveProfile, loadFriendships, friendRequest, friendAccept, friendRemove,
   friendView, friendsActivity, friendsRatings, myWorkRatings, compatibility,
   searchPseudos, loadFriendShares, defaultShares, blockUser, loadFollowing, unfollow,
-  friendsFeed, react, REACTIONS, activityThread, addComment, deleteComment, activityText,
+  friendsFeed, react, REACTIONS, activityThread, addComment, deleteComment, activityText, sharedWithMe, CATEGORY_KEYS,
 } from '../friends.js';
 import { checkPendingPrivacy, sharesSummary, initialsOf, privacyBadge } from './privacy.js';
 
@@ -24,6 +24,9 @@ function migrationBanner() {
     h('p', {}, h('strong', {}, 'Une dernière étape pour activer cette page.')),
     h('p', {}, 'Dans Supabase, ouvre « SQL Editor », colle le contenu du fichier ', h('code', {}, 'supabase/migration_v4.sql'), ' puis clique sur « Run ». Recharge ensuite cette page. Tes données ne sont pas touchées.'));
 }
+
+/** Nom de chaque réaction du fil (lu par les lecteurs d'écran et au survol). */
+const REACTION_NAMES = { '❤️': 'J’adore', '🔥': 'Génial', '😂': 'Drôle', '😮': 'Surprenant', '👏': 'Bravo', '🍿': 'À voir' };
 
 const inviteLink = (pseudo) => `${SITE_URL}#/amis?ajouter=${encodeURIComponent(pseudo)}`;
 
@@ -55,7 +58,7 @@ export function privacyPanel() {
       h('p', { class: 'panel__sub' }, 'Choisis ce que tes amis voient de toi, pour tous ou ami par ami.'),
       privacyBadge(),
       h('div', { class: 'settings__actions' },
-        h('a', { class: 'btn btn--primary', href: '#/confidentialite' }, '🔒 Ce que mes amis voient'),
+        h('a', { class: 'btn btn--primary', href: '#/confidentialite' }, icon('lock', 16), 'Ce que mes amis voient'),
         h('a', { class: 'btn btn--small', href: '#/profil' }, 'Mon profil'),
         h('a', { class: 'btn btn--small', href: '#/amis' }, 'Gérer mes amis')));
   }
@@ -81,7 +84,7 @@ export function privacyPanel() {
 //  Page « Amis »
 // ---------------------------------------------------------------------------
 export function renderFriends(root, { query = '' } = {}) {
-  const head = pageHeader('Amis', 'Compare tes goûts avec tes proches. Chacun choisit ce qu’il partage.');
+  const head = pageHeader('Amis', 'Compare tes goûts avec tes proches.');
   if (!state.v4) { root.replaceChildren(head, migrationBanner()); return () => {}; }
   let alive = true;
   const params = new URLSearchParams(query);
@@ -246,8 +249,10 @@ export function renderFriends(root, { query = '' } = {}) {
     function paintReactions() {
       reactBox.replaceChildren(...REACTIONS.map((emoji) => {
         const n = counts[emoji] || 0;
-        const button = h('button', { class: `feed__react${mine === emoji ? ' is-mine' : ''}`, type: 'button', 'aria-pressed': String(mine === emoji), 'aria-label': `Réagir ${emoji}${n ? ` (${n})` : ''}` },
-          emoji, ...(n ? [h('span', { class: 'feed__count' }, String(n))] : []));
+        // (V7) l'emoji reste la valeur enregistrée dans la base, mais s'affiche en icône fine
+        const name = REACTION_NAMES[emoji] || 'Réagir';
+        const button = h('button', { class: `feed__react${mine === emoji ? ' is-mine' : ''}`, type: 'button', 'aria-pressed': String(mine === emoji), 'aria-label': `${name}${n ? ` (${n})` : ''}`, title: name },
+          icon(EMOJI_ICONS[emoji] || 'heart', 17), ...(n ? [h('span', { class: 'feed__count' }, String(n))] : []));
         button.addEventListener('click', async () => {
           const before = mine;
           const next = mine === emoji ? null : emoji;
@@ -311,12 +316,19 @@ export function renderFriends(root, { query = '' } = {}) {
 
   async function draw() {
     try {
-      const [{ friends, incoming, outgoing }, feed, choices, following] = await Promise.all([
-        loadFriendships(),
+      const ships = await loadFriendships();
+      const { incoming, outgoing } = ships;
+      const [feed, choices, following, sharing] = await Promise.all([
         state.social ? friendsFeed().catch(() => null) : friendsActivity().catch(() => []),
         state.social ? loadFriendShares().catch(() => new Map()) : Promise.resolve(new Map()),
         state.social ? loadFollowing().catch(() => []) : Promise.resolve([]),
+        state.social ? sharedWithMe(ships.friends.map((f) => f.id)).catch(() => null) : Promise.resolve(null),
       ]);
+      // V7 : en haut l'ami qui me partage tout, tout en bas celui qui ne me partage rien (puis par pseudo)
+      const sharedBy = (p) => sharing?.get(p.id) ?? 0;
+      const friends = sharing
+        ? [...ships.friends].sort((a, b) => sharedBy(b) - sharedBy(a) || a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity: 'base' }))
+        : ships.friends;
       if (!alive) return;
       const act = (label, fn, cls = 'btn btn--small') => {
         const button = h('button', { class: cls, type: 'button' }, label);
@@ -344,29 +356,54 @@ export function renderFriends(root, { query = '' } = {}) {
         if (!choice) return 'Ne voit rien de toi (à choisir)';
         return `De toi, ${sharesSummary(choice.shares || defaultShares())}`;
       };
+      // ce que l'ami me partage (V7, en petit)
+      const sharesLine = (person) => {
+        if (!sharing) return '';
+        const n = sharedBy(person);
+        return n >= CATEGORY_KEYS.length ? 'Te partage tout' : n ? `Te partage ${n} catégorie${n > 1 ? 's' : ''} sur ${CATEGORY_KEYS.length}` : 'Ne te partage rien';
+      };
+      /** Ligne d'un ami (V7, aérée) : toute la ligne ouvre son profil ; « … » montre Retirer / Bloquer. */
+      const friendRow = (p) => {
+        const actions = h('div', { class: 'friend-row__menu', hidden: true }, confirmRemove(p), ...(state.social ? [confirmBlock(p)] : []));
+        const more = h('button', { class: 'icon-btn friend-row__more', type: 'button', 'aria-label': `Plus d’actions pour ${p.pseudo}`, 'aria-expanded': 'false' }, icon('more', 20));
+        more.addEventListener('click', () => { const open = actions.hidden; actions.hidden = !open; more.setAttribute('aria-expanded', String(open)); });
+        const line = sharesLine(p);
+        const sees = seesLine(p);
+        return h('li', { class: 'friend-row', dataset: { shared: String(sharedBy(p)) } },
+          h('div', { class: 'friend-row__main' },
+            h('a', { class: 'friend-row__link', href: state.social ? `#/profil/${p.id}` : `#/ami/${p.id}` },
+              h('span', { class: 'person__avatar', 'aria-hidden': 'true' }, initialsOf(p.pseudo)),
+              h('span', { class: 'friend-row__text' },
+                h('strong', { class: 'friend-row__name' }, p.pseudo),
+                ...(line ? [h('span', { class: 'friend-row__line' }, line)] : []),
+                ...(sees ? [h('span', { class: `friend-row__sees${choices.get(p.id) ? '' : ' is-pending'}` }, sees)] : [])),
+              icon('chevron', 16)),
+            more),
+          actions);
+      };
       const activity = state.social ? (feed || []) : feed;
 
       body.replaceChildren(
-        ...(state.social && pseudoNow() ? [h('div', { class: 'friends__top' },
-          h('a', { class: 'btn', href: '#/profil' }, icon('user', 16), 'Mon profil'),
-          h('a', { class: 'btn btn--primary', href: '#/confidentialite' }, '🔒 Ce que mes amis voient'))] : []),
         ...(pseudoNow() ? [] : [pseudoPanel()]),
-        ...(pseudoNow() ? [invitedPanel(), invitePanel()].filter(Boolean) : []),
+        ...(pseudoNow() ? [invitedPanel()].filter(Boolean) : []),
         ...(incoming.length ? [h('section', { class: 'panel' },
           h('h2', { class: 'panel__title' }, `Demandes reçues (${incoming.length})`),
           h('ul', { class: 'people' }, incoming.map((p) => personRow(p,
             act('Accepter', async () => { await friendAccept(p.id); toast(`${p.pseudo} est maintenant ton ami`); checkPendingPrivacy(); }, 'btn btn--small btn--primary'),
             act('Refuser', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
+        h('section', { class: 'panel friends__list' },
+          h('div', { class: 'panel__head' },
+            h('h2', { class: 'panel__title' }, `Mes amis${friends.length ? ` (${friends.length})` : ''}`),
+            // simple raccourci (V7) vers « Ce que tes amis voient », dans l'onglet Profil de « Moi »
+            h('a', { class: 'link link--small friends__privacy', href: state.social ? '#/confidentialite' : '#/profil' }, icon('lock', 14), 'Confidentialité')),
+          ...(sharing && friends.length > 1 ? [h('p', { class: 'privacy__note' }, 'Ceux qui te partagent le plus en premier.')] : []),
+          friends.length
+            ? h('ul', { class: 'friend-rows' }, friends.map(friendRow))
+            : h('p', { class: 'muted' }, 'Pas encore d’ami. Ajoute-en un avec son pseudo ou envoie-lui ton lien d’invitation.')),
+        ...(pseudoNow() ? [invitePanel()] : []),
         ...(outgoing.length ? [h('section', { class: 'panel' },
           h('h2', { class: 'panel__title' }, 'Demandes envoyées'),
           h('ul', { class: 'people' }, outgoing.map((p) => personRow(p, h('span', { class: 'muted' }, 'En attente'), act('Annuler', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
-        h('section', { class: 'panel' },
-          h('h2', { class: 'panel__title' }, `Mes amis${friends.length ? ` (${friends.length})` : ''}`),
-          friends.length
-            ? h('ul', { class: 'people' }, friends.map((p) => personRow({ ...p, line: seesLine(p) },
-              h('a', { class: 'btn btn--small', href: state.social ? `#/profil/${p.id}` : `#/ami/${p.id}` }, 'Profil'),
-              confirmRemove(p), ...(state.social ? [confirmBlock(p)] : []))))
-            : h('p', { class: 'muted' }, 'Pas encore d’ami. Ajoute-en un avec son pseudo ou envoie-lui ton lien d’invitation.')),
         ...(following.length ? [h('section', { class: 'panel' },
           h('h2', { class: 'panel__title' }, `Je suis (${following.length})`),
           h('ul', { class: 'people' }, following.map((p) => personRow(p,
@@ -387,7 +424,7 @@ export function renderFriends(root, { query = '' } = {}) {
                 h('span', {}, h('strong', {}, a.pseudo), ' a noté '),
                 h('a', { href: itemUrl(a) }, a.title)),
               starDisplay(a.rating)))))] : [])),
-        h('p', { class: 'muted' }, h('a', { href: state.social ? '#/confidentialite' : '#/reglages' }, 'Choisir ce que mes amis voient de moi'), ' · ', h('a', { href: '#/listes' }, 'Mes listes')));
+        h('p', { class: 'muted friends__foot' }, h('a', { href: state.social ? '#/confidentialite' : '#/profil' }, 'Choisir ce que mes amis voient de moi'), ' · ', h('a', { href: '#/listes' }, 'Mes listes')));
       // lien « commentaire » d'une notification : on montre la discussion
       if (!scrolledToThread && params.get('activite')) {
         scrolledToThread = true;

@@ -1,6 +1,7 @@
 /* ============================================================================
    MaCinéthèque — feuille de style
-   Fond sombre, texte clair, une seule couleur d'accent (bleu givré par défaut, au choix dans Réglages), beaucoup d'air.
+   V7 : design sobre « Noir et blanc » (noir, blanc, gris, aucune couleur d'accent), icônes fines au trait, beaucoup d'air.
+   Les anciennes apparences (couleurs) restent au choix dans Réglages.
    Écrit « mobile d'abord » : les règles de base visent le téléphone, les blocs
    @media plus bas adaptent la mise en page aux écrans plus larges.
    ========================================================================== */
@@ -10,32 +11,32 @@
   /* Couleurs : valeurs du thème « Bleu givré » sombre. Le script js/theme.js
      les remplace avant l'affichage selon le thème et le mode choisis
      (page Réglages) : aucune couleur n'est écrite en dur ailleurs. */
-  --bg: #0D1015;            /* fond de page */
-  --surface: #151A21;       /* cartes, barre de navigation, fenêtres */
-  --surface-2: #1C222B;     /* champs, survols */
-  --line: #262E39;          /* bordures fines */
-  --line-strong: #323C4A;   /* bordures au survol */
-  --text: #E8EEF6;          /* texte principal */
-  --title: #E8EEF6;         /* grands titres */
-  --muted: #8B97A8;         /* texte secondaire */
-  --faint: #7D8898;         /* texte tertiaire */
-  --accent: #9ABAE6;        /* bleu givré : étoiles, boutons, graphiques */
-  --accent-text: #9ABAE6;   /* accent utilisé pour du texte (liens, onglet actif) */
-  --accent-strong: #B3CBEE; /* accent au survol */
-  --accent-press: #84A6D6;  /* accent pressé */
-  --accent-soft: rgba(154, 186, 230, 0.14);
-  --accent-line: rgba(154, 186, 230, 0.45);
-  --accent-ink: #0D1015;    /* texte posé sur l'accent */
-  --logo: #9ABAE6;          /* logo caméra */
-  --star-empty: #2E3642;    /* étoile vide */
-  --danger: #E07A7A;
-  --success: #7FC8A9;
-  --warning: #E2B36B;
-  --overlay: rgba(13, 16, 21, 0.86);        /* barres translucides */
-  --overlay-strong: rgba(13, 16, 21, 0.92);
-  --scrim: rgba(7, 9, 12, 0.8);             /* voile derrière les fenêtres */
+  --bg: #0A0A0B;            /* fond de page */
+  --surface: #141416;       /* cartes, barre de navigation, fenêtres */
+  --surface-2: #1C1C1F;     /* champs, survols */
+  --line: #27272A;          /* bordures fines */
+  --line-strong: #3A3A3F;   /* bordures au survol */
+  --text: #F4F4F5;          /* texte principal */
+  --title: #F4F4F5;         /* grands titres */
+  --muted: #A1A1A7;         /* texte secondaire */
+  --faint: #8F8F93;         /* texte tertiaire */
+  --accent: #F4F4F5;        /* « Noir et blanc » (V7) : étoiles, boutons, graphiques en blanc */
+  --accent-text: #F4F4F5;   /* accent utilisé pour du texte (liens, onglet actif) */
+  --accent-strong: #FFFFFF; /* accent au survol */
+  --accent-press: #D4D4D8;  /* accent pressé */
+  --accent-soft: rgba(244, 244, 245, 0.09);
+  --accent-line: rgba(244, 244, 245, 0.4);
+  --accent-ink: #0A0A0B;    /* texte posé sur l'accent */
+  --logo: #F4F4F5;          /* logo caméra */
+  --star-empty: #333338;    /* étoile vide */
+  --danger: #E07A76;
+  --success: #D4D4D8;
+  --warning: #C4C4C9;
+  --overlay: rgba(10, 10, 11, 0.78);        /* barres translucides */
+  --overlay-strong: rgba(10, 10, 11, 0.9);
+  --scrim: rgba(0, 0, 0, 0.72);             /* voile derrière les fenêtres */
   --shimmer: rgba(255, 255, 255, 0.05);     /* reflet des squelettes de chargement */
-  --shadow-color: rgba(0, 0, 0, 0.45);
+  --shadow-color: rgba(0, 0, 0, 0.5);
   --scheme: dark;
   --radius: 12px;
   --radius-sm: 8px;

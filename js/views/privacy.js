@@ -1,7 +1,8 @@
 // ============================================================================
-//  Confidentialité (V5) : page « Ce que mes amis voient » (#/confidentialite),
-//  écran plein écran à chaque nouvel ami (« Tout partager » ou « Choisir
-//  moi-même »), badge « Profil privé / Partagé » du profil.
+//  Confidentialité (V5) : partie « Ce que mes amis voient » de l'onglet Profil
+//  (V7 ; l'ancienne adresse #/confidentialite y mène), écran plein écran à
+//  chaque nouvel ami (« Tout partager » ou « Choisir moi-même »), badge
+//  « Profil privé / Partagé » du profil.
 //
 //  Rappel des règles (appliquées par la base, migration_v5_social.sql) :
 //    - réglage commun = ce que voient tous mes amis sans exception ;
@@ -11,7 +12,7 @@
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { state } from '../store.js';
-import { pageHeader, emptyState } from '../ui/cards.js';
+import { emptyState } from '../ui/cards.js';
 import { onPageRefresh } from '../live.js';
 import {
   CATEGORIES, CATEGORY_KEYS, PRESETS, defaultShares, sharedCount, sameShares, saveDefaultShares, saveProfile,
@@ -43,7 +44,7 @@ function categorySwitches(values, onChange, { idPrefix = 'share' } = {}) {
     states.set(cat.key, stateText);
     input.addEventListener('change', () => { paint(cat.key, input.checked); onChange(cat.key, input.checked, input); });
     return h('label', { class: 'switch privacy__row', for: `${idPrefix}-${cat.key}` },
-      h('span', { class: 'privacy__emoji', 'aria-hidden': 'true' }, cat.emoji),
+      h('span', { class: 'privacy__emoji', 'aria-hidden': 'true' }, icon(cat.icon, 18)),
       h('span', { class: 'privacy__text' },
         h('strong', {}, cat.label),
         h('span', { class: 'muted', id: `${idPrefix}-${cat.key}-text` }, cat.text),
@@ -52,7 +53,7 @@ function categorySwitches(values, onChange, { idPrefix = 'share' } = {}) {
   });
   function paint(key, on) {
     const node = states.get(key);
-    node.textContent = on ? '👥 Visible par mes amis' : '🔒 Privé';
+    node.textContent = on ? 'Visible par mes amis' : 'Privé';
     node.classList.toggle('is-on', on);
   }
   CATEGORY_KEYS.forEach((key) => paint(key, !!values[key]));
@@ -112,7 +113,7 @@ export function chooseForFriend(friend, { current = null, editing = false } = {}
     const status = h('p', { class: 'field__hint field__hint--error', 'aria-live': 'polite' });
     const custom = h('div', { class: 'fullsheet__custom', hidden: !editing || null },
       h('div', { class: 'privacy__quick' },
-        h('button', { class: 'btn btn--small', type: 'button', onClick: () => switches.set(PRESETS.none) }, '🔒 Tout privé'),
+        h('button', { class: 'btn btn--small', type: 'button', onClick: () => switches.set(PRESETS.none) }, 'Tout privé'),
         h('button', { class: 'btn btn--small', type: 'button', onClick: () => switches.set(defaultShares()) }, 'Comme pour tous mes amis'),
         h('button', { class: 'btn btn--small', type: 'button', onClick: () => switches.set(PRESETS.recommended) }, 'Recommandé')),
       switches.node);
@@ -125,9 +126,9 @@ export function chooseForFriend(friend, { current = null, editing = false } = {}
         close();
       } catch (error) { status.textContent = `Impossible d’enregistrer : ${error.message}`; button.disabled = false; }
     }
-    const shareAll = h('button', { class: 'btn btn--primary fullsheet__big', type: 'button' }, h('span', { 'aria-hidden': 'true' }, '👥'), 'Tout partager avec cette personne');
+    const shareAll = h('button', { class: 'btn btn--primary fullsheet__big', type: 'button' }, icon('friends', 20), 'Tout partager avec cette personne');
     shareAll.addEventListener('click', () => save(PRESETS.all, shareAll));
-    const chooseBtn = h('button', { class: 'btn fullsheet__big', type: 'button', hidden: editing || null }, h('span', { 'aria-hidden': 'true' }, '🎛️'), 'Choisir moi-même');
+    const chooseBtn = h('button', { class: 'btn fullsheet__big', type: 'button', hidden: editing || null }, icon('sliders', 20), 'Choisir moi-même');
     const confirm = h('button', { class: 'btn btn--primary', type: 'button', hidden: !editing || null }, 'Confirmer');
     chooseBtn.addEventListener('click', () => { custom.hidden = false; chooseBtn.hidden = true; confirm.hidden = false; custom.querySelector('input')?.focus(); });
     confirm.addEventListener('click', () => save(switches.values(), confirm));
@@ -173,27 +174,28 @@ export async function checkPendingPrivacy() {
 // ---------------------------------------------------------------------------
 //  Badge du profil
 // ---------------------------------------------------------------------------
-/** « 🔒 Profil privé » ou « 👥 Partagé avec tes amis (6 sur 9 catégories) » ; ouvre la page Confidentialité. */
+/** « Profil privé » ou « Partagé avec tes amis (6 sur 9 catégories) » ; mène à la partie « Ce que tes amis voient ». */
 export function privacyBadge(exceptions = 0) {
   const n = sharedCount(defaultShares());
   const text = n
-    ? `👥 Partagé avec tes amis (${n} sur ${CATEGORY_KEYS.length} catégories)`
-    : (exceptions ? '🔒 Privé par défaut' : '🔒 Profil privé');
+    ? `Partagé avec tes amis (${n} sur ${CATEGORY_KEYS.length} catégories)`
+    : (exceptions ? 'Privé par défaut' : 'Profil privé');
   return h('a', { class: `privacy-badge${n ? ' is-shared' : ''}`, href: '#/confidentialite', 'data-testid': 'privacy-badge' },
-    text, ...(exceptions ? [h('span', { class: 'privacy-badge__more' }, ` · ${exceptions} exception${exceptions > 1 ? 's' : ''}`)] : []),
+    icon(n ? 'friends' : 'lock', 14), text, ...(exceptions ? [h('span', { class: 'privacy-badge__more' }, ` · ${exceptions} exception${exceptions > 1 ? 's' : ''}`)] : []),
     icon('chevron', 14));
 }
 
 // ---------------------------------------------------------------------------
 //  Page « Ce que mes amis voient »
 // ---------------------------------------------------------------------------
-export function renderPrivacy(root) {
-  const back = h('a', { class: 'back', href: '#/profil' }, icon('back', 18), 'Mon profil');
-  const head = pageHeader('Ce que mes amis voient', 'Tu décides, catégorie par catégorie. Tout est vérifié par la base : ce qui est privé reste invisible, même par l’adresse directe.');
-  if (!state.social) { root.replaceChildren(back, head, socialMigrationBanner()); return () => {}; }
+/**
+ * Dessine « Ce que mes amis voient » dans `body` (onglet Profil, V7) : réglage commun, ami par ami,
+ * me trouver / me suivre, personnes bloquées. `extra()` = blocs ajoutés à la fin (ex. « Fin d'année »).
+ * Renvoie la fonction de nettoyage.
+ */
+export function mountPrivacy(body, { extra = () => [] } = {}) {
   let alive = true;
-  const body = h('div', { class: 'social privacy' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
-  root.replaceChildren(back, head, body);
+  body.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
 
   /** Enregistre le réglage commun (avec retour en arrière en cas d'échec). */
   async function saveCommon(next, previous, switches) {
@@ -223,7 +225,7 @@ export function renderPrivacy(root) {
     const summary = h('p', { class: 'privacy__summary', 'aria-live': 'polite' });
     const paintSummary = () => {
       const n = sharedCount(common);
-      summary.textContent = n ? `👥 Tes amis voient ${n} catégorie${n > 1 ? 's' : ''} sur ${CATEGORY_KEYS.length}.` : '🔒 Tout est privé : tes amis ne voient rien de toi.';
+      summary.textContent = n ? `Tes amis voient ${n} catégorie${n > 1 ? 's' : ''} sur ${CATEGORY_KEYS.length}.` : 'Tout est privé : tes amis ne voient rien de toi.';
     };
     const switches = categorySwitches(common, async (key, value, input) => {
       const previous = common;
@@ -294,13 +296,14 @@ export function renderPrivacy(root) {
     if (!alive) return;
 
     body.replaceChildren(
-      h('section', { class: 'panel' },
-        h('h2', { class: 'panel__title' }, 'Pour tous mes amis'),
+      h('section', { class: 'panel', id: 'profil-partage' },
+        h('h2', { class: 'panel__title' }, 'Ce que tes amis voient'),
+        h('p', { class: 'panel__sub privacy__note' }, 'Pour tous tes amis, catégorie par catégorie. Ce qui est privé reste invisible, même par l’adresse directe.'),
         summary,
-        h('div', { class: 'privacy__quick' }, quick('🔒 Tout privé', 'none'), quick('👥 Tout partager', 'all'), quick('⭐ Recommandé', 'recommended')),
+        h('div', { class: 'privacy__quick' }, quick('Tout privé', 'none'), quick('Tout partager', 'all'), quick('Recommandé', 'recommended')),
         h('p', { class: 'panel__sub' }, '« Recommandé » = tes notes et tes derniers visionnages seulement.'),
         switches.node,
-        h('a', { class: 'btn btn--primary privacy__preview', href: '#/profil?apercu=tous', 'data-testid': 'preview' }, icon('user', 18), 'Voir mon profil comme un ami')),
+        h('a', { class: 'btn privacy__preview', href: '#/profil?apercu=tous', 'data-testid': 'preview' }, icon('eye', 18), 'Voir mon profil comme un ami')),
       h('section', { class: 'panel' },
         h('h2', { class: 'panel__title' }, 'Ami par ami'),
         h('p', { class: 'panel__sub' }, 'À chaque nouvel ami, tu choisis ce qu’il voit. Une exception ne change que pour cette personne.'),
@@ -310,6 +313,7 @@ export function renderPrivacy(root) {
         h('div', { class: 'switches' },
           profileSwitch('discoverable', 'Me trouver par mon pseudo', 'Mon pseudo apparaît dans les suggestions quand quelqu’un cherche un ami (jamais mon email).', true),
           profileSwitch('allow_follow', 'On peut me suivre', 'Quelqu’un qui n’est pas mon ami peut me suivre et voir ce que montre mon réglage « Pour tous mes amis ».', false))),
+      ...extra(),
       ...blockedBox);
   }
   draw();

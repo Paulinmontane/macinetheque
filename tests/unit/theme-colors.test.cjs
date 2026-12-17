@@ -21,7 +21,7 @@ colors.push('#FF69B4', '#FFC0CB', '#FF1493', '#DB7093', '#C71585', '#FF00FF', '#
 for (const accent of colors) for (const mode of ['dark', 'light']) {
   count += 1;
   let p, t;
-  try { t = T.normalize({ preset: 'custom', accent, mode }); p = T.palette(t, mode); } catch (e) { errors.push(`${accent}/${mode} : exception ${e.message}`); continue; }
+  try { t = T.normalize({ preset: 'custom', accent, mode, v: 7 }); p = T.palette(t, mode); } catch (e) { errors.push(`${accent}/${mode} : exception ${e.message}`); continue; }
   if (!HEX.test(t.accent)) errors.push(`${accent} : couleur enregistrée invalide ${t.accent}`);
   for (const [k, v] of Object.entries(p)) {
     if (['scheme'].includes(k)) continue;
@@ -34,10 +34,27 @@ for (const accent of colors) for (const mode of ['dark', 'light']) {
   if (c(p.accent, p.bg) < 3) errors.push(`${accent}/${mode} : accent invisible`);
   if (c(p.text, p.bg) < 7 || c(p.muted, p.surface) < 4.5) errors.push(`${accent}/${mode} : texte illisible`);
 }
-// une couleur invalide enregistrée (navigateur ou Supabase) revient au Bleu givré
-for (const bad of ['{"preset":"custom","accent":"#GGG"}', '{"preset":"custom","accent":"rgb(1,2,3)"}', 'pas du json', '{"preset":"inconnu"}', '{"preset":"custom"}', 'null']) {
+// une couleur invalide enregistrée (navigateur ou Supabase) revient au « Noir et blanc » (V7)
+for (const bad of ['{"preset":"custom","accent":"#GGG","v":7}', '{"preset":"custom","accent":"rgb(1,2,3)","v":7}', 'pas du json', '{"preset":"inconnu","v":7}', '{"preset":"custom","v":7}', 'null']) {
   const t = T.normalize((() => { try { return JSON.parse(bad); } catch { return null; } })());
-  if (!(t.preset === 'givre' && t.accent === '#9ABAE6') && !(t.preset === 'custom' && t.accent === '#9ABAE6')) errors.push(`valeur enregistrée invalide ${bad} → ${JSON.stringify(t)}`);
+  if (!(t.preset === 'sobre' && t.accent === '#F4F4F5') && !(t.preset === 'custom' && t.accent === '#F4F4F5')) errors.push(`valeur enregistrée invalide ${bad} → ${JSON.stringify(t)}`);
+}
+// V7 : un thème enregistré avant la V7 devient « Noir et blanc » une seule fois, en gardant le mode ;
+// une ancienne apparence choisie après la V7 reste choisie
+for (const [old, mode] of [[{ preset: 'givre', accent: '#9ABAE6', mode: 'light' }, 'light'], [{ preset: 'custom', accent: '#FF69B4', mode: 'auto' }, 'auto'], [{ preset: 'rouge', mode: 'dark' }, 'dark']]) {
+  const t = T.normalize(old);
+  if (t.preset !== 'sobre' || t.mode !== mode || t.v !== 7) errors.push(`ancien thème ${JSON.stringify(old)} → ${JSON.stringify(t)}`);
+}
+if (T.normalize({ preset: 'givre', mode: 'dark', v: 7 }).preset !== 'givre') errors.push('apparence « Bleu givré » choisie après la V7 perdue');
+// palette « Noir et blanc » : uniquement des gris (sauf « danger »), lisible dans les deux modes
+for (const mode of ['dark', 'light']) {
+  const p = T.palette({ preset: 'sobre', v: 7 }, mode);
+  for (const [k, v] of Object.entries(p)) {
+    const m = /^#([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})$/.exec(v);
+    if (m && k !== 'danger') { const c = m.slice(1).map((x) => parseInt(x, 16)); if (Math.max(...c) - Math.min(...c) > 6) errors.push(`Noir et blanc ${mode} : --${k} = ${v} n'est pas un gris`); }
+  }
+  const c = (a, b) => T.contrast(a, b);
+  if (c(p['accent-ink'], p.accent) < 4.5 || c(p.text, p.bg) < 7 || c(p.muted, p.surface) < 4.5 || c(p.faint, p['surface-2']) < 4.5 || c(p.accent, p.bg) < 3) errors.push(`Noir et blanc ${mode} : contraste insuffisant`);
 }
 console.log(errors.length ? `❌ ${errors.length} problèmes sur ${count} palettes :\n` + [...new Set(errors)].slice(0, 30).join('\n') : `✅ ${count} palettes (${colors.length} couleurs × sombre/clair, dont 15 roses) : toutes valides et lisibles`);
 process.exit(errors.length ? 1 : 0);

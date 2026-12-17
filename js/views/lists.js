@@ -3,7 +3,7 @@
 //  liste, réordonnable au glisser-déposer), « #/l/<jeton> » (page publique en
 //  lecture seule, visible sans compte) et le bouton « Ajouter à une liste ».
 // ============================================================================
-import { h, svg, icon, toast } from '../utils.js';
+import { h, svg, icon, listIcon as iconOfList, hasIcon, EMOJI_ICONS, toast } from '../utils.js';
 import { state } from '../store.js';
 import { SITE_URL } from '../supabase.js';
 import { poster, itemUrl, typeLabel, emptyState, pageHeader } from '../ui/cards.js';
@@ -14,7 +14,8 @@ import {
 } from '../lists.js';
 import { loadFriendships } from '../friends.js';
 
-const EMOJIS = ['🎬', '🍿', '⭐', '❤️', '😂', '👻', '🚀', '🌍', '🎭', '📺'];
+// V7 : icônes fines au lieu des emojis (la clé de l'icône est enregistrée dans la colonne « emoji »)
+const LIST_ICONS = [['film', 'Film'], ['popcorn', 'Pop-corn'], ['star', 'Étoile'], ['heart', 'Cœur'], ['laugh', 'Rire'], ['ghost', 'Fantôme'], ['rocket', 'Fusée'], ['globe', 'Monde'], ['masks', 'Théâtre'], ['tv', 'Télé'], ['flame', 'Flamme'], ['list', 'Liste']];
 
 function migrationBanner() {
   return h('div', { class: 'banner' },
@@ -52,18 +53,24 @@ function openSheet(title, sub, ...content) {
   return { close: shut, panel };
 }
 
-/** Formulaire nom + emoji + description (création ou modification). */
+/** Formulaire nom + icône + description (création ou modification). */
 function openListForm({ list = null, onDone }) {
   const name = h('input', { class: 'input', type: 'text', maxlength: 80, value: list?.name || '', placeholder: 'ex. Soirées d’horreur', 'aria-label': 'Nom de la liste' });
-  const emoji = h('input', { class: 'input input--emoji', type: 'text', maxlength: 8, value: list?.emoji || '', placeholder: '🎬', 'aria-label': 'Emoji de la liste' });
+  // icône choisie : clé (V7) ; un ancien emoji est converti en l'icône la plus proche
+  let chosen = list?.emoji ? (hasIcon(list.emoji) ? list.emoji : EMOJI_ICONS[list.emoji] || 'list') : '';
   const desc = h('textarea', { class: 'input input--area', rows: 3, maxlength: 500, placeholder: 'Description (facultatif)', 'aria-label': 'Description' }, list?.description || '');
   const hint = h('p', { class: 'field__hint field__hint--error', 'aria-live': 'polite' });
   const save = h('button', { class: 'btn btn--primary', type: 'submit' }, list ? 'Enregistrer' : 'Créer la liste');
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
-  const quick = h('div', { class: 'emojis' }, EMOJIS.map((e) => h('button', { class: 'emojis__btn', type: 'button', 'aria-label': `Emoji ${e}`, onClick: () => { emoji.value = e; } }, e)));
+  const quick = h('div', { class: 'emojis', role: 'radiogroup', 'aria-label': 'Icône de la liste' });
+  const paintIcons = () => quick.replaceChildren(...LIST_ICONS.map(([key, label]) => h('button', {
+    class: 'emojis__btn', type: 'button', role: 'radio', 'aria-checked': String(chosen === key), 'aria-label': label,
+    onClick: () => { chosen = chosen === key ? '' : key; paintIcons(); }, // un 2e appui retire l'icône
+  }, icon(key, 20))));
+  paintIcons();
   const form = h('form', { class: 'modal__form', novalidate: true },
     h('label', { class: 'field' }, h('span', { class: 'field__label' }, 'Nom'), name),
-    h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Emoji (facultatif)'), h('div', { class: 'social__row' }, emoji), quick),
+    h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Icône (facultatif)'), quick),
     h('label', { class: 'field' }, h('span', { class: 'field__label' }, 'Description'), desc),
     hint,
     h('div', { class: 'modal__foot' }, cancel, save));
@@ -74,7 +81,7 @@ function openListForm({ list = null, onDone }) {
     if (!name.value.trim()) { hint.textContent = 'Donne un nom à ta liste.'; return; }
     save.disabled = true;
     try {
-      const patch = { name: name.value, description: desc.value, emoji: emoji.value };
+      const patch = { name: name.value, description: desc.value, emoji: chosen };
       const saved = list
         ? await updateList(list.id, { name: patch.name.trim(), description: patch.description.trim() || null, emoji: patch.emoji.trim() || null })
         : await createList(patch);
@@ -85,7 +92,8 @@ function openListForm({ list = null, onDone }) {
   name.focus();
 }
 
-const listTitle = (list) => [list.emoji, list.name].filter(Boolean).join(' ');
+/** Titre d'une liste : son icône fine (si elle en a une) puis son nom. */
+const listTitle = (list) => [...(list.emoji ? [h('span', { class: 'list-icon', 'aria-hidden': 'true' }, iconOfList(list.emoji))] : []), list.name];
 
 // ---------------------------------------------------------------------------
 //  Bouton « Ajouter à une liste » (réutilisable sur toutes les pages)
@@ -162,7 +170,7 @@ export function renderLists(root) {
     }
     body.replaceChildren(h('div', { class: 'listgrid' }, lists.map((list) => h('a', { class: 'listcard', href: `#/liste/${list.id}` },
       h('div', { class: 'listcard__covers', 'aria-hidden': 'true' },
-        list.covers.length ? list.covers.map((url) => h('img', { loading: 'lazy', alt: '', src: url })) : h('span', { class: 'listcard__emoji' }, list.emoji || '🎬')),
+        list.covers.length ? list.covers.map((url) => h('img', { loading: 'lazy', alt: '', src: url })) : h('span', { class: 'listcard__emoji' }, iconOfList(list.emoji || 'film', 34))),
       h('div', { class: 'listcard__body' },
         h('h2', { class: 'listcard__name' }, listTitle(list)),
         h('p', { class: 'muted' }, `${list.count} œuvre${list.count > 1 ? 's' : ''}`),
@@ -455,7 +463,7 @@ export function renderPublicList(root, token, { links = false } = {}) {
     };
     body.replaceChildren(
       h('header', { class: 'page-head' },
-        h('h1', { class: 'page-title' }, [data.emoji, data.name].filter(Boolean).join(' ')),
+        h('h1', { class: 'page-title' }, listTitle(data)),
         ...(data.description ? [h('p', { class: 'page-sub' }, data.description)] : []),
         h('p', { class: 'page-sub' }, `Une liste de ${data.owner} · ${items.length} œuvre${items.length > 1 ? 's' : ''}`)),
       items.length ? h('div', { class: 'grid' }, items.map(tile)) : h('p', { class: 'muted' }, 'Cette liste est vide pour le moment.'));
