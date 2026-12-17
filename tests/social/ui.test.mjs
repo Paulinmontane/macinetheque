@@ -90,14 +90,16 @@ check('adresse directe : épisodes notés visibles (notes partagées), épisode 
 
 // ---- A ouvre son profil (V7 : onglet Profil de « Moi ») : ce que ses amis voient + badge ; séries en cours dans l'aperçu
 await pa.goto(`${SITE}#/profil`);
+await pa.waitForSelector('.me--home', { timeout: 8000 });
+check('mon profil : badge Privé / Partagé visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
+await pa.goto(`${SITE}#/profil/partage`); // V7 : rangé comme sur l'iPhone, une page par réglage
 await pa.waitForSelector('#profil-partage', { timeout: 8000 });
 txt = await pa.locator('#view').innerText();
 check('mon profil : partie « Ce que tes amis voient »', txt.includes('Ce que tes amis voient'));
-check('mon profil : badge Privé / Partagé visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
 await pa.goto(`${SITE}#/profil?apercu=tous`);
 await pa.waitForSelector('.profile__preview', { timeout: 8000 });
 await pa.goto(`${SITE}#/profil/${A.id}`);
-await pa.waitForSelector('#profil-partage', { timeout: 8000 });
+await pa.waitForSelector('.me--home', { timeout: 8000 });
 check('mon propre profil par son adresse → onglet Profil', (await pa.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
 // ---- page Confidentialité : « Tout partager », puis aperçu comme un ami
 await pa.goto(`${SITE}#/confidentialite`);
@@ -107,7 +109,11 @@ await pa.getByRole('button', { name: 'Recommandé', exact: true }).click();
 await pa.waitForTimeout(500);
 const prof = (await rest(A, `profiles?user_id=eq.${A.id}`)).data[0];
 check('« Recommandé » = notes + derniers visionnages', prof.share_notes && prof.share_recent && !prof.share_stats && !prof.share_comments);
+await pa.goto(`${SITE}#/profil/ami-par-ami`); // V7 : « Ami par ami » a sa propre page
+await pa.waitForSelector('.privacy__friends');
 check('exception de Romain affichée', (await pa.locator('.privacy__friends').innerText()).includes('Exception'));
+await pa.goto(`${SITE}#/confidentialite`);
+await pa.waitForSelector('[data-testid=preview]');
 await pa.click('[data-testid=preview]');
 await pa.waitForSelector('.profile__preview');
 txt = await pa.locator('#view').innerText();

@@ -51,7 +51,7 @@ export function renderTasteMap(root) {
 
   function draw() {
     const profile = currentProfile(); // (sans ce que j'ai retiré)
-    const header = pageHeader('Ma carte des goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.');
+    const header = pageHeader('Ma carte des goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
     if (profile.rated < MIN_RATED) {
       root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Pas encore assez de notes', text: `Note au moins ${MIN_RATED} films ou séries : ta carte des goûts apparaîtra ici.`, action: h('a', { class: 'btn', href: '#/pour-toi' }, 'Voir mes suggestions') }));
       return;

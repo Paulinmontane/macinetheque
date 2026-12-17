@@ -197,7 +197,7 @@ if (want(3)) {
   void mine;
   const p = await page();
   await login(p, u);
-  await p.goto(`${SITE}#/reglages`);
+  await p.goto(`${SITE}#/reglages/abonnements`); // V7 : une page par catégorie de réglages
   await p.waitForSelector('.subs__item', { timeout: 20000 });
   check('Réglages : « Mes abonnements » avec les plateformes de France', (await p.locator('.subs__item').count()) === 5 && /Mes abonnements/.test(await view(p)));
   await p.locator('.subs__item', { hasText: 'Netflix' }).click();
@@ -245,7 +245,7 @@ if (want(4)) {
   await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 20000 });
   check('panne TMDB : fiche d’un film → « Disponibilité inconnue : TMDB ne répond pas pour le moment »', /TMDB ne répond pas pour le moment/.test(await p.locator('.where').innerText()), await p.locator('.where').innerText());
   check('panne TMDB : le reste de la fiche (titre, étoiles) est là', (await p.locator('.item__title, h1').count()) >= 1);
-  await p.goto(`${SITE}#/reglages`);
+  await p.goto(`${SITE}#/reglages/abonnements`);
   await p.waitForSelector('.subs__grid', { timeout: 15000 });
   await p.waitForFunction(() => !document.querySelector('.subs__grid .spinner'), null, { timeout: 25000 });
   check('panne TMDB : Réglages → message clair pour la liste des plateformes', /ne se charge pas pour le moment/.test(await p.locator('.subs__grid').innerText()), await p.locator('.subs__grid').innerText());
@@ -271,8 +271,11 @@ if (want(5)) {
   await p.waitForTimeout(500);
   check('sans clé : pas de bloc « Où regarder » sur la fiche', (await p.locator('.where').count()) === 0);
   await p.goto(`${SITE}#/reglages`);
+  await p.waitForSelector('.settings--home', { timeout: 15000 });
+  const noSubs = (await p.locator('.rowlink[data-section="abonnements"]').count()) === 0;
+  await p.goto(`${SITE}#/reglages/apropos`);
   await p.waitForSelector('.about', { timeout: 15000 });
-  const text = await view(p);
+  const text = noSubs ? await view(p) : 'Mes abonnements';
   check('sans clé : pas de « Mes abonnements » ; « À propos » sans mention de TMDB', !/Mes abonnements/.test(text) && /À propos et sources/.test(text) && !/TMDB/.test(await p.locator('.about').innerText()));
   await p.goto(`${SITE}#/a-voir`);
   await p.waitForSelector('.panel, .empty, .watch-grid, h1', { timeout: 15000 });
@@ -310,7 +313,7 @@ if (want(6)) {
     await p.waitForSelector('.where');
     await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
     check(`${label} : fiche et « Où regarder » sans débordement`, (await overflow(p)) <= 1 && (await p.locator('.where img').count()) >= 1, String(await overflow(p)));
-    await p.goto(`${SITE}#/reglages`);
+    await p.goto(`${SITE}#/reglages/abonnements`);
     await p.waitForSelector('.subs__item');
     check(`${label} : Réglages (abonnements, À propos) sans débordement`, (await overflow(p)) <= 1, String(await overflow(p)));
     check(`${label} : aucun texte « null/undefined/NaN », aucune erreur JavaScript`, !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));

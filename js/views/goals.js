@@ -121,7 +121,7 @@ export function friendGoalsCard(goals, { title = 'Objectifs' } = {}) {
 export function renderGoals(root) {
   if (!state.social) {
     root.replaceChildren(
-      pageHeader('Objectifs', 'Tes défis personnels et ceux avec tes amis.'),
+      pageHeader('Objectifs', 'Tes défis personnels et ceux avec tes amis.', ['#/reglages', 'Réglages']),
       h('div', { class: 'banner' },
         h('p', {}, h('strong', {}, 'Une dernière étape pour activer les objectifs.')),
         h('p', {}, 'Dans Supabase, ouvre « SQL Editor », colle le contenu du fichier ', h('code', {}, 'supabase/migration_v5_social.sql'), ' puis clique sur « Run ». Recharge ensuite cette page. Tes notes ne sont pas touchées.')));
@@ -136,7 +136,7 @@ export function renderGoals(root) {
   let challengesState = { loading: true, error: null, list: [] };
 
   root.replaceChildren(
-    pageHeader('Objectifs', 'Fixe-toi des objectifs et défie tes amis.'),
+    pageHeader('Objectifs', 'Fixe-toi des objectifs et défie tes amis.', ['#/reglages', 'Réglages']),
     h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'En cours'), current),
     newGoalPanel(),
     h('section', { class: 'panel' },

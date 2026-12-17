@@ -69,7 +69,7 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   check(`${tag} cloche : 4 non lues`, await page.locator('.nbell__count').innerText() === '4' && await page.locator('.nbell').isVisible());
 
   // ---- réglages
-  await page.goto(`${SITE}#/reglages`);
+  await page.goto(`${SITE}#/reglages/notifications`);
   await page.waitForSelector('.nset .nset__type');
   await page.waitForSelector('.nset__device:not(:empty)');
   const section = page.locator('.nset');
@@ -186,7 +186,7 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   const u = await mkUser('nold');
   const page = await openPage(b, { phone: true, light: false, oldIos: true });
   await login(page, u);
-  await page.goto(`${SITE}#/reglages`);
+  await page.goto(`${SITE}#/reglages/notifications`);
   await page.waitForSelector('.nset__device:not(:empty)');
   check('[iPhone iOS 15] message : il faut iOS 16.4 ou plus', /16\.4/.test(await page.locator('.nset__device').innerText()));
   await page.context().close();

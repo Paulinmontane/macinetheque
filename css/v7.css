@@ -74,7 +74,7 @@ body { letter-spacing: -0.005em; }
 
 /* lignes cliquables façon réglages d'iPhone */
 .panel--list { padding-bottom: 6px; }
-.rowlinks { display: grid; margin: 0 -6px; }
+.rowlinks { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 -6px; }
 .rowlink {
   display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 6px;
   border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 0.95rem;
@@ -180,3 +180,19 @@ body { letter-spacing: -0.005em; }
 /* un bandeau qui défile ne doit jamais élargir la page (sinon tout déborde sur iPhone) */
 .subview, .settings__block, .panel { min-width: 0; max-width: 100%; }
 .swatches-band { max-width: calc(100% + 36px); }
+
+/* ---------------------------------------------------------------- Réglages et Profil rangés comme sur l'iPhone (V7, retour de Paulin)
+   La page principale = des groupes de lignes courtes ; chaque ligne ouvre sa propre page, avec « ‹ Retour » en haut. */
+.settings__title { margin: 2px 0 6px; }
+.settings__group-label {
+  margin: 20px 4px 8px; color: var(--muted); font-size: 0.76rem; font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase;
+}
+.settings--home .panel--list, .me--home .panel--list { padding-block: 4px; margin-bottom: 0; }
+.rowlink__value {
+  flex: 0 1 auto; min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-weight: 500; font-size: 0.88rem;
+}
+.settings--page > .back, .me--page > .back { margin-top: 2px; }
+.settings--page .panel:first-of-type .panel__title, .me--page .panel:first-of-type .panel__title { font-size: 1.35rem; }
+.page-head > .back { display: inline-flex; margin-bottom: 10px; }

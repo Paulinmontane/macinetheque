@@ -155,7 +155,7 @@ async function openAddSheet(item) {
 //  Page « Mes listes »
 // ---------------------------------------------------------------------------
 export function renderLists(root) {
-  const head = pageHeader('Mes listes', 'Rassemble des films et des séries comme tu veux, et partage-les.');
+  const head = pageHeader('Mes listes', 'Rassemble des films et des séries comme tu veux, et partage-les.', ['#/reglages', 'Réglages']);
   if (!state.v4) { root.replaceChildren(head, migrationBanner()); return () => {}; }
   let alive = true;
   const body = h('div', {}, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));

@@ -274,7 +274,7 @@ if (want(4)) {
   await rate(S, sev, 5, { season: 1, episode: 1 }); await rate(S, sev, 4, { season: 1, episode: 2 });
   await rest(S, 'watchlist', { method: 'POST', body: { item_id: alien.id } });
 
-  const login2 = async (conf, u) => { const p = await open(b, conf); await cut(p); await login(p, u); await p.goto(`${SITE}#/compte`); await p.waitForSelector('.data'); return p; };
+  const login2 = async (conf, u) => { const p = await open(b, conf); await cut(p); await login(p, u); await p.goto(`${SITE}#/reglages/donnees`); await p.waitForSelector('.data'); return p; };
   const fileOf = (json) => ({ name: 'sauvegarde.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
 
   // -- export réel depuis le site (téléchargement)

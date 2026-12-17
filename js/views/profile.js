@@ -11,7 +11,7 @@ import { formatRating } from '../rating.js';
 import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
-import { poster, itemUrl, typeLabel, emptyState } from '../ui/cards.js';
+import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved } from '../ui/confirm.js';
@@ -20,7 +20,7 @@ import { friendsRatingsBlock, privacyPanel } from './friends.js';
 import { BADGES } from '../badges.js';
 import {
   profileView, friendWork, DEFAULT_VIEWER, loadFriendShares, defaultShares, friendRequest, friendAccept,
-  follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS,
+  follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS, sharedCount,
 } from '../friends.js';
 import { privacyBadge, chooseForFriend, sharesSummary, initialsOf, socialMigrationBanner, mountPrivacy } from './privacy.js';
 
@@ -108,16 +108,38 @@ export function renderMyProfile(root, { section = null } = {}) {
         h('span', { class: 'muted' }, 'En décembre seulement : ta place parmi tes amis qui l’ont aussi activé.')),
       rankingInput, h('span', { class: 'switch__track', 'aria-hidden': 'true' }))))];
 
-  const sharing = h('div', { class: 'social privacy' });
-  root.replaceChildren(h('div', { class: 'me' }, head, favs, sharing));
-  const stop = mountPrivacy(sharing, { extra: yearEnd });
-  // arrivée par l'ancienne adresse #/confidentialite : directement à « Ce que tes amis voient »
-  if (section === 'partage') {
-    const go = () => { const node = document.getElementById('profil-partage'); if (node) node.scrollIntoView({ block: 'start' }); else if (Date.now() - t0 < 4000) setTimeout(go, 120); };
-    const t0 = Date.now();
-    go();
+  // ---- V7 (retour de Paulin) : rangé comme les Réglages de l'iPhone. « Profil » = l'en-tête + une courte
+  // liste ; chaque ligne ouvre SA page (#/profil/<id>) avec un lien retour en haut.
+  // #/confidentialite (ancienne adresse) ouvre « Ce que mes amis voient ».
+  if (section) {
+    const page = h('div', { class: 'me me--page' }, backLink('#/profil', 'Profil'));
+    window.scrollTo(0, 0);
+    if (section === 'favoris') { page.append(favs); root.replaceChildren(page); return () => {}; }
+    const sharing = h('div', { class: 'social privacy' });
+    page.append(sharing);
+    root.replaceChildren(page);
+    return mountPrivacy(sharing, { extra: yearEnd, only: section });
   }
-  return stop;
+
+  const pinned = ['fav_film', 'fav_serie'].filter((field) => state.profile?.[field]).length;
+  const shared = sharedCount(defaultShares());
+  const row = (href, iconName, label, value = '') => h('a', { class: 'rowlink', href, dataset: { section: href.split('/').pop() } },
+    h('span', { class: 'rowlink__icon' }, icon(iconName, 18)),
+    h('span', { class: 'rowlink__label' }, label),
+    ...(value ? [h('span', { class: 'rowlink__value' }, value)] : []),
+    icon('chevron', 16));
+  const group = (label, ...rows) => [h('p', { class: 'settings__group-label' }, label), h('section', { class: 'panel panel--list' }, h('div', { class: 'rowlinks' }, rows))];
+  root.replaceChildren(h('div', { class: 'me me--home' }, head,
+    ...group('Sur mon profil',
+      row('#/profil/favoris', 'pin', 'Mes favoris', pinned ? `${pinned} épinglé${pinned > 1 ? 's' : ''}` : ''),
+      row('#/profil?apercu=tous', 'eye', 'Voir mon profil comme un ami')),
+    ...group('Ce que mes amis voient',
+      row('#/profil/partage', 'lock', 'Pour tous mes amis', shared ? `${shared} sur ${CATEGORY_KEYS.length}` : 'Tout privé'),
+      row('#/profil/ami-par-ami', 'friends', 'Ami par ami'),
+      row('#/profil/visibilite', 'search', 'Me trouver et me suivre'),
+      row('#/profil/fin-annee', 'trophy', 'Fin d’année', state.prefs?.year_ranking ? 'Activé' : 'Désactivé'),
+      row('#/profil/bloques', 'ban', 'Personnes bloquées'))));
+  return () => {};
 }
 
 // ---------------------------------------------------------------------------

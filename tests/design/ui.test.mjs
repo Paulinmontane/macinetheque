@@ -1,5 +1,6 @@
 // Tests navigateur de la V7, mission 1 (design sobre et mobile) : thème « Noir et blanc », aucun emoji,
-// barre du bas à 5 onglets (Moi), Réglages et Profil en 2 onglets, page Amis aérée et triée.
+// barre du bas à 5 onglets (Moi), Réglages et Profil en 2 onglets rangés comme sur l'iPhone (une page par
+// catégorie, bouton retour partout), page Amis aérée et triée.
 // Pile locale + comptes de test, sources de films coupées (jamais de vraies données).
 //   WebKit (moteur de Safari, iPhone) :  PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/design/ui.test.mjs
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
@@ -96,17 +97,27 @@ check('« Moi » ouvre Réglages, onglet actif', (await p.locator('.subnav--two 
 check('« Moi » est l’onglet actif de la barre', await p.locator(`${navSel} .nav__link[aria-label="Moi"]`).evaluate((n) => n.classList.contains('is-active')));
 
 // ============================================================================ 3. Réglages
-console.log('\n— 3. Onglet Réglages : tous les paramètres de l’appli');
-await p.waitForSelector('#reglages-compte');
-const blocks = await p.$$eval('.settings__block', (n) => n.map((x) => x.id.replace('reglages-', '')));
-for (const id of ['espace', 'apparence', 'notifications', 'objectif', 'statistiques', 'actualisation', 'compte', 'donnees', 'apropos']) check(`bloc « ${id} » présent`, blocks.includes(id));
-check('l’adresse du compte est affichée', (await p.locator('.account__email').textContent()) === A.email);
-check('« Mon espace » : listes, badges, import', (await p.locator('.rowlink').count()) >= 3);
+console.log('\n— 3. Onglet Réglages : rangé comme sur l’iPhone (courte liste, une page par catégorie)');
+await p.waitForSelector('.settings--home');
+const cats = await p.$$eval('.settings--home .rowlink', (n) => n.map((x) => x.dataset.section || x.getAttribute('href')));
+for (const id of ['apparence', 'notifications', 'objectif', 'statistiques', 'actualisation', 'compte', 'donnees', 'apropos']) check(`ligne « ${id} » présente`, cats.includes(id));
+check('« Mon espace » : objectifs, listes, badges, import', ['#/listes', '#/badges', '#/importer'].every((x) => cats.includes(x)), cats.join(','));
+check('rien n’est déplié sur la page principale (pas de thèmes, pas d’interrupteurs)', (await p.locator('.settings--home .swatch, .settings--home .switch, .settings--home .subs__grid').count()) === 0);
+const homeH = await p.evaluate(() => document.documentElement.scrollHeight);
+check(`page Réglages courte (${homeH} px)`, homeH < 1900, String(homeH));
+check('valeur affichée à droite d’Apparence (« Noir et blanc · … »)', /Noir et blanc/.test(await p.locator('.rowlink[data-section="apparence"] .rowlink__value').textContent()));
+check('Réglages : pas de débordement sur le côté', await noOverflow(p));
+check('Réglages : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
+await shot(p, '02-reglages', true);
+// Apparence : sa propre page, avec un retour
+await p.locator('.rowlink[data-section="apparence"]').click();
+await p.waitForSelector('#reglages-apparence .swatches-band');
+check('Apparence s’ouvre sur sa page (#/reglages/apparence)', /#\/reglages\/apparence$/.test(p.url()), p.url());
+check('page d’une catégorie : lien « Réglages » en haut, pas de sous-onglets', (await p.locator('.settings--page > .back').textContent()).includes('Réglages') && (await p.locator('.subnav--two').count()) === 0);
 const band = await p.locator('.swatches-band').evaluate((n) => ({ scroll: n.scrollWidth, width: n.clientWidth, count: n.querySelectorAll('.swatch').length }));
 check(`thèmes dans un bandeau qu’on fait défiler (${band.count} thèmes)`, band.count >= 11 && (!phone || band.scroll > band.width), JSON.stringify(band));
 check('« Noir et blanc » coché', await p.locator('.swatch[data-preset="sobre"]').getAttribute('aria-checked') === 'true');
-await shot(p, '02-reglages');
-// une ancienne apparence reste au choix
+await shot(p, '02b-apparence');
 await p.locator('.swatch[data-preset="givre"]').scrollIntoViewIfNeeded();
 await p.locator('.swatch[data-preset="givre"]').click();
 await p.waitForTimeout(300);
@@ -114,49 +125,91 @@ check('ancienne apparence « Bleu givré » toujours au choix (accent bleu)', !i
 await p.locator('.settings__actions .btn').first().click();
 await p.waitForTimeout(300);
 check('« Revenir au Noir et blanc »', (await p.evaluate(() => window.MCTheme.get().preset)) === 'sobre' && isGray(await cssVar(p, '--accent')));
-// bilan de l'année : désactivé par défaut, s'enregistre
+await p.locator('.settings--page > .back').click();
+await p.waitForSelector('.settings--home');
+check('« ‹ Réglages » ramène à la liste, onglets de Moi revenus', /#\/reglages$/.test(p.url()) && (await p.locator('.subnav--two').count()) === 1, p.url());
+// Statistiques : bilan de l'année désactivé par défaut, s'enregistre
+await p.locator('.rowlink[data-section="statistiques"]').click();
+await p.waitForSelector('#pref-year-recap', { state: 'attached' });
 const recap = p.locator('#pref-year-recap');
 check('« Ton année ciné » désactivé par défaut', !(await recap.isChecked()));
-await recap.evaluate((n) => n.scrollIntoView({ block: 'center' }));
 await p.locator('label[for="pref-year-recap"]').click();
 await p.waitForTimeout(1200);
 const prefs = (await rest(A, 'user_settings?select=prefs')).data[0]?.prefs || {};
 check('« Ton année ciné » activé et enregistré dans la base', prefs.year_recap === true, JSON.stringify(prefs));
-check('Réglages : pas de débordement sur le côté', await noOverflow(p));
-check('Réglages : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
-// ancienne adresse « Compte »
+// Notifications : sa page (plus de longue liste dépliée dans Réglages)
+await go(p, '#/reglages/notifications', '#reglages-notifications .panel');
+check('Notifications : page à part avec retour', (await p.locator('.settings--page > .back').count()) === 1 && !(await emojisOn(p)) && await noOverflow(p));
+await shot(p, '02c-notifications');
+// anciennes adresses
 await go(p, '#/compte', '#reglages-compte');
-check('#/compte → onglet Réglages, bloc Compte', (await p.locator('.subnav--two [aria-current="page"]').textContent()) === 'Réglages');
-await p.waitForTimeout(500);
-const compteTop = await p.locator('#reglages-compte').evaluate((n) => n.getBoundingClientRect().top);
-check('#/compte arrive directement au bloc Compte', compteTop < 200, String(Math.round(compteTop)));
+check('#/compte → page Compte (avec retour)', (await p.locator('.settings--page > .back').count()) === 1);
+check('l’adresse du compte est affichée', (await p.locator('.account__email').textContent()) === A.email);
+await go(p, '#/reglages?section=donnees', '#reglages-donnees');
+check('#/reglages?section=donnees → page Mes données', (await p.locator('#reglages-donnees .data').count()) === 1);
 
 // ============================================================================ 4. Profil
-console.log('\n— 4. Onglet Profil : ce que mes amis voient de moi');
+console.log('\n— 4. Onglet Profil : en-tête + courte liste, une page par réglage');
+await go(p, '#/reglages', '.settings--home');
 await p.locator('.subnav--two a', { hasText: 'Profil' }).click();
-await p.waitForSelector('#profil-partage', { timeout: 15000 });
+await p.waitForSelector('.me--home', { timeout: 15000 });
 check('onglet Profil actif', (await p.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
 check('mon pseudo en titre', (await p.locator('.me__head .page-title').textContent()) === A.pseudo);
+const profRows = await p.$$eval('.me--home .rowlink', (n) => n.map((x) => x.dataset.section));
+check('lignes : favoris, aperçu, partage, ami par ami, visibilité, fin d’année, bloqués', ['favoris', 'partage', 'ami-par-ami', 'visibilite', 'fin-annee', 'bloques'].every((x) => profRows.includes(x)), profRows.join(','));
+check('rien n’est déplié sur le Profil', (await p.locator('.me--home .switch').count()) === 0);
+check('Profil : pas de débordement', await noOverflow(p));
+check('Profil : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
+await shot(p, '03-profil', true);
+await p.locator('.rowlink[data-section="partage"]').click();
+await p.waitForSelector('#profil-partage', { timeout: 15000 });
+check('« Pour tous mes amis » : sa page, avec « ‹ Profil »', (await p.locator('.me--page > .back').textContent()).includes('Profil') && (await p.locator('.subnav--two').count()) === 0);
 check('9 catégories avec une icône fine (aucun emoji)', (await p.locator('#profil-partage .privacy__emoji svg').count()) === 9);
 check('« Mes statistiques » fait partie des choix', (await p.locator('#profil-partage .privacy__row', { hasText: 'Mes statistiques' }).count()) === 1);
-check('« Ami par ami » et « Fin d’année » présents', (await p.locator('.panel__title', { hasText: 'Ami par ami' }).count()) === 1 && (await p.locator('#profil-fin-annee').count()) === 1);
 await p.locator('#profil-partage label[for="share-stats"]').click();
 await p.waitForTimeout(1200);
 check('catégorie « statistiques » partagée → enregistrée', (await rest(A, `profiles?user_id=eq.${A.id}&select=share_stats`)).data[0]?.share_stats === true);
-await p.locator('label[for="pref-year-ranking"]').evaluate((n) => n.scrollIntoView({ block: 'center' }));
+await shot(p, '03b-partage');
+await p.locator('.me--page > .back').click();
+await p.waitForSelector('.me--home');
+check('« ‹ Profil » ramène à la liste du Profil', /#\/profil$/.test(p.url()), p.url());
+await p.locator('.rowlink[data-section="fin-annee"]').click();
+await p.waitForSelector('label[for="pref-year-ranking"]');
 await p.locator('label[for="pref-year-ranking"]').click();
 await p.waitForTimeout(1200);
 const prefs2 = (await rest(A, 'user_settings?select=prefs')).data[0]?.prefs || {};
 check('classement de fin d’année activé (et bilan gardé)', prefs2.year_ranking === true && prefs2.year_recap === true, JSON.stringify(prefs2));
-check('Profil : pas de débordement', await noOverflow(p));
-check('Profil : aucun emoji', !(await emojisOn(p)), await emojisOn(p));
-await p.evaluate(() => window.scrollTo(0, 0));
-await shot(p, '03-profil');
+await go(p, '#/profil/ami-par-ami', '#profil-ami-par-ami');
+check('« Ami par ami » : page à part', (await p.locator('#profil-ami-par-ami .person').count()) === 3);
 await go(p, '#/confidentialite', '#profil-partage');
-check('#/confidentialite → onglet Profil', (await p.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
+check('#/confidentialite → « Pour tous mes amis »', (await p.locator('.me--page > .back').count()) === 1);
 await p.locator('[data-testid="preview"]').click();
 await p.waitForSelector('.profile__preview');
 check('« Voir mon profil comme un ami » : aperçu, sans les onglets de Moi', (await p.locator('.subnav--two').count()) === 0);
+
+// ============================================================================ 4b. bouton retour partout
+console.log('\n— 4b. Un bouton retour sur chaque page ouverte depuis Moi (et Notifications, Mes refus, Carte des goûts)');
+for (const [hash, label] of [['#/objectifs', 'Réglages'], ['#/listes', 'Réglages'], ['#/badges', 'Réglages'], ['#/importer', 'Réglages'], ['#/notifications', 'Collection'], ['#/refus', 'Pour toi'], ['#/gouts', 'Pour toi']]) {
+  const r = await p.context().newPage(); // adresse ouverte directement (nouvel onglet, même session) : le retour mène à la page parente
+  await r.goto(`${SITE}${hash}`);
+  await r.waitForSelector('#view .back', { timeout: 20000 });
+  const text = (await r.locator('#view .back').first().textContent()).trim();
+  check(`${hash} : bouton retour « ${label} »`, text === label, text);
+  await r.close();
+}
+await go(p, '#/reglages', '.settings--home');
+await p.locator('.rowlink[href="#/objectifs"]').click();
+await p.waitForSelector('#view .back');
+await shot(p, '05-objectifs');
+await p.locator('#view .back').first().click();
+await p.waitForSelector('.settings--home');
+check('Objectifs → « ‹ Réglages » revient aux Réglages', /#\/reglages$/.test(p.url()), p.url());
+await go(p, '#/profil', '.me--home');
+await go(p, '#/objectifs', '#view .back');
+check('ouvert depuis le Profil : le bouton s’appelle « Retour »', (await p.locator('#view .back').first().textContent()).trim() === 'Retour');
+await p.locator('#view .back').first().click();
+await p.waitForSelector('.me--home');
+check('« Retour » ramène au Profil', /#\/profil$/.test(p.url()), p.url());
 
 // ============================================================================ 5. Amis
 console.log('\n— 5. Page Amis : aérée, triée (qui me partage le plus en haut)');

@@ -61,7 +61,7 @@ export function renderBadges(root) {
 
   const goal = goalCard({ link: false });
   root.replaceChildren(
-    pageHeader('Badges', `${earned.length} sur ${all.length} obtenus`),
+    pageHeader('Badges', `${earned.length} sur ${all.length} obtenus`, ['#/reglages', 'Réglages']),
     ...(goal ? [goal] : []),
     ...(state.v4 ? [] : [h('div', { class: 'banner' },
       h('p', {}, h('strong', {}, 'Badges calculés, mais pas encore enregistrés.')),
