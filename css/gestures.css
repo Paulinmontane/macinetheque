@@ -1,0 +1,156 @@
+/* ============================================================================
+   Gestes et transitions « façon iPhone » (V7, mission 2)
+   Va avec js/ui/transitions.js, js/ui/gestures.js, js/ui/swipe.js.
+   Règles de fluidité : seuls transform et opacity bougent (le GPU s'en charge,
+   60 images/s même sur un vieux téléphone) ; flou seulement sur les menus.
+   Couleurs : uniquement les variables du thème (js/theme.js).
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- toucher */
+@media (pointer: coarse) {
+  /* la page ne défile que verticalement : un glissement horizontal reste à nos gestes
+     (retour depuis le bord, cartes) ; le zoom à deux doigts reste possible.
+     Bonus : plus de double appui qui zoome (et plus de délai au toucher). */
+  .view { touch-action: pan-y pinch-zoom; }
+  a, button, label, summary, [role="button"] { touch-action: manipulation; }
+  /* listes déroulantes en 16 px : l'iPhone ne zoome plus quand on les touche */
+  .select { font-size: 1rem; }
+  /* appui long sur une affiche : notre menu, pas l'aperçu de lien de Safari ni la sélection du texte */
+  a[href^="#/oeuvre/"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .poster img { -webkit-user-drag: none; }
+}
+
+/* ---------------------------------------------------------------- boutons qui « s'enfoncent » */
+.poster { transition: transform 0.25s var(--ease); }
+.icon-btn, .nav__link .icon, .rowlink, .friend-row__link, .subnav__link, .segmented__btn, .tile, .ctx__item {
+  transition: transform 0.16s var(--ease), background-color 0.16s var(--ease);
+}
+@media (pointer: coarse) {
+  .card__link:active .card__poster { transform: scale(0.965); transition-duration: 0.12s; }
+  .icon-btn:active { transform: scale(0.88); }
+  .nav--bottom .nav__link:active .icon { transform: scale(0.86); }
+  .rowlink:active, .friend-row__link:active { background: var(--surface-2); }
+  .subnav__link:active, .segmented__btn:active { transform: scale(0.96); }
+  a.tile:active, button.tile:active { transform: scale(0.97); }
+}
+/* appui long en cours : l'affiche s'enfonce doucement (le menu s'ouvre à 0,42 s) */
+.is-pressing .poster, .poster.is-pressing { transform: scale(0.94); transition: transform 0.42s cubic-bezier(0.2, 0.7, 0.2, 1); }
+
+/* ---------------------------------------------------------------- transitions entre pages */
+/* page affichée « soulevée » au-dessus de l'ancienne le temps d'une animation */
+.view.is-lifted { position: relative; z-index: 12; background: var(--bg); will-change: transform; }
+/* fond prolongé sous une page courte (sans changer la hauteur de la page) */
+.view.is-lifted::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 100lvh; background: var(--bg); pointer-events: none; }
+.view.is-edge { box-shadow: -10px 0 28px var(--shadow-color); }
+.view.is-pulled { border-radius: 22px; overflow: clip; }
+.view.is-pulled::after { display: none; }
+.view.is-morphing .item__poster .poster { visibility: hidden; }
+
+/* calque : l'ancienne page, figée telle qu'elle était à l'écran */
+.ghost { position: fixed; inset: 0; z-index: 10; overflow: hidden; background: var(--bg); pointer-events: none; contain: strict; }
+.ghost__page { position: absolute; margin: 0; max-width: none; min-height: 0; }
+.ghost:not(.is-parked) > .ghost__page, .ghost.is-warm > .ghost__page { will-change: transform; }
+.ghost--above { will-change: transform, opacity; }
+/* page gardée de côté pour le geste retour : invisible et non dessinée (aucun coût) */
+.ghost.is-parked { visibility: hidden; content-visibility: hidden; }
+/* doigt posé au bord : elle se prépare (toujours invisible) avant même que le doigt bouge */
+.ghost.is-parked.is-warm { content-visibility: visible; }
+
+/* ombre posée sur la page qui recule */
+.page-dim { position: fixed; inset: 0; z-index: 11; background: var(--shadow-color); pointer-events: none; will-change: opacity; }
+
+/* affiche « volante » (fiche qui s'agrandit / se range) */
+.flyer { position: fixed; z-index: 29; transform-origin: 0 0; pointer-events: none; will-change: transform; }
+.flyer__clip { width: 100%; height: 100%; overflow: hidden; background: var(--surface-2); box-shadow: 0 14px 40px var(--shadow-color); }
+.flyer__clip img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* ---------------------------------------------------------------- panneaux (téléphone) : montent du bas, se tirent vers le bas */
+.sheet__grab { display: none; }
+@media (max-width: 559px) {
+  /* le voile s'efface seul ; le panneau, lui, glisse (il ne s'efface pas) */
+  .modal.is-sheet { opacity: 1; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; transition: none; }
+  .modal.is-sheet::before {
+    content: ''; position: absolute; inset: 0;
+    background: var(--scrim); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    opacity: 0; transition: opacity 0.3s var(--ease);
+  }
+  .modal.is-sheet.is-visible::before { opacity: 1; }
+  .modal.is-sheet .modal__panel {
+    position: relative; padding-top: 8px;
+    transform: translate3d(0, 100%, 0); transition: transform 0.24s cubic-bezier(0.4, 0, 1, 1);
+    box-shadow: 0 -8px 30px var(--shadow-color);
+  }
+  /* ouverture : la courbe des panneaux de l'iPhone (rapide puis très douce) */
+  .modal.is-sheet.is-visible .modal__panel { transform: none; transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1); }
+  .modal.is-sheet .modal__panel.is-dragging { transition: none; }
+  .modal.is-sheet .sheet__grab {
+    display: block; justify-self: center; width: 40px; height: 5px; margin: 2px 0 -6px;
+    border-radius: 3px; background: var(--line-strong); touch-action: none;
+  }
+  .modal.is-sheet .modal__head { touch-action: none; }
+}
+@media (max-width: 559px) and (prefers-reduced-motion: reduce) {
+  .modal.is-sheet .modal__panel, .modal.is-sheet.is-visible .modal__panel { transition-duration: 0.01s; }
+}
+
+/* ---------------------------------------------------------------- appui long : menu rapide flouté */
+.ctx { position: fixed; inset: 0; z-index: 85; }
+.ctx__backdrop {
+  position: absolute; inset: 0;
+  background: color-mix(in srgb, var(--scrim) 70%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(120%); backdrop-filter: blur(16px) saturate(120%);
+}
+.ctx__preview { position: fixed; margin: 0; transform-origin: 0 0; pointer-events: none; box-shadow: 0 22px 60px var(--shadow-color); will-change: transform; }
+.ctx__menu {
+  position: fixed; display: grid; padding: 6px; border-radius: 16px;
+  background: var(--overlay-strong); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(24px) saturate(150%); backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: 0 18px 50px var(--shadow-color); will-change: transform, opacity;
+}
+.ctx__title {
+  padding: 8px 12px 8px; color: var(--muted); font-size: 0.8rem; font-weight: 600; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line);
+}
+.ctx__item {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 48px; padding: 10px 12px; border-radius: 10px;
+  color: var(--text); font-size: 1rem; font-weight: 500; text-align: left;
+}
+.ctx__item + .ctx__item { margin-top: 1px; }
+.ctx__item .icon { color: var(--muted); flex: none; }
+.ctx__item:active, .ctx__item:focus-visible { background: var(--surface-2); outline: none; }
+@media (hover: hover) { .ctx__item:hover { background: var(--surface-2); } }
+.ctx.is-closing { pointer-events: none; }
+
+/* ---------------------------------------------------------------- cartes à glisser */
+.swipe { position: relative; min-width: 0; border-radius: 16px; transition: opacity 0.32s var(--ease), transform 0.32s var(--ease); }
+.swipe.is-entering { opacity: 0; transform: translateY(10px); }
+.grid > .swipe { border-radius: var(--radius); }
+.swipe__card { position: relative; touch-action: pan-y; }
+.swipe.is-swiping > .swipe__card, .swipe.is-busy > .swipe__card { transition: none; will-change: transform; }
+/* carte transparente (grille) : un fond le temps du geste, pour cacher l'action dessous */
+.grid > .swipe.is-swiping > .swipe__card, .grid > .swipe.is-busy > .swipe__card { background: var(--bg); border-radius: var(--radius); }
+.swipe__under { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; opacity: 0; pointer-events: none; }
+.swipe.is-swiping > .swipe__under, .swipe.is-busy > .swipe__under { opacity: 1; }
+.swipe__act { position: absolute; inset: 0; display: none; align-items: center; gap: 8px; padding: 0 22px; font-size: 0.9rem; font-weight: 700; }
+.swipe__act--left { justify-content: flex-end; background: var(--danger); color: var(--bg); }
+.swipe__act--right { justify-content: flex-start; background: var(--text); color: var(--bg); }
+.swipe.is-left .swipe__act--left, .swipe.is-right .swipe__act--right { display: flex; }
+.swipe__icon { display: grid; place-items: center; transition: transform 0.22s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.swipe.is-armed .swipe__icon { transform: scale(1.22); }
+.swipe__label { opacity: 0.9; }
+/* cartes étroites (grille d'affiches) : l'icône seule */
+.grid > .swipe .swipe__label { display: none; }
+.grid > .swipe .swipe__act { padding: 0 14px; }
+
+/* ---------------------------------------------------------------- glisser sur les étoiles */
+.stars--input { touch-action: pan-y; }
+.stars--input.is-dragging .star { transition: none; }
+
+/* ---------------------------------------------------------------- ouverture de l'appli */
+.launch { position: fixed; inset: 0; z-index: 200; background: var(--bg); pointer-events: none; will-change: opacity; }
+
+@media (prefers-reduced-motion: reduce) {
+  .poster, .is-pressing .poster, .poster.is-pressing { transition: none; transform: none; }
+  .swipe { transition: none; }
+}

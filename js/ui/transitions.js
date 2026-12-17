@@ -165,6 +165,7 @@ export function beforeRoute(nextHash, { redraw = false } = {}) {
   if (kind === 'none' || !view) return null;
   const fresh = tap && performance.now() - tap.at < 1500 && clean(tap.hash) === clean(nextHash) ? tap : null;
   tap = null;
+  if (kind === 'morph' && !fresh) window.MCMotion.why = 'affiche touchée inconnue';
   const plan = { kind: kind === 'morph' && !fresh ? (isPhoneLayout() ? 'push' : 'fade') : kind, from, to: nextHash, idx, tap: fresh, ghost: capture() };
   pending = plan;
   // page pas encore chargée (rare : elle est préchargée) : on n'attend pas plus de 0,4 s pour l'animer
@@ -199,7 +200,14 @@ export function afterRoute(plan) {
 
 /** Termine tout de suite la transition en cours (nouvelle navigation pendant l'animation). */
 function settle() {
-  if (pending) { clearTimeout(pending.watchdog); pending.ghost?.remove(); pending = null; }
+  if (pending) {
+    clearTimeout(pending.watchdog);
+    // page redirigée avant d'être dessinée (#/ami/… → #/profil/…) : l'ancienne page revient à sa place,
+    // pour que la transition suivante parte bien d'elle
+    if (view && !view.firstChild && pending.ghost?.firstChild) view.append(...pending.ghost.firstChild.childNodes);
+    pending.ghost?.remove();
+    pending = null;
+  }
   const current = running;
   running = null;
   current?.settle();
@@ -288,7 +296,12 @@ function runMorph(plan) {
   const img = loadedImg(box);
   const from = box?.isConnected ? box.getBoundingClientRect() : null;
   const to = target?.getBoundingClientRect();
-  if (!img || !from || !to || !onScreen(from) || !onScreen(to) || to.width < 40) { (isPhoneLayout() ? runPush : runFade)(plan); return; }
+  if (!img || !from || !to || !onScreen(from) || !onScreen(to) || to.width < 40) {
+    // (pour les tests : pourquoi l'affiche ne s'est pas agrandie)
+    window.MCMotion.why = !img ? 'image pas chargée' : !from ? 'affiche de départ absente' : !to ? 'affiche de la fiche absente' : 'hors de l’écran';
+    (isPhoneLayout() ? runPush : runFade)(plan);
+    return;
+  }
   const layer = plan.ghost;
   layer.style.zIndex = 10;
   const scale = from.width / to.width;
@@ -324,7 +337,11 @@ function runMorphBack(plan) {
   const img = loadedImg(poster) || loadedImg(card);
   const from = poster?.getBoundingClientRect();
   const to = card?.getBoundingClientRect();
-  if (!img || !from || !to || !onScreen(from)) { (isPhoneLayout() ? runPop : runFade)(plan); return; }
+  if (!img || !from || !to || !onScreen(from)) {
+    window.MCMotion.why = !img ? 'image pas chargée' : !from ? 'affiche de la fiche absente' : !to ? 'carte pas à l’écran' : 'hors de l’écran';
+    (isPhoneLayout() ? runPop : runFade)(plan);
+    return;
+  }
   const scale = to.width / from.width;
   const fly = flyer(from, img.currentSrc || img.src, radiusOf(poster));
   hide(poster);
@@ -362,18 +379,38 @@ function onTap(event) {
   const box = posterOf(link);
   tap = box ? { hash: link.getAttribute('href'), box, at: performance.now() } : null;
 }
-let warm = null; // préchargement en cours (une fiche à la fois)
+let warm = null; // dernière fiche préchargée (une à la fois)
+let pressed = null; // doigt posé sur une affiche : { key, source, id, x, y, timer }
+/** Précharge la fiche (et le code de la page fiche) : la page s'ouvrira déjà remplie. */
+function warmUp(target) {
+  if (!target || warm === target.key) return;
+  warm = target.key;
+  import('../catalog.js').then((m) => m.warmItem?.(target.source, target.id)).catch(() => {});
+  import('../views/item.js').catch(() => {});
+}
 function onPress(event) {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   const link = event.target.closest?.('a[href^="#/oeuvre/"]');
   if (!link) return;
   const match = /^#\/oeuvre\/([^/?]+)\/([^/?]+)/.exec(link.getAttribute('href'));
-  if (!match || warm === match[0]) return;
-  warm = match[0];
+  if (!match) return;
   let id = match[2];
   try { id = decodeURIComponent(id); } catch { /* tel quel */ }
-  import('../catalog.js').then((m) => m.warmItem?.(match[1], id)).catch(() => {});
-  import('../views/item.js').catch(() => {});
+  clearTimeout(pressed?.timer);
+  const target = { key: match[0], source: match[1], id, x: event.clientX, y: event.clientY };
+  // le doigt qui ne fait que passer (défilement) ne charge rien : on attend qu'il se pose vraiment
+  target.timer = setTimeout(() => { if (pressed === target) { pressed = null; warmUp(target); } }, event.pointerType === 'mouse' ? 0 : 70);
+  pressed = target;
+}
+function onPressMove(event) {
+  if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 8) { clearTimeout(pressed.timer); pressed = null; }
+}
+function onPressEnd(event) {
+  if (!pressed) return;
+  const target = pressed;
+  pressed = null;
+  clearTimeout(target.timer);
+  if (event.type === 'pointerup') warmUp(target); // doigt levé sur place : c'est un vrai toucher, la page arrive
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +660,10 @@ export function initTransitions(options) {
   window.addEventListener('popstate', (event) => { lastPop = { ua: event.hasUAVisualTransition === true, at: performance.now() }; });
   document.addEventListener('click', onTap, true);
   document.addEventListener('pointerdown', onPress, { passive: true, capture: true });
+  document.addEventListener('pointermove', onPressMove, { passive: true, capture: true });
+  document.addEventListener('pointerup', onPressEnd, { passive: true, capture: true });
+  document.addEventListener('pointercancel', onPressEnd, { passive: true, capture: true });
+  window.addEventListener('scroll', () => { if (pressed) { clearTimeout(pressed.timer); pressed = null; } }, { passive: true });
   // geste retour (bord gauche)
   document.addEventListener('pointerdown', onEdgeDown, { passive: true });
   document.addEventListener('pointermove', onEdgeMove, { passive: true });

@@ -285,6 +285,34 @@ export async function thumbnail(item, signal) {
   return thumb;
 }
 
+// ---------------------------------------------------------------------------
+//  V7 : préchargement de la fiche dès que le doigt touche une affiche
+//  (entre le toucher et le « clic », il se passe 80 à 150 ms : autant de gagné).
+// ---------------------------------------------------------------------------
+const warming = new Map(); // « source:id » → promesse de la fiche complète (ou null si échec)
+const WARM_SOURCES = new Set(['tvmaze', 'jikan', 'wikidata', 'itunes']);
+
+/** Lance le chargement de la fiche (sans l'afficher) ; loadItem() reprendra cette demande. */
+export function warmItem(source, id) {
+  const key = `${source}:${id}`;
+  const cached = recall(source, id);
+  if (!WARM_SOURCES.has(source) || warming.has(key) || (cached?.title && cached.offline === false)) return;
+  const job = loadItem(source, id).then((item) => (item?.offline ? null : item), () => null);
+  warming.set(key, job);
+  setTimeout(() => { if (warming.get(key) === job) warming.delete(key); }, 20000); // pas gardé indéfiniment
+}
+
+/** Attend une promesse partagée, mais rend la main tout de suite si la page est quittée (signal). */
+function untilAborted(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((value) => { signal.removeEventListener('abort', onAbort); resolve(value); }, (error) => { signal.removeEventListener('abort', onAbort); reject(error); });
+  });
+}
+
 /**
  * Charge la fiche complète d'une œuvre.
  * En cas de panne de la source, on se rabat sur la copie enregistrée dans la
@@ -292,6 +320,13 @@ export async function thumbnail(item, signal) {
  */
 export async function loadItem(source, id, signal) {
   const saved = findItem(source, id);
+  // V7 : fiche déjà demandée quand le doigt s'est posé sur son affiche (warmItem) → on reprend cette demande
+  const warm = warming.get(`${source}:${id}`);
+  if (warm) {
+    warming.delete(`${source}:${id}`);
+    const early = await untilAborted(warm, signal);
+    if (early) return early;
+  }
   try {
     let item;
     if (source === 'tvmaze') item = await loadSeries(id, signal);
