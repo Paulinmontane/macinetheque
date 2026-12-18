@@ -13,6 +13,17 @@ import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
 import { revealApp } from './ui/launch.js';
 import { offlineBar, reportNetwork } from './ui/offline.js';
+import * as config from './config.js';
+
+/** Filigrane du site (V7, anti-copie) : chercher ce code sur GitHub retrouve les copies. © MaCinéthèque, tous droits réservés. */
+export const WATERMARK = 'mcth-OSj2flUx';
+
+/** V7 (anti-copie) : adresse où le site a le droit de tourner (js/config.js), ou ordinateur de test. */
+export function hostAllowed(host) {
+  const allowed = Array.isArray(config.ALLOWED_HOSTS) && config.ALLOWED_HOSTS.length ? config.ALLOWED_HOSTS : null;
+  if (!allowed) return true; // ancien js/config.js sans la liste : pas de verrou
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || allowed.includes(host);
+}
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
@@ -32,7 +43,7 @@ const NAV = [
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
   // V7 : « Moi » réunit les Réglages (tous les paramètres de l'appli, compte compris) et le Profil (ce que
   // mes amis voient de moi), en 2 onglets. Il remplace la roue dentée et le bonhomme de l'en-tête.
-  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'classement'] },
+  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'mentions-legales', 'vie-privee', 'conditions', 'classement'] },
 ];
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
@@ -218,6 +229,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
   else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
   else if (page === 'admin') target = lazy(() => import('./views/admin.js'), (m) => m.renderAdmin(view));
+  else if (page === 'mentions-legales' || page === 'vie-privee' || page === 'conditions') target = lazy(() => import('./views/legal.js'), (m) => m.renderLegal(view, page)); // V7 : pages juridiques
   else if (page === 'amis') target = lazy(() => import('./views/friends.js'), (m) => m.renderFriends(view, { query }));
   else if (page === 'ami' && parts[1]) {
     // V5 : l'ancienne page d'un ami devient son profil
@@ -469,6 +481,14 @@ window.addEventListener('error', (event) => logError(event.message));
 window.addEventListener('unhandledrejection', (event) => logError(event.reason?.message || event.reason));
 
 function start() {
+  // V7 (anti-copie) : le site ne s'ouvre que sur son adresse (js/config.js, ALLOWED_HOSTS) et sur
+  // l'ordinateur de test. Une copie hébergée ailleurs affiche un message au lieu de fonctionner.
+  if (!hostAllowed(location.hostname)) {
+    app.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth__card' },
+      h('h1', { class: 'auth__title' }, 'Copie non autorisée'),
+      h('p', { class: 'auth__sub' }, 'Ce site est une copie de MaCinéthèque, faite sans autorisation. Le code et le design sont protégés : tous droits réservés.'))));
+    return;
+  }
   // Le site affiché dans la page d'un autre site (piège au clic, « clickjacking ») :
   // GitHub Pages ne permet pas l'en-tête qui l'interdit, on refuse donc ici.
   if (window.top !== window.self) {
