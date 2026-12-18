@@ -321,6 +321,20 @@ const NEXT = '2026-12-04';
   await cron(at(NEXT, 7, 2), [v]);
   ok((await rows(v, '&kind=eq.series')).length === 1, 'le même épisode n’est pas annoncé deux fois');
 
+  // V7 mission 5 (bug « aucune notification en vrai ») : série notée EN ENTIER (sans épisode) → surveillée aussi ;
+  // série seulement dans « À voir » → seulement le début d'une nouvelle saison
+  const w = await mkUser('entiere'); await subscribe(w);
+  const sidW = `W${run}`, sidL = `L${run}`;
+  const whole = (await rest(w, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'tvmaze', source_id: sidW, type: 'serie', title: 'Série notée' } })).data[0];
+  await rest(w, 'ratings', { method: 'POST', body: { item_id: whole.id, rating: 4, watched_on: '2026-11-20' } });
+  const later = (await rest(w, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'tvmaze', source_id: sidL, type: 'serie', title: 'Série à voir' } })).data[0];
+  await rest(w, 'watchlist', { method: 'POST', body: { item_id: later.id } });
+  tvmaze.set(sidW, [{ season: 2, number: 1, airdate: DAY, name: 'Retour' }]);
+  tvmaze.set(sidL, [{ season: 3, number: 4, airdate: DAY, name: 'Milieu' }, { season: 4, number: 1, airdate: DAY, name: 'Début' }]);
+  await cron(at(DAY, 7, 2), [w]);
+  const sw = (await rows(w, '&kind=eq.series')).map((n) => n.ref).sort();
+  ok(sw.length === 2 && sw.includes(`tvmaze:${sidW}:S02E01`) && sw.includes(`tvmaze:${sidL}:S04E01`), 'série notée en entier et série « À voir » (début de saison seulement) : annoncées', sw);
+
   // envoi raté → pas marqué (réessai) ; abonnement expiré (410) → supprimé
   const f = await mkUser('rate'); await subscribe(f);
   await notif(f, 'friends', 'x', 'Demande', at(DAY, 10, 0));

@@ -11,6 +11,7 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 - Row Level Security sur **toutes** les tables : chacun ne voit et ne modifie que ses propres données.
   Seules `translations_cache`, `people`, `item_cast` sont partagées (lecture + ajout, jamais de modification ni de suppression).
 - La clé `anon`/publishable peut être dans le front ; **jamais la clé `service_role`**.
+- `export_all_users` est une **porte piège** anti-copie (`supabase/migration_v7_admin.sql`) : ne jamais l'appeler sur la vraie base (elle prévient le propriétaire). Code « tous droits réservés » (`LICENSE`), verrou d'adresse `ALLOWED_HOSTS` dans `js/config.js`.
 - Toute évolution de la base = un fichier `supabase/migration_vN.sql` rejouable, sans perte de données, **et** le même contenu ajouté à `supabase/schema.sql`.
 
 ## Code

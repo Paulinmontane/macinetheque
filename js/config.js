@@ -41,3 +41,15 @@ export const TURNSTILE_SITE_KEY = '0x4AAAAAAGew2PTh8ywKwIFE';
 // Voir le README, partie « TMDB ». Laisse vide ('') : le site marche comme avant, sans thèmes ni « où regarder ».
 // ⛔ Ne mets PAS ici le long « jeton d'accès en lecture » (celui qui commence par eyJ…).
 export const TMDB_API_KEY = 'f802923228081216f8729403c8aec3db';
+
+// V7 (juridique) : adresse de contact affichée dans les Mentions légales et la page Vie privée
+// (exigée par la loi pour qu'on puisse te joindre : demande de suppression, contenu à signaler…).
+// Laisse vide ('') : les pages disent de contacter directement le propriétaire du site.
+// Conseil : une adresse dédiée au site plutôt que ton adresse perso (elle sera visible de tous).
+export const CONTACT_EMAIL = '';
+
+// V7 (anti-copie) : adresses où le site a le droit de tourner. Ailleurs (copie hébergée par
+// quelqu'un d'autre), il affiche « Copie non autorisée » au lieu de s'ouvrir.
+// Si tu changes d'hébergement (ex. Cloudflare Pages), ajoute la nouvelle adresse ici.
+// localhost et 127.0.0.1 restent permis (tests sur ton ordinateur).
+export const ALLOWED_HOSTS = ['paulinmontane.github.io'];

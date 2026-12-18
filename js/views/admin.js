@@ -7,7 +7,8 @@
 //  directement. Le propriétaire (administrateur « permanent ») est le seul à
 //  pouvoir donner ou retirer l'accès admin aux autres.
 //
-//  Onglets : Tableau de bord · Utilisateurs · Santé · Erreurs · Journal.
+//  Onglets : Aujourd'hui (V7, js/views/admin-today.js) · Tableau de bord ·
+//  Utilisateurs · Santé · Erreurs · Journal.
 //  Bannir (V5) : double confirmation, motif facultatif ; la personne est
 //  déconnectée et la base lui refuse tout (supabase/migration_v5_admin.sql).
 //  Les chiffres restent volontairement peu précis (visites par jour, nombre
@@ -19,6 +20,7 @@ import { authMessage } from './auth.js';
 import { captchaBox } from '../ui/captcha.js';
 import { barChart } from '../ui/charts.js';
 import { backLink } from '../ui/cards.js';
+import { todayPage, notificationsPanel, errorsSummary, canaryPanel } from './admin-today.js';
 
 const CHECK_NAMES = {
   site: 'Site en ligne', database: 'Base de données', tvmaze: 'TVMaze (séries)', itunes: 'iTunes (films)',
@@ -36,7 +38,7 @@ const REFUS = {
   permanent: 'Cet administrateur est permanent : personne ne peut le modifier.',
   reserve_proprietaire: 'Réservé au propriétaire du site : donner ou retirer l’accès admin, et agir sur un autre admin.', action: 'Action inconnue.',
 };
-const TABS = [['bord', 'Tableau de bord'], ['users', 'Utilisateurs'], ['sante', 'Santé'], ['erreurs', 'Erreurs'], ['journal', 'Journal']];
+const TABS = [['jour', 'Aujourd’hui'], ['bord', 'Tableau de bord'], ['users', 'Utilisateurs'], ['sante', 'Santé'], ['erreurs', 'Erreurs'], ['journal', 'Journal']];
 const today = () => new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 const daysAgo = (iso) => (iso ? Math.round((Date.parse(today()) - Date.parse(iso)) / 86400000) : null);
 const since = (iso) => { const d = daysAgo(iso); return d == null ? 'jamais' : d === 0 ? 'aujourd’hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
@@ -46,7 +48,7 @@ const since = (iso) => { const d = daysAgo(iso); return d == null ? 'jamais' : d
  *   onLeave : bouton « Retour au site » (page autonome)
  */
 export function renderAdmin(root, { standalone = false } = {}) {
-  const view = { tab: 'bord', filter: 'tous', search: '', sort: 'derniere_visite', desc: true, open: null };
+  const view = { tab: 'jour', filter: 'tous', search: '', sort: 'derniere_visite', desc: true, open: null };
   let data = null;
   let me = { admin: false, permanent: false };
   let timer = 0;
@@ -127,7 +129,11 @@ export function renderAdmin(root, { standalone = false } = {}) {
     ]);
     const failed = [overview, daily, users, health, history, errors, log].find((r) => r.error);
     if (failed) { body.replaceChildren(h('p', { class: 'form__error' }, `Lecture impossible : ${failed.error.message}`)); return; }
-    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], at: new Date() };
+    // V7 : « Aujourd'hui », notifications, alertes copie (null tant que migration_v7_admin.sql n'est pas collée)
+    const todayRes = await sb.rpc('admin_today_data').then((r) => r, () => ({ data: null }));
+    const { data: { session } } = await sb.auth.getSession();
+    const self = (users.data || []).find((u) => u.id === session?.user?.id);
+    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], t: todayRes.error ? null : todayRes.data || null, name: self?.pseudo || '', at: new Date() };
     status.textContent = `À jour à ${data.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
     if (manual) toast('Données à jour');
     draw();
@@ -153,7 +159,9 @@ export function renderAdmin(root, { standalone = false } = {}) {
       class: 'segmented__btn', type: 'button', role: 'tab', 'aria-selected': String(view.tab === id), 'aria-pressed': String(view.tab === id),
       onClick: () => { view.tab = id; view.open = null; draw(); },
     }, label, ...(counts[id] ? [h('span', { class: 'admin__count' }, ` ${counts[id]}`)] : []))));
-    const pages = { bord: dashboard, users: usersPage, sante: healthPage, erreurs: errorsPage, journal: journalPage };
+    const goto = (tab) => () => { view.tab = tab; view.open = null; draw(); };
+    const jour = () => todayPage({ t: data.t, o: data.o, name: data.name, errors24h: data.o.erreurs_24h, goJournal: goto('journal'), goErrors: goto('erreurs') });
+    const pages = { jour, bord: dashboard, users: usersPage, sante: healthPage, erreurs: errorsPage, journal: journalPage };
     body.replaceChildren(...pages[view.tab]());
   }
 
@@ -290,11 +298,12 @@ export function renderAdmin(root, { standalone = false } = {}) {
           h('span', { class: 'health__status' }, `${STATUS[c.statut]?.[0] || c.statut}${c.temps_ms != null ? ` · ${c.temps_ms} ms` : ''}`),
           h('span', { class: 'health__msg' }, c.message || ''),
           h('span', { class: 'health__history', 'aria-label': 'Historique récent' }, (history.get(c.test) || []).slice(-28).map((st) => h('i', { class: `health__dot health__dot--${STATUS[st]?.[1] || 'error'}` }))))))
-        : h('p', { class: 'muted' }, 'Aucune vérification pour l’instant. Déploie la fonction « health-check » (README), puis lance une vérification.'))];
+        : h('p', { class: 'muted' }, 'Aucune vérification pour l’instant. Déploie la fonction « health-check » (README), puis lance une vérification.')),
+    notificationsPanel(data.t)];
   }
 
   function errorsPage() {
-    return [h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Erreurs techniques (30 jours)'),
+    return [...errorsSummary(data.t), h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Erreurs techniques (30 jours)'),
       h('p', { class: 'panel__sub' }, 'Anonymes : la page, le message et le navigateur, jamais le compte.'),
       data.errors.length
         ? h('ul', { class: 'admin__errors' }, data.errors.map((e) => h('li', {}, h('span', { class: 'muted' }, `${new Date(e.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${e.page || '?'} · ${(e.navigateur || '').slice(0, 60)}`), h('code', {}, e.message))))
@@ -302,7 +311,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
   }
 
   function journalPage() {
-    return [h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Journal des administrateurs'),
+    return [canaryPanel(data.t), h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Journal des administrateurs'),
       data.log.length
         ? h('ul', { class: 'admin__errors' }, data.log.map((j) => h('li', {}, h('span', {}, h('strong', {}, j.admin), ` ${ACTIONS[j.action] || j.action} `, h('strong', {}, j.target || '?'), ...(j.detail ? [` — motif : ${j.detail}`] : [])), h('span', { class: 'muted' }, new Date(j.at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })))))
         : h('p', { class: 'muted' }, 'Aucune action pour l’instant.'))];

@@ -66,7 +66,8 @@ for (const conf of [{ name: 'ordinateur' }, { name: 'iPhone clair', phone: true,
   await anon.goto(`${SITE}#/l/${list.share_token}`);
   await anon.waitForTimeout(2500);
   const anonTxt = await anon.evaluate(() => document.body.innerText);
-  check(`${tag} lien public : titre piégé affiché comme du texte, rien d’exécuté`, /Liste <img/.test(anonTxt) && await anon.evaluate(() => window.__xss) === undefined && await anon.evaluate(() => document.querySelectorAll('img[src="x"]').length) === 0, anonTxt.slice(0, 200));
+  // V7 mission 4 : plus de lien public (public_list ne renvoie rien) → « Lien plus valide », et toujours rien d'exécuté
+  check(`${tag} ancien lien public : « plus valide », titre piégé jamais affiché ni exécuté`, !/Liste <img/.test(anonTxt) && await anon.evaluate(() => window.__xss) === undefined && await anon.evaluate(() => document.querySelectorAll('img[src="x"]').length) === 0, anonTxt.slice(0, 200));
   check(`${tag} lien public : aucune violation CSP ni erreur`, (await anon.evaluate(() => window.__csp)).length === 0 && anon.errors.length === 0, `${await anon.evaluate(() => window.__csp.join(' | '))} ${anon.errors.join(' | ')}`);
   await anon.context().close();
 
