@@ -4,7 +4,7 @@
 //  qu'on note : la série entière, une saison ou un épisode.
 // ============================================================================
 import { h, icon, isAbort } from '../utils.js';
-import { saveRating } from '../store.js';
+import { saveRating, deleteRating, findItem, ratingsOf } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { seasonTitle } from '../anime.js';
 import { starInput } from './stars.js';
@@ -16,7 +16,8 @@ import { typeLabel } from './cards.js';
  * Ouvre la fenêtre pour `item` (une œuvre au format du site).
  * `onSaved()` est appelée une fois la note enregistrée.
  */
-export function openQuickRate(item, { onSaved = () => {} } = {}) {
+// origin (V7, mission 6) : bouton ou affiche d'où vient la demande → coche, et affiche qui file vers la Collection
+export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) {
   const controller = new AbortController();
   let rating = null;
   let level = 'serie'; // 'serie' | 'saison' | 'episode'
@@ -75,15 +76,21 @@ export function openQuickRate(item, { onSaved = () => {} } = {}) {
       }
     }
     save.disabled = true;
+    const known = findItem(item.source, String(item.source_id));
+    const isNew = !known || !ratingsOf(known.id).length; // l'œuvre entre dans ma collection
+    const poster = origin?.closest?.('.reco, .card, .duo__card, article, li')?.querySelector('.poster') || (origin?.classList?.contains('poster') ? origin : null);
     try {
-      await saveRating(item, target, {
+      const result = await saveRating(item, target, {
         rating, comment: comment.value.trim() || null, watched_on: date.getValue(),
         ...(runtime !== undefined ? { runtime } : {}),
       });
       shut();
       showSaved({
-        label: rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title,
+        label: isNew ? 'Ajouté à ta collection' : rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title,
         detail: levelLabel(target.season ?? null, target.episode ?? null), rating, short: !rating,
+        from: origin, poster, to: isNew ? 'collection' : null,
+        // « Annuler » : seulement pour une œuvre qui vient d'entrer (elle en ressort)
+        onUndo: isNew && !result?.offline ? async () => { const saved = findItem(item.source, String(item.source_id)); if (saved) await deleteRating(saved.id, target.season ?? null, target.episode ?? null); onSaved(); } : null,
       });
       onSaved();
     } catch (error) {

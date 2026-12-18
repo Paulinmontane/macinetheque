@@ -13,7 +13,7 @@
 //  « Seulement sur mes plateformes » (mes abonnements choisis dans les Réglages).
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
-import { state, addToWatchlist, findItem, removeFromWatchlist } from '../store.js';
+import { state, addToWatchlist } from '../store.js';
 import {
   loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, tmdbActive,
 } from '../reco/engine.js';
@@ -21,13 +21,13 @@ import { MIN_RATED, explainParts } from '../reco/profile.js';
 import { buildRows } from '../reco/rows.js';
 import { themeLabel } from '../reco/themes.js';
 import { startPanel, startWanted } from './startpick.js';
-import { react, reactionControl, undoBar, REACTIONS } from '../ui/reactions.js';
+import { react, reactionControl, REACTIONS } from '../ui/reactions.js';
 import { swipeable } from '../ui/swipe.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showSaved, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
 import * as watch from '../watch.js';
@@ -371,7 +371,7 @@ export function renderForYou(root) {
       busy(true);
       try {
         await addToWatchlist(asItem());
-        showSaved({ label: 'Ajouté à ta liste à voir', title: candidate.title, short: true });
+        showWatchAdded(candidate, later);
         replace(node);
       } catch (error) { busy(false); showFailed({ onRetry: addLater }); }
     };
@@ -394,11 +394,7 @@ export function renderForYou(root) {
     const swipeLater = async () => {
       await addToWatchlist(asItem());
       replace(node, { instant: true });
-      undoBar(`Ajouté à À voir · ${candidate.title}`, async () => {
-        const saved = findItem(candidate.source, candidate.source_id);
-        if (saved) await removeFromWatchlist(saved.id);
-        redraw();
-      });
+      showWatchAdded(candidate, null, { onUndone: redraw }); // bandeau « Annuler » + petit saut de l'onglet (la carte est déjà partie)
     };
     return swipeable(node, {
       left: { label: 'Pas intéressé', iconName: 'eye-off', run: swipeDismiss },

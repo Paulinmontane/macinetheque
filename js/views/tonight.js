@@ -23,7 +23,7 @@ import {
 } from '../reco/tonight.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState } from '../ui/cards.js';
-import { showSaved, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, showFailed } from '../ui/confirm.js';
 import * as watch from '../watch.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -251,7 +251,7 @@ export function renderTonight(root) {
         button.disabled = true;
         try {
           await addToWatchlist({ ...work, credits_at: null });
-          showSaved({ label: 'Ajouté à « À voir »', title: work.title, short: true });
+          showWatchAdded(work, button, { onUndone: () => draw() });
           message = `« ${work.title} » ajouté à « À voir ».`;
           draw();
         } catch { button.disabled = false; showFailed({}); }

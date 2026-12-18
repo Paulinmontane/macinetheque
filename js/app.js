@@ -43,7 +43,7 @@ const NAV = [
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
   // V7 : « Moi » réunit les Réglages (tous les paramètres de l'appli, compte compris) et le Profil (ce que
   // mes amis voient de moi), en 2 onglets. Il remplace la roue dentée et le bonhomme de l'en-tête.
-  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'mentions-legales', 'vie-privee', 'conditions'] },
+  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'mentions-legales', 'vie-privee', 'conditions', 'classement'] },
 ];
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
@@ -240,6 +240,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'profil') target = lazy(() => import('./views/profile.js'), (m) => m.renderProfile(view, parts[1] || '', query));
   else if (page === 'objectifs') target = lazy(() => import('./views/goals.js'), (m) => m.renderGoals(view));
   else if (page === 'notifications') target = lazy(() => import('./views/notifications.js'), (m) => m.renderNotifications(view));
+  else if (page === 'classement') target = lazy(() => import('./views/ranking.js'), (m) => m.renderRanking(view)); // V7 (mission 6) : « Affiner mon classement »
   else if (page === 'listes') target = lazy(() => import('./views/lists.js'), (m) => m.renderLists(view));
   else if (page === 'liste' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderList(view, parts[1]));
   else if (page === 'l' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderPublicList(view, parts[1], { links: true }));

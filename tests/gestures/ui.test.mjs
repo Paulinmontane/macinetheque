@@ -377,7 +377,7 @@ if (want(5) && PHONE) {
   await wait(p, 1200);
   check('glisser vers la droite → ajouté à « À voir »', (await watchCount()) === w0 + 1, `${w0} → ${await watchCount()}`);
   check('… la carte est remplacée par une autre suggestion', !(await p.locator('#view .recos .reco__title', { hasText: new RegExp(`^${t0}$`) }).count()));
-  const undo = p.locator('.undo-bar.is-visible');
+  const undo = p.locator('.added-bar.is-visible'); // V7 mission 6 : bandeau d'ajout (flouté, « Ajouté à À voir · Annuler »)
   check('… et le bandeau « Annuler » apparaît', (await undo.count()) === 1 && /À voir/.test(await undo.innerText()));
   await shot(p, '05-glisse-a-voir');
   await undo.getByRole('button', { name: /Annuler/ }).click();

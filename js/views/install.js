@@ -5,6 +5,8 @@
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { isStandalone, isIOS, motionPreference, setMotionPreference, prefersReducedMotion } from '../ui/motion.js';
+import { MODES, addMode, setAddMode, previewAdded } from '../ui/added.js';
+import { showSaved } from '../ui/confirm.js';
 import { canPromptInstall, promptInstall } from '../ui/launch.js';
 
 const isAndroid = () => /Android/i.test(navigator.userAgent);
@@ -53,6 +55,31 @@ export function appSection() {
       toast(button.dataset.motion === 'leger' ? 'Animations légères : de simples fondus' : 'Animations réglées');
     });
   }
+  // V7 (mission 6) : retour quand on ajoute une œuvre, avec un aperçu
+  const addButtons = MODES.map(([value, label]) => h('button', { class: 'segmented__btn', type: 'button', dataset: { add: value }, 'aria-pressed': String(addMode() === value) }, label));
+  const addHint = h('p', { class: 'muted settings__hint' });
+  const paintAddHint = () => {
+    addHint.textContent = {
+      leger: 'Le bouton se change en coche, l’affiche file vers l’onglet, et un bandeau « Annuler » apparaît quelques secondes.',
+      bandeau: 'Seulement le bandeau en bas, avec « Annuler ».',
+      grand: 'L’ancienne confirmation en grand au milieu de l’écran (sans « Annuler »).',
+    }[addMode()];
+  };
+  paintAddHint();
+  for (const button of addButtons) {
+    button.addEventListener('click', () => {
+      setAddMode(button.dataset.add);
+      for (const other of addButtons) other.setAttribute('aria-pressed', String(other === button));
+      paintAddHint();
+    });
+  }
+  // aperçu : une fausse affiche (case grise) qui file vers l'onglet Collection
+  const sample = h('div', { class: 'poster poster--empty added-sample', 'aria-hidden': 'true' }, h('span', { class: 'poster__title' }, 'Aperçu'));
+  const tryIt = h('button', { class: 'btn btn--small', type: 'button' }, icon('plus', 16), 'Voir l’aperçu');
+  tryIt.addEventListener('click', () => {
+    if (!previewAdded(tryIt, sample)) showSaved({ label: 'Ajouté à ta collection', title: 'Aperçu' });
+    setTimeout(() => { if (tryIt.isConnected) tryIt.replaceChildren(icon('plus', 16), 'Voir l’aperçu'); }, 1400);
+  });
   return [
     h('section', { class: 'panel' },
       h('h2', { class: 'panel__title' }, 'Appli sur l’écran d’accueil'),
@@ -64,5 +91,10 @@ export function appSection() {
       h('p', { class: 'muted settings__hint' }, prefersReducedMotion()
         ? 'Ton téléphone demande de réduire les animations : MaCinéthèque utilise de simples fondus.'
         : 'Automatiques : pages qui glissent, affiche qui s’agrandit en fiche… et de simples fondus si le téléphone a du mal à suivre.')),
+    h('section', { class: 'panel' },
+      h('h2', { class: 'panel__title' }, 'Après un ajout'),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': 'Animation après un ajout' }, addButtons),
+      addHint,
+      h('div', { class: 'added-try' }, sample, tryIt))
   ];
 }
