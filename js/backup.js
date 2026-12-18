@@ -404,7 +404,7 @@ export async function applyBackup(data, onProgress = () => {}, { strategy = 'rec
       try {
         if (!names.has(l.name)) {
           const { data: created, error } = await sb.from('lists')
-            .insert({ user_id: state.user.id, name: l.name, description: l.description ?? null, emoji: l.emoji ?? null, visibility: l.visibility === 'link' ? 'link' : 'private' })
+            .insert({ user_id: state.user.id, name: l.name, description: l.description ?? null, emoji: l.emoji ?? null, visibility: 'private' }) // V7 : plus de lien public
             .select('id').single();
           if (error) throw new Error(error.message);
           const seen = new Set();

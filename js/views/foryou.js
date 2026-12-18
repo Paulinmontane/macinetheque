@@ -105,14 +105,11 @@ export function renderForYou(root) {
     } }, label));
   genreSelect.addEventListener('change', () => { filters.genre = genreSelect.value; redraw(); });
   refresh.addEventListener('click', () => load(true));
-  // ---- « Ce soir, je regarde… » : un panneau de choix rapides (rien n'est enregistré)
-  const tonightButton = h('button', { class: 'btn btn--small reco-bar__tonight', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'reco-tonight' }, icon('sparkles', 16), 'Ce soir…');
+  // ---- « Ce soir » : V7 mission 4, une page à part (#/ce-soir, filtres complets, humeurs détectées, entre potes).
+  // (l'ancien panneau de la V6 reste dans le code, fermé : il ne s'ouvre plus)
+  const tonightButton = h('a', { class: 'btn btn--small reco-bar__tonight', href: '#/ce-soir' }, icon('sparkles', 16), 'Ce soir');
   const tonightPanel = h('div', { class: 'tonight', id: 'reco-tonight', hidden: true });
   const tonightNote = h('p', { class: 'tonight__note muted', 'aria-live': 'polite' });
-  tonightButton.addEventListener('click', () => {
-    tonightPanel.hidden = !tonightPanel.hidden;
-    tonightButton.setAttribute('aria-expanded', String(!tonightPanel.hidden));
-  });
   const chip = (label, pressed, onClick, data = {}) => {
     const button = h('button', { class: 'chip-btn', type: 'button', 'aria-pressed': String(pressed), dataset: data }, label);
     button.addEventListener('click', onClick);

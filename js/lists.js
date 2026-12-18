@@ -13,14 +13,35 @@ function check({ data, error }) {
   return data;
 }
 
-/** Mes listes (et celles où je suis invité), avec quelques affiches pour l'aperçu. */
+/**
+ * Mes listes et celles qu'un ami me partage, avec quelques affiches pour l'aperçu.
+ * V7 : chaque liste dit avec combien d'amis elle est partagée (shared) et, pour une liste
+ * reçue, le pseudo de son propriétaire (owner).
+ */
 export async function fetchLists() {
   const rows = check(await sb.from('lists')
-    .select('*, list_items(poster_url, position)').order('updated_at', { ascending: false }));
+    .select('*, list_items(poster_url, position), list_members(user_id)').order('updated_at', { ascending: false }));
+  const others = [...new Set(rows.filter((l) => l.user_id !== state.user.id).map((l) => l.user_id))];
+  const pseudoOf = new Map();
+  if (others.length) {
+    const { data } = await sb.from('profiles').select('user_id, pseudo').in('user_id', others);
+    for (const p of data || []) pseudoOf.set(p.user_id, p.pseudo);
+  }
   return rows.map((list) => {
     const items = [...(list.list_items || [])].sort((a, b) => a.position - b.position);
-    return { ...list, count: items.length, covers: items.map((i) => i.poster_url).filter(Boolean).slice(0, 3), mine: list.user_id === state.user.id };
+    const mine = list.user_id === state.user.id;
+    return {
+      ...list, count: items.length, covers: items.map((i) => i.poster_url).filter(Boolean).slice(0, 4), mine,
+      shared: mine ? (list.list_members || []).length : 0,
+      owner: mine ? '' : pseudoOf.get(list.user_id) || 'Un ami',
+    };
   });
+}
+
+/** Nombre de mes listes partagées avec au moins un ami (badge « Conseiller »). */
+export async function countSharedLists() {
+  const rows = check(await sb.from('lists').select('id, list_members(user_id)').eq('user_id', state.user.id));
+  return rows.filter((l) => (l.list_members || []).length > 0).length;
 }
 
 export async function createList({ name, description = '', emoji = '' }) {

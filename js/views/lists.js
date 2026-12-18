@@ -1,12 +1,13 @@
 // ============================================================================
-//  Listes personnalisées : « #/listes » (mes listes), « #/liste/<id> » (une
-//  liste, réordonnable au glisser-déposer), « #/l/<jeton> » (page publique en
-//  lecture seule, visible sans compte) et le bouton « Ajouter à une liste ».
+//  Listes personnalisées : « #/listes » (mes listes et celles reçues d'un ami),
+//  « #/liste/<id> » (une liste, réordonnable au glisser-déposer ; en lecture
+//  seule avec « À voir » quand elle vient d'un ami), la feuille « Partager avec
+//  des amis » (amis inscrits seulement) et le bouton « Ajouter à une liste ».
+//  V7 : plus de lien public ; « #/l/<jeton> » dit seulement que le lien n'est plus valide.
 // ============================================================================
 import { h, svg, icon, listIcon as iconOfList, hasIcon, EMOJI_ICONS, toast } from '../utils.js';
-import { state } from '../store.js';
-import { SITE_URL } from '../supabase.js';
-import { poster, itemUrl, typeLabel, emptyState, pageHeader } from '../ui/cards.js';
+import { state, subscribe, findItem, ratingsOf, isInWatchlist, addToWatchlist } from '../store.js';
+import { poster, itemUrl, typeLabel, emptyState, pageHeader, backLink } from '../ui/cards.js';
 import { brand } from '../ui/logo.js';
 import {
   fetchLists, createList, updateList, deleteList, fetchList, listIdsContaining, addToList,
@@ -154,29 +155,46 @@ async function openAddSheet(item) {
 // ---------------------------------------------------------------------------
 //  Page « Mes listes »
 // ---------------------------------------------------------------------------
+/** Aperçu d'une liste : 4 petites affiches en carré (ou son icône). */
+function covers(list) {
+  const urls = list.covers || [];
+  if (!urls.length) return h('span', { class: 'lcov lcov--icon', 'aria-hidden': 'true' }, iconOfList(list.emoji || 'film', 24));
+  return h('span', { class: 'lcov', 'aria-hidden': 'true' }, ...[0, 1, 2, 3].map((i) => (urls[i] ? h('img', { loading: 'lazy', alt: '', src: urls[i] }) : h('i'))));
+}
+
+/** Une ligne « liste » (façon Réglages de l'iPhone) : aperçu, nom, détail, chevron. */
+function listRow(list) {
+  const detail = list.mine
+    ? `${list.count} œuvre${list.count > 1 ? 's' : ''} · ${list.shared ? `partagée avec ${list.shared} ami${list.shared > 1 ? 's' : ''}` : 'privée'}`
+    : `De ${list.owner} · ${list.count} œuvre${list.count > 1 ? 's' : ''}`;
+  return h('a', { class: 'lrowlink', href: `#/liste/${list.id}` },
+    covers(list),
+    h('span', { class: 'lrowlink__text' }, h('strong', {}, ...listTitle(list)), h('span', {}, detail)),
+    icon('chevron', 16));
+}
+
 export function renderLists(root) {
-  const head = pageHeader('Mes listes', 'Rassemble des films et des séries comme tu veux, et partage-les.', ['#/reglages', 'Réglages']);
+  const head = pageHeader('Mes listes', 'Rassemble des films et des séries comme tu veux, et partage-les à tes amis.', ['#/reglages', 'Réglages']);
   if (!state.v4) { root.replaceChildren(head, migrationBanner()); return () => {}; }
   let alive = true;
   const body = h('div', {}, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
   const newButton = h('button', { class: 'btn btn--primary', type: 'button', onClick: () => openListForm({ onDone: (list) => { location.hash = `#/liste/${list.id}`; } }) }, icon('plus', 16), 'Nouvelle liste');
-  root.replaceChildren(head, h('div', { class: 'settings__actions lists__bar' }, newButton, h('a', { class: 'btn', href: '#/amis' }, 'Mes amis')), body);
+  root.replaceChildren(head, h('div', { class: 'settings__actions lists__bar' }, newButton), body);
 
   fetchLists().then((lists) => {
     if (!alive) return;
-    if (!lists.length) {
-      body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Aucune liste pour le moment', text: 'Crée ta première liste : « Soirées d’horreur », « À voir en famille »…' }));
-      return;
-    }
-    body.replaceChildren(h('div', { class: 'listgrid' }, lists.map((list) => h('a', { class: 'listcard', href: `#/liste/${list.id}` },
-      h('div', { class: 'listcard__covers', 'aria-hidden': 'true' },
-        list.covers.length ? list.covers.map((url) => h('img', { loading: 'lazy', alt: '', src: url })) : h('span', { class: 'listcard__emoji' }, iconOfList(list.emoji || 'film', 34))),
-      h('div', { class: 'listcard__body' },
-        h('h2', { class: 'listcard__name' }, listTitle(list)),
-        h('p', { class: 'muted' }, `${list.count} œuvre${list.count > 1 ? 's' : ''}`),
-        h('div', { class: 'chips' },
-          ...(list.visibility === 'link' ? [h('span', { class: 'chip' }, 'Partagée par lien')] : []),
-          ...(!list.mine ? [h('span', { class: 'chip' }, 'Collaborative')] : [])))))));
+    const mine = lists.filter((l) => l.mine);
+    const received = lists.filter((l) => !l.mine);
+    const note = h('p', { class: 'muted lists__note' }, 'Une liste ne se partage qu’à des amis inscrits sur le site. Il n’y a pas de lien public.');
+    body.replaceChildren(
+      h('section', { class: 'lists__group', 'aria-label': 'Mes listes' },
+        h('h2', { class: 'lists__label' }, 'Mes listes'),
+        mine.length ? h('div', { class: 'lists__rows' }, mine.map(listRow))
+          : emptyState({ iconName: 'bookmark', title: 'Aucune liste pour le moment', text: 'Crée ta première liste : « Films d’horreur préférés », « Pour une soirée pluie »…' })),
+      ...(received.length ? [h('section', { class: 'lists__group', 'aria-label': 'Reçues d’un ami' },
+        h('h2', { class: 'lists__label' }, received.length > 1 ? 'Reçues de tes amis' : 'Reçue d’un ami'),
+        h('div', { class: 'lists__rows' }, received.map(listRow)))] : []),
+      note);
   }).catch((error) => {
     if (!alive) return;
     body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Listes indisponibles', text: `Impossible de charger tes listes : ${error.message}` }));
@@ -185,39 +203,121 @@ export function renderLists(root) {
 }
 
 // ---------------------------------------------------------------------------
+//  Feuille « Partager avec des amis » (amis inscrits seulement)
+// ---------------------------------------------------------------------------
+async function openShareSheet(list, onDone) {
+  const box = h('div', { class: 'picker' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement de tes amis…'));
+  const sheet = openSheet(`Partager « ${list.name} »`, 'Choisis les amis qui pourront la voir.', box);
+  let friends = [];
+  try { ({ friends } = await loadFriendships()); } catch (error) {
+    box.replaceChildren(h('p', { class: 'field__hint field__hint--error' }, `Amis indisponibles : ${error.message}`));
+    return;
+  }
+  if (!friends.length) {
+    box.replaceChildren(h('p', { class: 'muted' }, 'Ajoute d’abord des amis (page Amis) pour leur partager cette liste.'), h('a', { class: 'btn', href: '#/amis', onClick: sheet.close }, 'Mes amis'));
+    return;
+  }
+  const before = new Set(list.members.map((m) => m.id));
+  const chosen = new Set(before);
+  const send = h('button', { class: 'btn btn--primary btn--block', type: 'button' });
+  const paintSend = () => {
+    const n = chosen.size;
+    send.textContent = n ? `Partager avec ${n} ami${n > 1 ? 's' : ''}` : (before.size ? 'Ne plus partager' : 'Choisis au moins un ami');
+    send.disabled = !n && !before.size;
+  };
+  const rows = friends.map((f) => {
+    const box = h('input', { type: 'checkbox', class: 'lshare__check', checked: chosen.has(f.id) || null, 'aria-label': f.pseudo });
+    box.addEventListener('change', () => { if (box.checked) chosen.add(f.id); else chosen.delete(f.id); paintSend(); });
+    return h('label', { class: 'lshare__row' },
+      h('span', { class: 'person__avatar', 'aria-hidden': 'true' }, (f.pseudo[0] || '?').toLocaleUpperCase('fr')),
+      h('span', { class: 'lshare__name' }, f.pseudo), box);
+  });
+  paintSend();
+  send.addEventListener('click', async () => {
+    send.disabled = true;
+    const add = [...chosen].filter((id) => !before.has(id));
+    const remove = [...before].filter((id) => !chosen.has(id));
+    try {
+      await Promise.all([...add.map((id) => addMember(list.id, id)), ...remove.map((id) => removeMember(list.id, id))]);
+      toast(chosen.size ? `Liste partagée avec ${chosen.size} ami${chosen.size > 1 ? 's' : ''}` : 'La liste n’est plus partagée');
+      sheet.close();
+      window.dispatchEvent(new CustomEvent('mc:lists')); // (badge « Conseiller »)
+      onDone();
+    } catch (error) { toast(`Partage impossible : ${error.message}`, 'error'); send.disabled = false; }
+  });
+  const cancel = h('button', { class: 'btn btn--block', type: 'button', onClick: sheet.close }, 'Annuler');
+  box.replaceChildren(h('div', { class: 'lshare' }, rows),
+    h('p', { class: 'muted lshare__note' }, 'Seulement tes amis inscrits. Ils la voient en lecture seule, et tu peux retirer l’accès quand tu veux.'),
+    send, cancel);
+}
+
+// ---------------------------------------------------------------------------
 //  Page d'une liste
 // ---------------------------------------------------------------------------
 export function renderList(root, listId) {
-  const back = h('a', { class: 'back', href: '#/listes' }, icon('back', 18), 'Mes listes');
+  const back = backLink('#/listes', 'Listes');
   if (!state.v4) { root.replaceChildren(back, migrationBanner()); return () => {}; }
   let alive = true;
   const body = h('div', { class: 'social' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
   root.replaceChildren(back, body);
   let cleanupDrag = () => {};
-  // mes amis (pour « Inviter un ami ») : demandés tout de suite, en même temps que la liste
-  const friendsRequest = loadFriendships();
-  friendsRequest.catch(() => {}); // l'erreur est affichée plus bas ; ici on évite seulement un « rejet non géré »
+  let paints = []; // boutons « À voir » d'une liste reçue : redessinés quand ma collection change
+  const offWatch = subscribe(() => { if (alive) paints.forEach((paint) => paint()); });
 
   async function load() {
     try {
       const list = await fetchList(listId);
       if (!alive) return;
       if (!list) {
-        body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste introuvable', text: 'Elle a peut-être été supprimée, ou tu n’y as pas accès.', action: h('a', { class: 'btn', href: '#/listes' }, 'Mes listes') }));
+        body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste introuvable', text: 'Elle a peut-être été supprimée, ou tu n’y as plus accès.', action: h('a', { class: 'btn', href: '#/listes' }, 'Mes listes') }));
         return;
       }
+      // V7 : plus de lien public. Une ancienne liste « partagée par lien » redevient privée quand son auteur l'ouvre.
+      if (list.mine && list.visibility === 'link') updateList(list.id, { visibility: 'private' }).catch(() => {});
       draw(list);
     } catch (error) {
       if (alive) body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste indisponible', text: `Impossible de charger cette liste : ${error.message}` }));
     }
   }
 
+  /** Bouton « À voir » d'une liste reçue (ou l'état de l'œuvre si elle est déjà chez moi). */
+  function wantButton(item) {
+    const button = h('button', { class: 'btn btn--small lrow__want', type: 'button' });
+    const paint = () => {
+      const known = findItem(item.source, item.source_id);
+      const seen = known && ratingsOf(known.id).length > 0;
+      const wanted = known && isInWatchlist(known.id);
+      button.textContent = seen ? 'Déjà vu' : wanted ? 'Dans « À voir »' : 'À voir';
+      button.disabled = !!(seen || wanted);
+      button.classList.toggle('btn--primary', !seen && !wanted);
+    };
+    paints.push(paint);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try { await addToWatchlist({ source: item.source, source_id: item.source_id, type: item.type, title: item.title, year: item.year, poster_url: item.poster_url }); toast(`« ${item.title} » ajouté à « À voir »`); } catch (error) { toast(`Impossible d’ajouter : ${error.message}`, 'error'); }
+      paint();
+    });
+    paint();
+    return button;
+  }
+
   function draw(list) {
     cleanupDrag();
+    paints = [];
     const positions = new Map(list.items.map((i) => [i.id, i.position]));
-    const rowsBox = h('ul', { class: 'lrows' });
+    const rowsBox = h('ul', { class: `lrows${list.mine ? '' : ' lrows--read'}` });
 
-    const row = (item) => {
+    const row = (item, index) => {
+      // liste reçue d'un ami : lecture seule, avec « À voir »
+      if (!list.mine) {
+        return h('li', { class: 'lrow', dataset: { id: String(item.id) } },
+          h('span', { class: 'lrow__rank' }, String(index + 1)),
+          h('a', { class: 'lrow__poster', href: itemUrl(item), tabindex: '-1', 'aria-hidden': 'true' }, poster(item)),
+          h('div', { class: 'lrow__text' },
+            h('a', { class: 'lrow__title', href: itemUrl(item) }, item.title),
+            h('p', { class: 'muted' }, [typeLabel(item), item.year].filter(Boolean).join(' · '))),
+          wantButton(item));
+      }
       const handle = h('button', { class: 'lrow__handle', type: 'button', 'aria-label': `Déplacer ${item.title} (flèches haut et bas du clavier)`, title: 'Glisser pour déplacer' }, gripIcon());
       const remove = h('button', { class: 'icon-btn lrow__remove', type: 'button', 'aria-label': `Retirer ${item.title} de la liste`, title: 'Retirer' }, icon('close', 18));
       remove.addEventListener('click', async () => {
@@ -234,98 +334,48 @@ export function renderList(root, listId) {
       return node;
     };
     rowsBox.replaceChildren(...list.items.map(row));
-    const empty = h('p', { class: 'muted lrows__empty' }, 'Cette liste est vide. Ajoute des films et des séries avec le bouton « Ajouter à une liste » sur leur fiche, dans les résultats de recherche ou dans « Pour toi ».');
+    const empty = h('p', { class: 'muted lrows__empty' }, list.mine
+      ? 'Cette liste est vide. Ajoute des films et des séries avec le bouton « Ajouter à une liste » sur leur fiche, dans les résultats de recherche ou dans « Pour toi ».'
+      : 'Cette liste est vide pour le moment.');
     const syncEmpty = () => { empty.hidden = rowsBox.children.length > 0; };
     syncEmpty();
+    if (list.mine) cleanupDrag = enableDrag(rowsBox, positions, (message) => { toast(message, 'error'); load(); });
 
-    cleanupDrag = enableDrag(rowsBox, positions, (message) => { toast(message, 'error'); load(); });
+    const n = list.items.length;
+    const names = list.members.map((m) => m.pseudo);
+    const sub = list.mine
+      ? `${n} œuvre${n > 1 ? 's' : ''} · ${names.length ? `partagée avec ${names.join(', ')}` : 'privée'}`
+      : `Liste de ${list.owner}. Tu peux seulement la lire et ajouter à ton « À voir ».`;
 
-    // -------- partage par lien (propriétaire)
-    const shareUrl = `${SITE_URL}#/l/${list.share_token}`;
-    const sharePanel = () => {
-      if (!list.mine) return null;
-      const linkBox = h('div', { class: 'social__row', hidden: list.visibility !== 'link' },
-        h('input', { class: 'input', type: 'text', readonly: true, value: shareUrl, 'aria-label': 'Lien de partage' }),
-        h('button', { class: 'btn', type: 'button', onClick: async () => {
-          try { if (navigator.share) { await navigator.share({ title: list.name, url: shareUrl }); return; } } catch (error) { if (error?.name === 'AbortError') return; }
-          try { await navigator.clipboard.writeText(shareUrl); toast('Lien copié'); } catch { toast(`Copie ce lien : ${shareUrl}`); }
-        } }, icon('share', 16), 'Partager'));
-      const toggle = h('input', { type: 'checkbox', class: 'switch__input', checked: list.visibility === 'link' || null });
-      toggle.addEventListener('change', async () => {
-        toggle.disabled = true;
-        try {
-          const saved = await updateList(list.id, { visibility: toggle.checked ? 'link' : 'private' });
-          list.visibility = saved.visibility;
-          linkBox.hidden = list.visibility !== 'link';
-          toast(toggle.checked ? 'Liste visible par toute personne ayant le lien' : 'Liste de nouveau privée');
-        } catch (error) { toggle.checked = !toggle.checked; toast(`Impossible de changer : ${error.message}`, 'error'); }
-        toggle.disabled = false;
-      });
-      return h('section', { class: 'panel' },
-        h('h2', { class: 'panel__title' }, 'Partage'),
-        h('label', { class: 'switch' }, h('span', { class: 'switch__label' }, 'Partageable avec un lien (lecture seule, sans compte)'), toggle, h('span', { class: 'switch__track', 'aria-hidden': 'true' })),
-        linkBox);
-    };
-
-    // -------- collaboration avec des amis
-    const membersPanel = () => {
-      const pick = h('select', { class: 'select', 'aria-label': 'Inviter un ami', hidden: true });
-      const invite = h('button', { class: 'btn', type: 'button', hidden: true }, 'Inviter');
-      const hint = h('p', { class: 'muted', hidden: !list.mine }, h('span', { class: 'spinner' }), 'Chargement de tes amis…');
-      const people = h('ul', { class: 'people' }, list.members.map((m) => {
-        const mine = m.id === state.user.id;
-        const out = h('button', { class: 'btn btn--small btn--ghost', type: 'button' }, mine ? 'Quitter la liste' : 'Retirer');
-        out.addEventListener('click', async () => {
-          out.disabled = true;
-          try { await removeMember(list.id, m.id); if (mine) { location.hash = '#/listes'; } else load(); } catch (error) { out.disabled = false; toast(`Impossible : ${error.message}`, 'error'); }
-        });
-        return h('li', { class: 'person' }, h('div', { class: 'person__avatar', 'aria-hidden': 'true' }, (m.pseudo[0] || '?').toLocaleUpperCase('fr')), h('div', { class: 'person__name' }, m.pseudo),
-          h('div', { class: 'person__actions' }, ...(list.mine || mine ? [out] : [])));
-      }));
-      if (list.mine) {
-        friendsRequest.then(({ friends }) => {
-          if (!alive) return;
-          const free = friends.filter((f) => !list.members.some((m) => m.id === f.id));
-          if (!free.length) { hint.textContent = friends.length ? 'Tous tes amis participent déjà.' : 'Ajoute d’abord des amis (page Amis) pour partager cette liste avec eux.'; return; }
-          pick.replaceChildren(...free.map((f) => h('option', { value: f.id }, f.pseudo)));
-          pick.hidden = false; invite.hidden = false; hint.hidden = true;
-        }).catch(() => { hint.textContent = 'Amis indisponibles pour le moment.'; });
-        invite.addEventListener('click', async () => {
-          invite.disabled = true;
-          try { await addMember(list.id, pick.value); toast('Ami invité : il peut maintenant ajouter des œuvres'); load(); } catch (error) { invite.disabled = false; toast(`Impossible d’inviter : ${error.message}`, 'error'); }
-        });
-      }
-      if (!list.mine && !list.members.length) return null;
-      return h('section', { class: 'panel' },
-        h('h2', { class: 'panel__title' }, 'Liste collaborative'),
-        h('p', { class: 'panel__sub' }, list.mine ? 'Invite un ami : il pourra ajouter, retirer et réordonner des œuvres.' : `Liste de ${list.owner} : tu peux y ajouter des œuvres.`),
-        ...(list.members.length ? [people] : []),
-        ...(list.mine ? [h('div', { class: 'social__row' }, pick, invite), hint] : []));
-    };
-
-    // -------- renommer / supprimer (double confirmation)
-    const manage = () => !list.mine ? null : h('div', { class: 'settings__actions' },
-      h('button', { class: 'btn btn--small', type: 'button', onClick: () => openListForm({ list, onDone: load }) }, 'Renommer / modifier'),
-      h('button', { class: 'btn btn--small btn--danger', type: 'button', onClick: async () => {
-        if (!confirm(`Supprimer la liste « ${list.name} » ?`)) return;
-        if (!confirm('Vraiment ? Cette action est définitive : la liste sera perdue pour toi et pour ceux qui y participent.')) return;
-        try { await deleteList(list.id); toast('Liste supprimée'); location.hash = '#/listes'; } catch (error) { toast(`Impossible de supprimer : ${error.message}`, 'error'); }
-      } }, icon('trash', 16), 'Supprimer'));
+    // -------- propriétaire : partager, renommer, supprimer (double confirmation)
+    const ownerTools = () => h('div', { class: 'lists__tools' },
+      h('button', { class: 'btn btn--primary btn--block', type: 'button', onClick: () => openShareSheet(list, load) }, icon('share', 16), names.length ? 'Modifier le partage' : 'Partager avec des amis'),
+      h('div', { class: 'settings__actions' },
+        h('button', { class: 'btn btn--small', type: 'button', onClick: () => openListForm({ list, onDone: load }) }, 'Renommer / modifier'),
+        h('button', { class: 'btn btn--small btn--danger', type: 'button', onClick: async () => {
+          if (!confirm(`Supprimer la liste « ${list.name} » ?`)) return;
+          if (!confirm('Vraiment ? Cette action est définitive : la liste sera perdue pour toi et pour les amis qui la voient.')) return;
+          try { await deleteList(list.id); toast('Liste supprimée'); location.hash = '#/listes'; } catch (error) { toast(`Impossible de supprimer : ${error.message}`, 'error'); }
+        } }, icon('trash', 16), 'Supprimer')));
+    // -------- ami : quitter la liste
+    const leave = () => h('div', { class: 'settings__actions' }, h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: async (event) => {
+      event.currentTarget.disabled = true;
+      try { await removeMember(list.id, state.user.id); toast('Tu ne vois plus cette liste'); location.hash = '#/listes'; } catch (error) { toast(`Impossible : ${error.message}`, 'error'); }
+    } }, 'Ne plus voir cette liste'));
 
     body.replaceChildren(
       h('header', { class: 'page-head' },
         h('h1', { class: 'page-title' }, listTitle(list)),
         ...(list.description ? [h('p', { class: 'page-sub' }, list.description)] : []),
-        h('p', { class: 'page-sub' }, `${list.mine ? 'Ma liste' : `Liste de ${list.owner}`} · ${list.items.length} œuvre${list.items.length > 1 ? 's' : ''}`)),
+        h('p', { class: 'page-sub' }, sub)),
       h('section', { class: 'panel' },
-        h('p', { class: 'panel__sub lrows__help' }, 'Glisse la poignée ⋮⋮ (au doigt ou à la souris) pour changer l’ordre.'),
+        ...(list.mine && n > 1 ? [h('p', { class: 'panel__sub lrows__help' }, 'Glisse la poignée ⋮⋮ (au doigt ou à la souris) pour changer l’ordre.')] : []),
         rowsBox, empty),
-      ...[sharePanel(), membersPanel()].filter(Boolean),
-      ...(list.mine ? [manage()] : []));
+      list.mine ? ownerTools() : leave());
   }
 
   load();
-  return () => { alive = false; cleanupDrag(); };
+  return () => { alive = false; cleanupDrag(); offWatch(); };
 }
 
 // ---------------------------------------------------------------------------
@@ -447,7 +497,7 @@ export function renderPublicList(root, token, { links = false } = {}) {
   (valid ? publicList(token) : Promise.resolve(null)).then((data) => {
     if (!alive) return;
     if (!data) {
-      body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste introuvable', text: 'Ce lien n’est plus valide, ou son propriétaire a arrêté de partager la liste.' }));
+      body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Lien plus valide', text: 'Les listes ne se partagent plus par lien. Demande à ton ami de te la partager directement sur MaCinéthèque.' }));
       return;
     }
     const items = data.items || [];

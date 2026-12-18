@@ -39,6 +39,7 @@ export const KINDS = [
   { id: 'releases', v4: 'cinema', label: 'Sorties', text: 'Un film de ta liste « à voir » sort au cinéma.' },
   { id: 'friends', label: 'Amis', text: 'Demande d’ami reçue ou acceptée, un ami a terminé une série ou noté un film que tu as aussi, commentaires, défis.' },
   { id: 'recaps', v4: 'recap', label: 'Récaps', text: 'Ton récap du mois ou de l’année est prêt.' },
+  { id: 'platforms', label: 'Plateformes', text: 'Une œuvre de ta liste « À voir » arrive sur une de tes plateformes (Réglages › Abonnements). Vérifié une fois par jour ; au-delà de 3 par jour, tout est regroupé.' },
   { id: 'goals', label: 'Objectifs', text: 'Objectif atteint, ou presque (3 jours avant la fin du mois ou de l’année).' },
   { id: 'system', label: 'Système', text: 'Site mis à jour, problème de connexion important. Rare.' },
 ];

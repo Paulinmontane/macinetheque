@@ -218,6 +218,7 @@ function applyBig({ items, ratings, watchlist }) {
   if (items) state.items = new ItemMap(items.map((item) => [item.id, item]));
   if (ratings) state.ratings = ratings;
   if (watchlist) state.watchlist = new Map(watchlist.map((row) => [row.item_id, row.added_at]));
+  if (ratings) overlayPending(); // notes données hors ligne, pas encore envoyées
 }
 
 /** Charge toutes les données de l'utilisateur connecté (depuis Supabase). */
@@ -273,6 +274,7 @@ function applyCopy(data) {
   for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7']) state[key] = !!flags[key];
   state.isAdmin = !!flags.admin;
   state.dataVersion = data.dataVersion ?? null;
+  overlayPending();
 }
 
 /**
@@ -828,6 +830,15 @@ function afterFinish(item, before) {
  * n'efface aucun épisode, et inversement.
  */
 export const saveRating = serial(async (itemData, target, patch) => {
+  try { return await saveRatingNow(itemData, target, patch); } catch (error) {
+    if (!isNetworkError(error)) throw error;
+    // pas de réseau : une œuvre déjà dans ma collection se note quand même, la note part au retour du réseau
+    const known = itemData.id ? state.items.get(itemData.id) : findItem(itemData.source, itemData.source_id);
+    if (!known) throw new Error('Hors ligne : cette œuvre n’est pas encore dans ta collection. Réessaie avec du réseau.');
+    return queueRating(known, target, patch);
+  }
+});
+async function saveRatingNow(itemData, target, patch) {
   const item = await ensureItemNow(itemData);
   const season = target?.season ?? null;
   const episode = target?.episode ?? null;
@@ -861,6 +872,106 @@ export const saveRating = serial(async (itemData, target, patch) => {
   emit();
   afterFinish(item, before);
   return { item, rating: saved, removedFromWatchlist };
+}
+
+// ---------------------------------------------------------------------------
+//  Hors ligne (V7 mission 4) : noter sans réseau, envoi automatique au retour.
+//  Les notes en attente sont gardées sur l'appareil (localStorage, une file par
+//  compte), affichées tout de suite comme les autres, puis envoyées dans l'ordre
+//  par flushPending() : au retour du réseau, au démarrage, ou avec « Réessayer ».
+// ---------------------------------------------------------------------------
+const OUTBOX = (uid) => `macinetheque:attente:${uid}`;
+const targetKey = (itemId, season, episode) => `${itemId}|${season ?? ''}|${episode ?? ''}`;
+
+/** L'erreur vient-elle d'une absence de réseau (et pas d'un refus de la base) ? */
+export function isNetworkError(error) {
+  if (globalThis.navigator && navigator.onLine === false) return true;
+  return /failed to fetch|networkerror|load failed|network request failed|internet connection appears to be offline|fetch failed|err_internet_disconnected/i.test(String(error?.message || error || ''));
+}
+
+function readOutbox(uid = state.user?.id) {
+  if (!uid) return [];
+  try { const list = JSON.parse(localStorage.getItem(OUTBOX(uid)) || '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+function writeOutbox(list, uid = state.user?.id) {
+  if (!uid) return;
+  try { if (list.length) localStorage.setItem(OUTBOX(uid), JSON.stringify(list)); else localStorage.removeItem(OUTBOX(uid)); } catch { /* stockage plein */ }
+  globalThis.dispatchEvent?.(new CustomEvent('mc:pending', { detail: { count: list.length } }));
+}
+
+/** Nombre de notes données hors ligne, pas encore envoyées. */
+export const pendingCount = () => readOutbox().length;
+
+/** La ligne affichée pour une note en attente (par-dessus la note enregistrée, s'il y en a une). */
+function pendingRow(entry, current) {
+  return {
+    ...(current || {}), id: current?.id ?? `attente:${entry.key}`, user_id: state.user?.id, item_id: entry.itemId,
+    season: entry.season, episode: entry.episode,
+    rating: current?.rating ?? null, comment: current?.comment ?? null, watched_on: current?.watched_on ?? null, runtime: current?.runtime ?? null,
+    ...entry.patch, pending: true,
+  };
+}
+
+/** Remet les notes en attente dans state.ratings (après une relecture des données). */
+function overlayPending() {
+  const list = readOutbox();
+  if (!list.length) return;
+  const byKey = new Map(state.ratings.map((row) => [targetKey(row.item_id, row.season, row.episode), row]));
+  for (const entry of list) {
+    if (!state.items.has(entry.itemId)) continue;
+    byKey.set(entry.key, pendingRow(entry, byKey.get(entry.key)?.pending ? null : byKey.get(entry.key)));
+  }
+  state.ratings = [...byKey.values()];
+}
+
+/** Note donnée sans réseau : gardée sur l'appareil et affichée tout de suite. */
+function queueRating(item, target, patch) {
+  const season = target?.season ?? null;
+  const episode = target?.episode ?? null;
+  const key = targetKey(item.id, season, episode);
+  const current = getRating(item.id, season, episode);
+  const list = readOutbox();
+  const old = list.find((entry) => entry.key === key);
+  const merged = { ...(old?.patch || {}), ...patch };
+  if (!current && !old && merged.watched_on === undefined) merged.watched_on = todayISO(); // le jour où elle est donnée
+  if (merged.rating != null) merged.rating = state.v7 ? roundHalf(merged.rating) : Math.min(5, Math.max(1, Math.round(merged.rating)));
+  const entry = { key, itemId: item.id, season, episode, patch: merged, at: new Date().toISOString() };
+  writeOutbox([...list.filter((e) => e.key !== key), entry]);
+  const row = pendingRow(entry, current?.pending ? null : current);
+  state.ratings = state.ratings.filter((r) => r !== current).concat(row);
+  emit();
+  return { item, rating: row, removedFromWatchlist: false, offline: true };
+}
+
+/**
+ * Envoie les notes en attente, dans l'ordre. S'arrête au premier échec réseau (le reste attend).
+ * Renvoie { sent, left }.
+ */
+export const flushPending = serial(async () => {
+  const list = readOutbox();
+  if (!list.length || !state.user) return { sent: 0, left: 0 };
+  let sent = 0;
+  let rest = [...list];
+  for (const entry of list) {
+    const item = state.items.get(entry.itemId);
+    if (item) {
+      // la ligne en attente est retirée : saveRatingNow repart de la vraie note enregistrée (s'il y en a une)
+      const shown = getRating(entry.itemId, entry.season, entry.episode);
+      if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== shown);
+      try {
+        await saveRatingNow(item, { season: entry.season, episode: entry.episode }, entry.patch);
+        sent += 1;
+      } catch (error) {
+        if (shown?.pending) state.ratings = state.ratings.concat(shown);
+        if (isNetworkError(error)) break; // toujours pas de réseau : on réessaiera
+        console.warn('[Hors ligne] note refusée :', error.message); // refusée par la base : on ne la garde pas
+      }
+    }
+    rest = rest.filter((e) => e.key !== entry.key);
+    writeOutbox(rest);
+  }
+  emit();
+  return { sent, left: rest.length };
 });
 
 /** Supprime une note. L'œuvre est retirée de la base si plus rien ne s'y rattache. */
