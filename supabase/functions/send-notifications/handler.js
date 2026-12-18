@@ -147,6 +147,46 @@ async function identify(req, env) {
 // ---------------------------------------------------------------------------
 //  1. Recherche des événements
 // ---------------------------------------------------------------------------
+/**
+ * Séries surveillées (V7 mission 5 : corrige « aucune notification en vrai »).
+ * Avant, seule une série dont au moins un ÉPISODE était noté était suivie : une
+ * série notée en entier ou par saison, ou rangée dans « À voir », ne donnait
+ * jamais rien (3 séries surveillées sur 16 chez le propriétaire). Maintenant :
+ *   - épisodes notés : chaque nouvel épisode pas encore vu ;
+ *   - série ou saisons notées sans détail d'épisode : les nouveaux épisodes
+ *     d'une saison qui n'a pas été notée ;
+ *   - série dans « À voir » (pas encore commencée) : seulement le début d'une
+ *     nouvelle saison (épisode 1), pour ne pas déranger à chaque épisode ;
+ *   - série abandonnée : jamais.
+ * Fonction pure : `episodes` vient de TVMaze, `follow` de followInfo().
+ */
+export function freshEpisodes(episodes, follow, today, known = new Set(), showId = '') {
+  return (episodes || []).filter((e) => {
+    if (!e.airdate || e.airdate > today || e.airdate < addDays(today, -GRACE_DAYS) || e.number == null) return false;
+    if (known.has(`${showId}:${epLabel(e)}`)) return false; // déjà annoncé
+    if (follow.episodes.has(`${e.season}:${e.number}`)) return false; // déjà vu
+    if (follow.mode === 'watchlist') return e.number === 1;
+    if (follow.mode === 'seasons') return !follow.seasons.has(e.season);
+    return true; // épisodes notés, ou série notée en entier : tout nouvel épisode est une nouveauté
+  });
+}
+
+/** Comment l'utilisateur suit une série, d'après ses notes et sa liste « À voir ». null = pas suivie. */
+export function followInfo(rows, inWatchlist) {
+  const episodes = new Set();
+  const seasons = new Set();
+  let whole = false;
+  for (const r of rows || []) {
+    if (r.episode != null) episodes.add(`${r.season}:${r.episode}`);
+    else if (r.season != null) seasons.add(r.season);
+    else whole = true;
+  }
+  if (episodes.size) return { mode: 'episodes', episodes, seasons };
+  if (seasons.size && !whole) return { mode: 'seasons', episodes, seasons };
+  if (whole) return { mode: 'whole', episodes, seasons };
+  return inWatchlist ? { mode: 'watchlist', episodes, seasons } : null;
+}
+
 /** Nouveaux épisodes des séries suivies : une notification par série (ref = les épisodes annoncés). */
 async function newEpisodes(base, uid, today, cache) {
   let series;
@@ -154,13 +194,14 @@ async function newEpisodes(base, uid, today, cache) {
     series = await base.select(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze`);
   }
   if (!series.length) return [];
-  const seen = new Set();
-  const followed = new Set();
+  const rowsOf = new Map();
+  const wanted = new Set();
   for (const part of chunk(series.map((s) => s.id), 100)) {
-    const rows = await base.select(`ratings?select=item_id,season,episode&user_id=eq.${uid}&episode=not.is.null&item_id=${inList(part)}&limit=20000`);
-    for (const r of rows) { followed.add(r.item_id); seen.add(`${r.item_id}:${r.season}:${r.episode}`); }
+    for (const r of await base.select(`ratings?select=item_id,season,episode&user_id=eq.${uid}&item_id=${inList(part)}&limit=20000`)) {
+      rowsOf.set(r.item_id, [...(rowsOf.get(r.item_id) || []), r]);
+    }
+    for (const w of await base.select(`watchlist?select=item_id&user_id=eq.${uid}&item_id=${inList(part)}`)) wanted.add(w.item_id);
   }
-  if (!followed.size) return [];
   // épisodes déjà annoncés (ref « tvmaze:<id>:S01E02,S01E03 », aussi le format de la V4)
   const known = new Set();
   for (const n of await base.select(`notifications?select=ref&user_id=eq.${uid}&kind=eq.series&ref=like.tvmaze:*`)) {
@@ -168,7 +209,8 @@ async function newEpisodes(base, uid, today, cache) {
     for (const label of labels.split(',')) known.add(`${id}:${label}`);
   }
   const out = [];
-  for (const show of series.filter((s) => followed.has(s.id)).slice(0, MAX_SERIES)) {
+  const followed = series.map((s) => [s, followInfo(rowsOf.get(s.id), wanted.has(s.id))]).filter(([, f]) => f);
+  for (const [show, follow] of followed.slice(0, MAX_SERIES)) {
     let episodes = cache.get(show.source_id);
     if (!episodes) {
       try {
@@ -177,8 +219,7 @@ async function newEpisodes(base, uid, today, cache) {
       } catch { episodes = []; } // TVMaze en panne : on réessaiera demain (ou au prochain passage)
       cache.set(show.source_id, episodes);
     }
-    const fresh = episodes.filter((e) => e.airdate && e.airdate <= today && e.airdate >= addDays(today, -GRACE_DAYS) && e.number != null
-      && !seen.has(`${show.id}:${e.season}:${e.number}`) && !known.has(`${show.source_id}:${epLabel(e)}`));
+    const fresh = freshEpisodes(episodes, follow, today, known, show.source_id);
     if (!fresh.length) continue;
     fresh.sort((a, b) => a.season - b.season || a.number - b.number);
     let ref = `tvmaze:${show.source_id}:`;

@@ -221,13 +221,27 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
     reset: [],
   }[mode];
 
+  // V7 (juridique) : conditions et vie privée, ouvertes à la place du formulaire (bouton « Retour »)
+  const back = () => renderAuth(root, { mode, email: email.value.trim() || null });
+  const openLegal = (id) => import('./legal.js').then((m) => m.renderLegalStandalone(root, id, back));
+  const legalLink = (id, label) => h('button', { class: 'link', type: 'button', onClick: () => openLegal(id) }, label);
+  const consent = mode === 'signup'
+    ? [h('p', { class: 'auth__consent' }, 'En créant un compte, tu acceptes les ', legalLink('conditions', 'conditions d’utilisation'), ' et la ', legalLink('vie-privee', 'politique de vie privée'), '. Moins de 15 ans : avec l’accord d’un parent.')]
+    : [];
+  const footer = mode === 'login' || mode === 'signup'
+    ? [h('nav', { class: 'legal__links auth__legal', 'aria-label': 'Informations juridiques' },
+      legalLink('conditions', 'Conditions'), legalLink('vie-privee', 'Vie privée'), legalLink('mentions-legales', 'Mentions légales'))]
+    : [];
+  if (consent.length) form.insertBefore(consent[0], submit);
+
   root.replaceChildren(h('main', { class: 'auth' },
     h('div', { class: 'auth__card' },
       brand({ big: true }),
       h('h1', { class: 'auth__title' }, title),
       h('p', { class: 'auth__sub' }, subtitle),
       form,
-      links.length ? h('div', { class: 'auth__links' }, links) : null)));
+      ...(links.length ? [h('div', { class: 'auth__links' }, links)] : []),
+      ...footer)));
 
   (mode === 'reset' || (mode === 'login' && email.value) ? password : email).focus({ preventScroll: true });
   // venu de « Réinitialiser en 30 secondes » avec l'email déjà tapé : le code part tout de suite

@@ -55,7 +55,8 @@ for (const t of ['items', 'profiles', 'friendships', 'activity', 'challenges']) 
   check(`anonyme : impossible d’écrire dans ${t}`, !ok(r), `${r.status}`);
 }
 const anonFns = psql("select string_agg(p.proname, ', ' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute') and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)");
-check('anonyme : seules public_list, log_error, vapid_public_key, check_request sont appelables', anonFns === 'check_request, log_error, public_list, vapid_public_key', anonFns);
+// V7 mission 5 : export_all_users est la porte piège anti-copie (appelable exprès, ne renvoie rien, prévient le propriétaire)
+check('anonyme : seules public_list, log_error, vapid_public_key, check_request (+ la porte piège export_all_users) sont appelables', anonFns === 'check_request, export_all_users, log_error, public_list, vapid_public_key', anonFns);
 const trigFns = psql("select string_agg(p.proname, ', ' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prorettype in ('trigger'::regtype, 'event_trigger'::regtype) and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))");
 check('fonctions de déclencheur non exposées à l’API', !trigFns, trigFns);
 check('anonyme : lien public d’une liste privée → rien', (await rpc(null, 'public_list', { token: privList.share_token })).data === null);

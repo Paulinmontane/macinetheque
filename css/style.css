@@ -1,3 +1,4 @@
+/* © MaCinéthèque — tous droits réservés (voir LICENSE). Filigrane : mcth-OSj2flUx */
 /* ============================================================================
    MaCinéthèque — feuille de style
    V7 : design sobre « Noir et blanc » (noir, blanc, gris, aucune couleur d'accent), icônes fines au trait, beaucoup d'air.
@@ -1098,6 +1099,25 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .admin__facts dt { color: var(--muted); }
 .admin__facts dd { margin: 0; color: var(--text); font-weight: 600; }
 .admin__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* ---- Administration, V7 mission 5 : onglet « Aujourd'hui » (js/views/admin-today.js) ---- */
+/* la colonne de la page ne s'élargit jamais au-delà de l'écran (onglets qui défilent, longs textes) */
+.admin__page, .admin { grid-template-columns: minmax(0, 1fr); }
+.admin__page > *, .admin > * { min-width: 0; }
+.admin__hello { display: grid; gap: 2px; }
+/* petits écrans (iPhone SE) : libellé au-dessus de sa valeur, plus de colonne trop étroite */
+@media (max-width: 480px) { .admin__facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .admin__facts dd { margin-bottom: 8px; overflow-wrap: anywhere; } }
+.admin__hello-title { margin: 0; font-size: clamp(1.6rem, 6vw, 2.2rem); font-weight: 800; letter-spacing: -0.03em; }
+.admin__hello p::first-letter { text-transform: uppercase; }
+.admin__alert--danger { color: var(--danger); border-color: var(--danger); }
+.admin__tile-link { text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.admin__tile-link:hover { background: var(--surface-2); }
+.admin__adds { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; }
+.admin__add { display: grid; gap: 4px; min-width: 0; }
+.admin__add .poster { border-radius: 10px; }
+.admin__add-title { font-size: 0.84rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.admin__add-meta { font-size: 0.74rem; }
+@media (min-width: 760px) { .admin__adds { grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); } }
+
 .tile__sub { color: var(--muted); font-size: 0.78rem; }
 
 /* sous-onglets d'un groupe de pages (Pour toi : Suggestions / À voir / Prochainement ; Stats : Statistiques / Récaps) */
@@ -1106,3 +1126,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .subnav__link { white-space: nowrap; text-decoration: none; }
 .subnav__link[aria-current='page'] { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (max-width: 480px) { .subnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; } .subnav__link { text-align: center; padding: 7px 8px; font-size: 0.82rem; } }
+
+/* ---- Pages juridiques (V7 mission 5, js/views/legal.js) ---- */
+.legal { display: grid; gap: 14px; max-width: 70ch; line-height: 1.55; }
+.legal p { margin: 0; }
+.legal__section { display: grid; gap: 8px; }
+.legal__h2 { margin: 6px 0 0; font-size: 1.05rem; font-weight: 700; }
+.legal__list { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+.legal__updated { font-size: 0.82rem; }
+.legal__more, .legal__links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.legal__links { font-size: 0.84rem; }
+.legal__card { max-width: 720px; text-align: left; }
+.legal__back { justify-self: start; }
+.auth__legal { justify-content: center; margin-top: 6px; color: var(--muted); }
+.auth__consent { margin: 0; color: var(--muted); font-size: 0.82rem; line-height: 1.45; }
+.auth__consent .link { font-size: inherit; }

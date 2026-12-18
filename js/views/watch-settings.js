@@ -6,6 +6,7 @@
 //  Sans clé TMDB, « Mes abonnements » n'apparaît pas et « À propos » ne cite pas TMDB.
 //  Les abonnements sont gardés dans state.prefs (table user_settings, colonne prefs) via savePrefs().
 // ============================================================================
+import { legalLinks } from './legal.js';
 import { h, toast, remembered, isAbort } from '../utils.js';
 import { state, savePrefs } from '../store.js';
 import * as tmdb from '../api/tmdb.js';
@@ -64,5 +65,10 @@ export function aboutSection() {
         h('p', { class: 'about__text' }, 'This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.')),
       h('p', { class: 'muted about__text' }, 'Thèmes des films et séries, notes du public et suggestions : TMDB. « Où regarder » : données fournies par JustWatch (via TMDB).'),
     ] : []),
-    h('p', { class: 'muted about__text' }, 'Autres sources : Wikidata et Wikipédia (films), TVMaze (séries), iTunes (affiches et films), MyAnimeList via Jikan (animes), MyMemory (traduction des résumés).'));
+    h('p', { class: 'muted about__text' }, 'Autres sources : Wikidata et Wikipédia (films), ',
+      h('a', { class: 'link', href: 'https://www.tvmaze.com', target: '_blank', rel: 'noopener noreferrer' }, 'TVMaze'),
+      ' (séries, licence CC BY-SA), iTunes (affiches et films), MyAnimeList via Jikan (animes), MyMemory (traduction des résumés). Détails dans les mentions légales.'),
+    // V7 (juridique) : les trois pages, et le droit d'auteur du site
+    legalLinks(),
+    h('p', { class: 'muted about__text' }, `© ${new Date().getFullYear()} MaCinéthèque · tous droits réservés.`));
 }
