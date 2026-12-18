@@ -67,7 +67,7 @@ export async function renderShareImage(recap) {
   ctx.fillStyle = colors.title; ctx.font = font(800, 54); ctx.textBaseline = 'middle';
   ctx.fillText('MaCinéthèque', 210, 136);
   ctx.fillStyle = colors.accent; ctx.font = font(700, 40);
-  ctx.fillText(`Mon récap · ${recapName(recap)}${recap.provisional ? ' (en cours)' : ''}`, 90, 260);
+  ctx.fillText(`${recap.kind === 'year' ? 'Mon année ciné' : 'Mon récap'} · ${recapName(recap)}${recap.provisional ? ' (en cours)' : ''}`, 90, 260);
 
   // affiche de l'œuvre phare
   const star = recap.favoriteFilm || recap.favoriteSeries || recap.mostTimeSeries;
@@ -135,6 +135,85 @@ export async function shareRecap(recap) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url; link.download = name;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return 'downloaded';
+}
+
+// ---------------------------------------------------------------------------
+//  V7 mission 3 : une seule statistique en image carrée (1080 × 1080), en noir, blanc et gris
+//  (les couleurs du thème choisi). Sert à « Partager cette stat en image » (page Statistiques).
+//   spec : { kicker, value, caption, small? }   small = valeur longue (un titre de film…)
+// ---------------------------------------------------------------------------
+/** Coupe un texte en lignes de largeur maximale `max` (en pixels) avec la police déjà réglée sur le contexte. */
+function wrapText(ctx, text, max, maxLines) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > max && line) { lines.push(line); line = word; } else line = test;
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S*$/, '')}…`; }
+  return lines;
+}
+
+export async function renderStatImage(spec) {
+  const colors = { bg: css('bg'), surface: css('surface'), line: css('line-strong'), text: css('text'), muted: css('muted'), logo: css('logo'), title: css('title') };
+  try { await Promise.all([document.fonts.load('800 120px Manrope'), document.fonts.load('600 40px Manrope')]); } catch { /* police système à défaut */ }
+  const font = (weight, size) => `${weight} ${size}px Manrope, system-ui, sans-serif`;
+  const S = 1080;
+  const canvas = document.createElement('canvas');
+  canvas.width = S; canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = colors.bg; ctx.fillRect(0, 0, S, S);
+  ctx.strokeStyle = colors.line; ctx.lineWidth = 3; roundRect(ctx, 40, 40, S - 80, S - 80, 56); ctx.stroke();
+
+  drawLogo(ctx, 100, 100, 64, colors.logo);
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  ctx.fillStyle = colors.title; ctx.font = font(800, 44); ctx.fillText('MaCinéthèque', 200, 134);
+
+  ctx.fillStyle = colors.muted; ctx.font = font(700, 38);
+  ctx.fillText(String(spec.kicker || '').toUpperCase().slice(0, 44), 100, 330);
+
+  ctx.fillStyle = colors.title;
+  let y;
+  if (spec.small) {
+    ctx.font = font(800, 104);
+    const lines = wrapText(ctx, spec.value, S - 200, 3);
+    lines.forEach((line, i) => ctx.fillText(line, 100, 500 + i * 118));
+    y = 500 + lines.length * 118 + 20;
+  } else {
+    let size = 240;
+    ctx.font = font(800, size);
+    while (ctx.measureText(spec.value).width > S - 200 && size > 90) { size -= 10; ctx.font = font(800, size); }
+    ctx.fillText(spec.value, 100, 560);
+    y = 560 + size / 2 + 40;
+  }
+  ctx.fillStyle = colors.muted; ctx.font = font(600, 46);
+  wrapText(ctx, spec.caption || '', S - 200, 3).forEach((line, i) => ctx.fillText(line, 100, y + i * 62));
+
+  ctx.fillStyle = colors.muted; ctx.font = font(600, 32);
+  ctx.fillText('Mes statistiques de films et de séries', 100, S - 120);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+/** Partage l'image d'une stat (menu de partage de l'iPhone) ou la télécharge. */
+export async function shareStat(spec) {
+  const blob = await renderStatImage(spec);
+  const file = new File([blob], 'macinetheque-stat.png', { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'Ma stat MaCinéthèque' });
+      return 'shared';
+    } catch (error) {
+      if (error?.name === 'AbortError') return 'cancelled';
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'macinetheque-stat.png';
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   return 'downloaded';

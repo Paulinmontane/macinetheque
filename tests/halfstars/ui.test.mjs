@@ -137,8 +137,11 @@ console.log(`\n— 2. ${DEVICE || 'Ordinateur'} (${ENGINE}, ${SCHEME}) : noter p
   await p.waitForSelector('#view .panel');
   await p.waitForTimeout(800);
   const txt = await p.innerText('#view');
-  check('statistiques : « Répartition des notes » présente avec « 3,5 » comme barre', /Répartition des notes/.test(txt) && /3,5/.test(await p.locator('#view').innerHTML()), txt.slice(0, 100));
   check('statistiques : note moyenne de 1, 2, 3,5, 4 et 5 = « 3,1 » (virgule)', /3,1/.test(txt), txt.match(/Note moyenne[^\n]*\n?[^\n]*/)?.[0]);
+  await p.click('.stats-tab[data-tab="notes"]'); // V7 mission 3 : la répartition est dans l'onglet « Notes »
+  await p.waitForTimeout(300);
+  const notesTxt = await p.innerText('#view');
+  check('statistiques : « Répartition des notes » présente avec « 3,5 » comme barre', /Répartition des notes/.test(notesTxt) && /3,5/.test(await p.locator('#view').innerHTML()), notesTxt.slice(0, 100));
   check('statistiques : aucun « null », « undefined » ou « NaN »', (await badText(p)).length === 0);
   check('statistiques : pas de débordement horizontal', await noOverflow(p));
   await p.locator('#view .panel', { hasText: 'Répartition des notes' }).first().scrollIntoViewIfNeeded();

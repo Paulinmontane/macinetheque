@@ -17,9 +17,9 @@ export function ofMonth(monthKey) {
   return /^[aeiouyéèâàô]/i.test(name) ? `d’${name}` : `de ${name}`;
 }
 
-/** Titre d'un récap : « Ton mois d’octobre 2026 » / « Ton année 2026 ». */
+/** Titre d'un récap : « Ton mois d’octobre 2026 » / « Ton année ciné 2026 ». */
 export function recapTitle(recap) {
-  return recap.kind === 'year' ? `Ton année ${recap.key}` : `Ton mois ${ofMonth(recap.key)} ${recap.key.slice(0, 4)}`;
+  return recap.kind === 'year' ? `Ton année ciné ${recap.key}` : `Ton mois ${ofMonth(recap.key)} ${recap.key.slice(0, 4)}`;
 }
 
 /** Nom court : « Octobre 2026 » / « 2026 ». */
@@ -40,10 +40,18 @@ function isSeen(recap, row) {
   return new Date(row.seen_at) >= new Date(`${Number(recap.key) + 1}-01-01T00:00:00+01:00`);
 }
 
-/** Récaps disponibles aujourd'hui, du plus récent au plus ancien, avec leur état « déjà vu ». */
-export function listRecaps() {
+/** « Ton année ciné » est une option (Réglages › Statistiques), désactivée tant qu'on ne l'a pas activée. */
+export const yearRecapOn = () => state.prefs?.year_recap === true;
+
+/**
+ * Récaps disponibles aujourd'hui, du plus récent au plus ancien, avec leur état « déjà vu ».
+ * Le bilan de l'année n'en fait partie que s'il est activé ; `withYear` le garde quand même (pour dire qu'il existe).
+ */
+export function listRecaps({ withYear = yearRecapOn() } = {}) {
   const data = buildViewings(state.items, state.ratings);
-  return availableRecaps(data, recapToday()).map((recap) => ({ ...recap, seen: isSeen(recap, state.recaps.get(`${recap.kind}:${recap.key}`)) }));
+  return availableRecaps(data, recapToday())
+    .filter((recap) => withYear || recap.kind !== 'year')
+    .map((recap) => ({ ...recap, seen: isSeen(recap, state.recaps.get(`${recap.kind}:${recap.key}`)) }));
 }
 
 /**

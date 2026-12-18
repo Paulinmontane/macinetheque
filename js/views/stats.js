@@ -4,14 +4,18 @@
 //  Tous les calculs viennent du module commun js/stats/core.js.
 // ============================================================================
 import { formatRating, binValue } from '../rating.js';
-import { h, icon, formatNumber, formatTime, formatDuration, todayISO, initials, isAbort } from '../utils.js';
-import { state, collection } from '../store.js';
+import { h, icon, formatNumber, formatTime, formatDuration, todayISO, initials, isAbort, toast } from '../utils.js';
+import { state, collection, loadTmdbRows } from '../store.js';
 import { emptyState, pageHeader, poster, itemUrl } from '../ui/cards.js';
 import { barChart, rankList } from '../ui/charts.js';
 import { starDisplay } from '../ui/stars.js';
 import {
   buildViewings, periodStats, actorStats, shiftPeriod, periodLabel, workKey, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES,
+  matchesGenre, yearProjection, longestStreak, recordsOf,
 } from '../stats/core.js';
+import { timeTab, publicPanel, tastesTab, recordsTab, friendsTab } from './stats-more.js';
+import { topCompatFriend as topFriend } from '../friends.js';
+import { shareStat } from '../recap/share.js';
 import { ensureStatsData } from '../stats/complete.js';
 import { goalCard } from './badges.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
@@ -25,7 +29,8 @@ function viewings() {
 }
 
 // Réglages gardés tant que l'onglet reste ouvert
-const view = { period: { kind: 'all', key: '' }, actors: 'all', notes: 'works' };
+const view = { period: { kind: 'all', key: '' }, actors: 'all', notes: 'works', tab: 'resume', kind: 'all', genre: '' };
+const TABS = [['resume', 'Résumé'], ['temps', 'Temps'], ['notes', 'Notes'], ['gouts', 'Goûts'], ['amis', 'Amis'], ['records', 'Records']];
 const MONTHS_SHORT = ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
 const WEEKDAYS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
@@ -48,6 +53,21 @@ function currentPeriod(kind, today = todayISO()) {
   return { kind: 'all', key: '' };
 }
 
+// Filtres (films / séries, genre) : on garde seulement les œuvres voulues AVANT tout calcul, donc toute la page suit.
+let filterMemo = { rev: -1, ratings: null, kind: '', genre: '', out: null };
+function filtered() {
+  const data = viewings();
+  if (view.kind === 'all' && !view.genre) return { data, ratings: state.ratings };
+  if (filterMemo.rev === state.rev && filterMemo.ratings === state.ratings && filterMemo.kind === view.kind && filterMemo.genre === view.genre) return filterMemo.out;
+  const ok = (item) => item && (view.kind === 'all' || item.type === view.kind) && (!view.genre || matchesGenre(item, view.genre));
+  const out = {
+    data: { viewings: data.viewings.filter((v) => ok(v.item)), seasons: data.seasons.filter((x) => ok(x.item)), incomplete: data.incomplete.filter((x) => ok(x.item)) },
+    ratings: state.ratings.filter((row) => ok(state.items.get(row.item_id))),
+  };
+  filterMemo = { rev: state.rev, ratings: state.ratings, kind: view.kind, genre: view.genre, out };
+  return out;
+}
+
 export function renderStats(root) {
   const controller = new AbortController();
   if (!collection().length) {
@@ -67,20 +87,86 @@ export function renderStats(root) {
   function draw() {
     if (!body.isConnected) return;
     const today = todayISO();
-    const data = viewings();
-    const s = periodStats(data, state.ratings, state.items, view.period, today);
-    const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
+    const { data, ratings } = filtered();
+    const s = periodStats(data, ratings, state.items, view.period, today);
+    const ctx = { s, data, ratings, today, views: s.viewings, allViews: data.viewings, rankPanel };
+    let content;
+    if (view.tab === 'temps') content = timeTab(ctx);
+    else if (view.tab === 'notes') content = [notesSection(s), publicPanel(ctx)];
+    else if (view.tab === 'gouts') content = [...tastesTab(ctx), actorsSection(data)];
+    else if (view.tab === 'amis') content = [friendsTab({ today, myFilms: (year) => new Set(viewings().viewings.filter((v) => v.kind === 'film' && v.date?.startsWith(year)).map((v) => v.itemId)).size })];
+    else if (view.tab === 'records') content = recordsTab(ctx);
+    else content = resumeTab(ctx);
     body.replaceChildren(
+      tabBar(),
       periodBar(data, today),
+      filterBar(),
+      ...content.filter(Boolean),
+      shareBar(ctx),
+    );
+  }
+
+  // ------------------------------------------------------------------ onglets, filtres, partage
+  function tabBar() {
+    return h('div', { class: 'stats-tabs', role: 'tablist', 'aria-label': 'Sections des statistiques' }, TABS.map(([key, label]) =>
+      h('button', { class: 'stats-tab', type: 'button', role: 'tab', 'aria-selected': String(view.tab === key), dataset: { tab: key },
+        onClick: () => { view.tab = key; draw(); } }, label)));
+  }
+
+  /** Films / séries et genre : valables pour tous les onglets. */
+  function filterBar() {
+    const genres = [...new Set(collection().flatMap((e) => e.item.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
+    const kinds = [['all', 'Tout'], ['film', 'Films'], ['serie', 'Séries']].map(([value, label]) =>
+      h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(view.kind === value), dataset: { kind: value }, onClick: () => { view.kind = value; draw(); } }, label));
+    const select = h('select', { class: 'select stats-filters__genre', 'aria-label': 'Filtrer par genre' },
+      h('option', { value: '' }, 'Tous les genres'),
+      genres.map((g) => h('option', { value: g, selected: g === view.genre }, g)));
+    select.addEventListener('change', () => { view.genre = select.value; draw(); });
+    return h('div', { class: 'stats-filters' }, h('div', { class: 'segmented segmented--small', role: 'group', 'aria-label': 'Films ou séries' }, kinds), select);
+  }
+
+  /** Résumé : temps, compteurs, objectif et projection « à ce rythme ». */
+  function resumeTab({ s, data, today }) {
+    const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
+    const p = view.period;
+    const year = p.kind === 'year' ? p.key : p.kind === 'all' ? today.slice(0, 4) : null;
+    const yearFilms = !year ? 0 : p.kind === 'year' ? s.films : periodStats(data, filtered().ratings, state.items, { kind: 'year', key: year }, today).films;
+    const projected = year ? yearProjection(yearFilms, today, year) : null;
+    return [
       timeSection(s),
       countersSection(s),
       ...(goal ? [goal] : []),
-      notesSection(s),
-      h('div', { class: 'stats-grid' },
-        rankPanel('Genres préférés', 'Œuvres vues sur la période · note moyenne', s.genres),
-        rankPanel('Pays les plus regardés', 'Pays de production · note moyenne', s.countries)),
-      actorsSection(data),
-    );
+      projected != null ? h('section', { class: 'panel stats-projection' },
+        h('h2', { class: 'panel__title' }, 'À ce rythme'),
+        h('p', { class: 'stats-verdict' }, `${plural(projected, 'film')} au 31 décembre`),
+        h('p', { class: 'panel__sub' }, `${plural(yearFilms, 'film vu', 'films vus')} depuis le 1er janvier ${year}. Une estimation : elle change avec ton rythme.`)) : null,
+    ];
+  }
+
+  /** L'image à partager : choisie selon l'onglet ouvert. Rien n'est envoyé : c'est toi qui choisis où l'envoyer. */
+  function shareSpec({ s, views, ratings, today }) {
+    const p = periodLabel(view.period);
+    if (view.tab === 'temps') { const st = longestStreak(views); return st.days ? { kicker: p, value: `${st.days} ${st.days > 1 ? 'jours' : 'jour'}`, caption: 'd’affilée devant un film ou une série' } : null; }
+    if (view.tab === 'notes') return s.average != null ? { kicker: p, value: `${formatNumber(s.average, 1)} ★`, caption: `ma note moyenne sur ${plural(s.rated, 'note')}` } : null;
+    if (view.tab === 'gouts') return s.genres[0] ? { kicker: p, value: s.genres[0].label, caption: `mon genre n°1 · ${plural(s.genres[0].value, 'œuvre')}` } : null;
+    if (view.tab === 'amis') { const f = topFriend(); return f ? { kicker: 'Goûts en commun', value: `${f.score} %`, caption: `avec ${f.pseudo}` } : null; }
+    if (view.tab === 'records') { const r = recordsOf(views, ratings, state.items); return r.best ? { kicker: `${p} · mon mieux noté`, value: r.best.title, caption: `${formatRating(r.best.rating)} sur 5`, small: true } : null; }
+    return s.minutes ? { kicker: p, value: formatTime(s.minutes), caption: `${plural(s.films, 'film')} · ${plural(s.series, 'série')} · ${plural(s.episodes, 'épisode')}` } : null;
+  }
+
+  function shareBar(ctx) {
+    const button = h('button', { class: 'btn stats-share', type: 'button' }, icon('share', 18), 'Partager cette stat en image');
+    button.addEventListener('click', async () => {
+      const spec = shareSpec(ctx);
+      if (!spec) { toast('Rien à partager pour le moment sur cette période.'); return; }
+      button.disabled = true;
+      try {
+        const how = await shareStat(spec);
+        if (how === 'downloaded') toast('Image enregistrée dans tes téléchargements');
+      } catch (error) { console.error(error); toast('Impossible de créer l’image pour le moment.', 'error'); }
+      button.disabled = false;
+    });
+    return h('div', { class: 'stats-sharebar' }, button);
   }
 
   // ------------------------------------------------------------------ période
@@ -322,6 +408,7 @@ export function renderStats(root) {
 
   // ------------------------------------------------------------------ chargement
   draw();
+  if (state.user && state.tmdb == null) loadTmdbRows().then(() => { if (view.tab === 'notes') draw(); }).catch(() => {});
   ensureStatsData(controller.signal, (text) => { progress.replaceChildren(h('span', { class: 'spinner' }), text); })
     .then((found) => { cast = found; progress.replaceChildren(); draw(); })
     .catch((error) => { if (!isAbort(error)) { progress.replaceChildren(); console.warn(error); } });

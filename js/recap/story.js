@@ -123,6 +123,13 @@ export function buildScreens(r) {
       h('ol', {}, items.slice(0, 3).map((g, i) => h('li', {}, h('span', { class: 'story__rank-n' }, String(i + 1)), h('span', {}, g.label), h('span', { class: 'story__rank-v' }, `${g.value} ${plural(g.value, 'œuvre', 'œuvres')}`))))) : null);
     add('tastes', kicker('Tes goûts'), list('Genres', r.genres), list('Pays', r.countries));
   }
+  // 8 bis. meilleur ami ciné (Ton année ciné, si un ami partage ses notes et vous avez assez d'œuvres en commun)
+  if (r.kind === 'year' && r.bestFriend) {
+    add('friend', kicker('Ton meilleur ami ciné'),
+      h('p', { class: 'story__big story__big--name' }, r.bestFriend.pseudo),
+      h('p', { class: 'story__big story__big--sm' }, counter(r.bestFriend.score, (v) => `${formatNumber(Math.round(v))} %`)),
+      h('p', { class: 'story__sub' }, `de goûts en commun · ${formatNumber(r.bestFriend.common)} ${plural(r.bestFriend.common, 'œuvre notée', 'œuvres notées')} par vous deux`));
+  }
   // 9. notes
   if (r.average != null) {
     const max = Math.max(...r.distribution, 1);
@@ -195,7 +202,12 @@ export function openStory(recap, { onClose = () => {} } = {}) {
   const bars = h('div', { class: 'story__bars' }, screens.map(() => h('span', { class: 'story__bar' }, h('span', { class: 'story__bar-fill' }))));
   const close = h('button', { class: 'story__close', type: 'button', 'aria-label': 'Fermer le récap' }, icon('close', 22));
   const stage = h('div', { class: 'story__stage' });
-  const story = h('div', { class: 'story', role: 'dialog', 'aria-modal': 'true', 'aria-label': recapTitle(recap), tabindex: '-1' }, bars, close, stage);
+  // boutons visibles en bas (en plus du toucher sur les côtés) : « Retour » et « Suivant »
+  const backBtn = h('button', { class: 'btn btn--small story__nav-btn', type: 'button', dataset: { story: 'prev' } }, 'Retour');
+  const nextBtn = h('button', { class: 'btn btn--small btn--primary story__nav-btn', type: 'button', dataset: { story: 'next' } }, 'Suivant');
+  const position = h('span', { class: 'story__nav-pos', 'aria-live': 'polite' });
+  const nav = h('div', { class: 'story__nav' }, backBtn, position, nextBtn);
+  const story = h('div', { class: 'story', role: 'dialog', 'aria-modal': 'true', 'aria-label': recapTitle(recap), tabindex: '-1' }, bars, close, stage, nav);
 
   function show(next, direction = 1) {
     const target = Math.max(0, Math.min(screens.length - 1, next));
@@ -211,6 +223,9 @@ export function openStory(recap, { onClose = () => {} } = {}) {
     [...bars.children].forEach((bar, i) => { bar.classList.toggle('is-done', i < index); bar.classList.toggle('is-current', i === index); });
     story.dataset.screen = screen.dataset.screen;
     story.dataset.index = String(index);
+    backBtn.disabled = index === 0;
+    nextBtn.disabled = index === screens.length - 1;
+    position.textContent = `${index + 1} sur ${screens.length}`;
     animateCounters(screen);
   }
 
@@ -240,6 +255,8 @@ export function openStory(recap, { onClose = () => {} } = {}) {
     }
   });
   close.addEventListener('click', shut);
+  backBtn.addEventListener('click', () => show(index - 1, -1));
+  nextBtn.addEventListener('click', () => show(index + 1, 1));
   document.addEventListener('keydown', onKey);
   document.body.append(story);
   show(0);

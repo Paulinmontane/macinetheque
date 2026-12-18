@@ -839,3 +839,184 @@ export function challengeScore(data, challenge, today) {
   if (to < challenge.starts_on) return 0;
   return goalCount(data, challenge, challenge.starts_on, to);
 }
+
+// ---------------------------------------------------------------------------
+//  V7 mission 3 : statistiques détaillées (page Statistiques en onglets)
+//  Toutes ces fonctions travaillent sur les visionnages déjà calculés
+//  (periodStats(...).viewings) : un seul endroit pour les règles de calcul.
+// ---------------------------------------------------------------------------
+const weekdayOf = (date) => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7; // lundi = 0
+const MONTH_NAMES = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+/** Minutes vues par jour : Map('AAAA-MM-JJ' → minutes). Les visionnages sans date sont ignorés. */
+export function minutesByDay(views) {
+  const days = new Map();
+  for (const v of views) if (v.date) days.set(v.date, (days.get(v.date) || 0) + v.minutes);
+  return days;
+}
+
+/**
+ * Calendrier « un carré par jour » : `weeks` colonnes (lundi → dimanche), la dernière contient aujourd'hui.
+ * Niveau 0 à 4 : 0 = rien de vu, 1 à 4 = de plus en plus (quartiles des jours où l'on a regardé quelque chose).
+ * Renvoie { weeks: [{ start, days: [{ date, minutes, level, future }] }], months: [{ week, label }] }.
+ */
+export function calendarHeatmap(views, today, weeks = 53) {
+  const days = minutesByDay(views);
+  const values = [...days.values()].sort((a, b) => a - b);
+  const at = (q) => values[Math.min(values.length - 1, Math.floor(values.length * q))] || 0;
+  const cuts = [at(0.25), at(0.5), at(0.75)];
+  const levelOf = (minutes) => (!minutes ? 0 : minutes <= cuts[0] ? 1 : minutes <= cuts[1] ? 2 : minutes <= cuts[2] ? 3 : 4);
+  const first = addDays(weekStart(today), -(weeks - 1) * 7);
+  const columns = [];
+  const months = [];
+  let lastMonth = '';
+  for (let w = 0; w < weeks; w += 1) {
+    const start = addDays(first, w * 7);
+    columns.push({
+      start,
+      days: Array.from({ length: 7 }, (_, d) => {
+        const date = addDays(start, d);
+        const minutes = days.get(date) || 0;
+        return { date, minutes, level: levelOf(minutes), future: date > today };
+      }),
+    });
+    const month = start.slice(0, 7);
+    if (month !== lastMonth && (w > 0 || Number(start.slice(8, 10)) <= 7)) { months.push({ week: w, label: MONTH_NAMES[Number(month.slice(5, 7)) - 1].slice(0, 4) }); }
+    lastMonth = month;
+  }
+  return { weeks: columns, months };
+}
+
+/** Pour chaque jour de la semaine (lundi → dimanche) : nombre de jours où l'on a regardé et minutes au total. */
+export function weekdayStats(views) {
+  const out = Array.from({ length: 7 }, () => ({ days: 0, minutes: 0 }));
+  for (const [date, minutes] of minutesByDay(views)) { const slot = out[weekdayOf(date)]; slot.days += 1; slot.minutes += minutes; }
+  return out;
+}
+
+/** Plus longue série de jours d'affilée avec au moins un visionnage : { days, from, to } (days = 0 s'il n'y en a pas). */
+export function longestStreak(views) {
+  const dates = [...minutesByDay(views).keys()].sort();
+  let best = { days: 0, from: null, to: null };
+  let run = { days: 0, from: null, to: null };
+  for (const date of dates) {
+    run = run.to && addDays(run.to, 1) === date ? { days: run.days + 1, from: run.from, to: date } : { days: 1, from: date, to: date };
+    if (run.days > best.days) best = { ...run };
+  }
+  return best;
+}
+
+/**
+ * Où tu regardes le plus : jour de la semaine et mois, d'après les minutes vues.
+ * Renvoie { weekday: 0-6 | null, month: 'AAAA-MM' | null, monthWorks }.
+ */
+export function peakTimes(views) {
+  const week = weekdayStats(views);
+  const best = week.reduce((acc, slot, i) => (slot.minutes > (week[acc]?.minutes ?? -1) ? i : acc), 0);
+  const months = new Map();
+  for (const v of views) if (v.date) { const key = v.date.slice(0, 7); months.set(key, (months.get(key) || 0) + v.minutes); }
+  const month = [...months.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || null;
+  return { weekday: week[best].minutes ? best : null, month: month ? month[0] : null, monthMinutes: month ? month[1] : 0 };
+}
+
+/** Records d'une liste de visionnages : film le plus long, plus vieux, mieux et moins bien noté, série la plus « bingée », jour record. */
+export function recordsOf(views, ratings, items) {
+  const rowsByItem = new Map();
+  for (const row of ratings) { if (!rowsByItem.has(row.item_id)) rowsByItem.set(row.item_id, []); rowsByItem.get(row.item_id).push(row); }
+  const works = new Map();
+  for (const v of views) if (!works.has(v.itemId)) works.set(v.itemId, v.item);
+  const brief2 = (item) => ({ id: item.id, title: item.title, year: item.year, type: item.type, source: item.source, source_id: item.source_id });
+  const films = views.filter((v) => v.kind === 'film');
+  const longest = films.filter((v) => !v.estimated).sort((a, b) => b.minutes - a.minutes)[0] || null;
+  const dated = [...works.values()].filter((item) => item.year).sort((a, b) => a.year - b.year)[0] || null;
+  const rated = [...works.values()].map((item) => ({ item, value: summarizeRatings(rowsByItem.get(item.id) || []).value })).filter((w) => w.value != null);
+  const best = [...rated].sort((a, b) => b.value - a.value || b.item.id - a.item.id)[0] || null;
+  const worst = [...rated].sort((a, b) => a.value - b.value || b.item.id - a.item.id)[0] || null;
+  // série la plus « bingée » : le plus d'épisodes d'une même série vus le même jour
+  const perDay = new Map();
+  for (const v of views) {
+    if (v.kind !== 'episode' || !v.date) continue;
+    const key = `${v.itemId}|${v.date}`;
+    perDay.set(key, (perDay.get(key) || 0) + 1);
+  }
+  const [binge, bingeCount] = [...perDay.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || [null, 0];
+  const bingeItem = binge ? items.get(Number(binge.split('|')[0])) : null;
+  const dayTop = [...minutesByDay(views).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || null;
+  return {
+    longest: longest ? { ...brief2(longest.item), minutes: longest.minutes } : null,
+    oldest: dated ? brief2(dated) : null,
+    best: best ? { ...brief2(best.item), rating: best.value } : null,
+    worst: worst && worst.item !== best?.item ? { ...brief2(worst.item), rating: worst.value } : null,
+    binge: bingeItem && bingeCount >= 2 ? { ...brief2(bingeItem), episodes: bingeCount, date: binge.split('|')[1] } : null,
+    topDay: dayTop ? { date: dayTop[0], minutes: dayTop[1] } : null,
+  };
+}
+
+/**
+ * Réalisateurs et décennies des œuvres vues, au même format que les genres de periodStats :
+ * [{ label, value (nombre d'œuvres), average (note moyenne ou null) }].
+ */
+export function peopleAndDecades(views, ratings, items) {
+  const rowsByItem = new Map();
+  for (const row of ratings) { if (!rowsByItem.has(row.item_id)) rowsByItem.set(row.item_id, []); rowsByItem.get(row.item_id).push(row); }
+  const ids = new Set(views.map((v) => v.itemId));
+  const make = (pick) => {
+    const map = new Map();
+    for (const id of ids) {
+      const item = items.get(id);
+      const note = summarizeRatings(rowsByItem.get(id) || []).value;
+      for (const name of pick(item) || []) {
+        if (!map.has(name)) map.set(name, { label: name, value: 0, notes: [] });
+        map.get(name).value += 1;
+        if (note != null) map.get(name).notes.push(note);
+      }
+    }
+    return [...map.values()].map((b) => ({ label: b.label, value: b.value, average: mean(b.notes) }))
+      .sort((a, b) => b.value - a.value || (b.average || 0) - (a.average || 0) || a.label.localeCompare(b.label, 'fr'));
+  };
+  return {
+    directors: make((item) => (item?.directors || []).map((p) => p?.name).filter(Boolean)),
+    decades: make((item) => (item?.year ? [`${Math.floor(item.year / 10) * 10}`] : [])).sort((a, b) => Number(b.label) - Number(a.label)).map((d) => ({ ...d, label: `Années ${d.label}` })),
+  };
+}
+
+/**
+ * Toi contre le public (note TMDB ramenée sur 5) pour les œuvres de la période.
+ *   tmdbRows : Map(id de l'œuvre → { rating_public sur 10 })
+ * Renvoie null s'il y a moins de `min` œuvres comparables, sinon
+ *   { count, mine, public, delta, verdict: 'severe' | 'proche' | 'genereux', gaps: [{ item, mine, public, gap }] (les plus gros écarts d'abord) }.
+ */
+export function publicGap(views, ratings, items, tmdbRows, min = 5) {
+  if (!tmdbRows?.size) return null;
+  const rowsByItem = new Map();
+  for (const row of ratings) { if (!rowsByItem.has(row.item_id)) rowsByItem.set(row.item_id, []); rowsByItem.get(row.item_id).push(row); }
+  const seen = new Set();
+  const list = [];
+  for (const v of views) {
+    if (seen.has(v.itemId)) continue;
+    seen.add(v.itemId);
+    const pub = tmdbRows.get(v.itemId)?.rating_public;
+    const mine = summarizeRatings(rowsByItem.get(v.itemId) || []).value;
+    if (pub == null || mine == null || Number(pub) <= 0) continue;
+    const item = items.get(v.itemId);
+    list.push({ item: { id: item.id, title: item.title, year: item.year, type: item.type, source: item.source, source_id: item.source_id }, mine, public: Number(pub) / 2, gap: mine - Number(pub) / 2 });
+  }
+  if (list.length < min) return null;
+  const m = mean(list.map((w) => w.mine));
+  const p = mean(list.map((w) => w.public));
+  const delta = m - p;
+  return {
+    count: list.length, mine: m, public: p, delta,
+    verdict: delta > 0.25 ? 'genereux' : delta < -0.25 ? 'severe' : 'proche',
+    gaps: [...list].sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap) || a.item.title.localeCompare(b.item.title, 'fr')),
+  };
+}
+
+/** « À ce rythme » : nombre d'œuvres attendu au 31 décembre d'après le rythme depuis le 1er janvier (null hors année en cours). */
+export function yearProjection(count, today, year) {
+  if (String(year) !== today.slice(0, 4)) return null;
+  const elapsed = Math.round((Date.parse(today) - Date.parse(`${year}-01-01`)) / 86400000) + 1;
+  const total = Math.round((Date.parse(`${year}-12-31`) - Date.parse(`${year}-01-01`)) / 86400000) + 1;
+  if (elapsed < 30 || !count) return null; // trop tôt dans l'année : la projection serait trompeuse
+  return Math.max(count, Math.round((count / elapsed) * total));
+}

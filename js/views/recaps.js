@@ -6,7 +6,8 @@ import { h, icon, formatNumber, formatTime, isAbort } from '../utils.js';
 import { state, readRecap } from '../store.js';
 import { emptyState, pageHeader } from '../ui/cards.js';
 import { ensureStatsData } from '../stats/complete.js';
-import { listRecaps, getRecap, recapName, markRecapSeen } from '../recap/service.js';
+import { listRecaps, getRecap, recapName, markRecapSeen, yearRecapOn } from '../recap/service.js';
+import { friendCompatRows } from '../friends.js';
 import { openStory } from '../recap/story.js';
 
 export function renderRecaps(root, { open = null } = {}) {
@@ -18,17 +19,20 @@ export function renderRecaps(root, { open = null } = {}) {
     return () => {};
   }
   const recaps = listRecaps();
+  const yearHidden = !yearRecapOn() && listRecaps({ withYear: true }).some((r) => r.kind === 'year');
+  // « Ton année ciné » existe mais n'est pas activée : un petit lien vers Réglages
+  const yearNote = yearHidden ? h('p', { class: 'reco-note', 'data-testid': 'year-off' }, 'Ton année ciné est prête mais désactivée. ', h('a', { class: 'link', href: '#/reglages/statistiques' }, 'L’activer dans Réglages')) : null;
   if (!recaps.length) {
-    root.replaceChildren(pageHeader('Récaps'), emptyState({
+    root.replaceChildren(pageHeader('Récaps'), ...(yearNote ? [yearNote] : []), emptyState({
       iconName: 'replay', title: 'Pas encore de récap',
-      text: 'Le récap d’un mois arrive le 1er du mois suivant ; celui de l’année, à partir du 1er décembre. Note ce que tu regardes, avec la date : tes premiers récaps arriveront vite.',
+      text: 'Le récap d’un mois arrive le 1er du mois suivant. Ton année ciné (à activer dans Réglages › Statistiques) arrive à partir du 1er décembre. Note ce que tu regardes, avec la date : tes premiers récaps arriveront vite.',
     }));
     return () => {};
   }
 
   const note = h('p', { class: 'reco-note', 'aria-live': 'polite' });
   const grid = h('div', { class: 'recaps' });
-  root.replaceChildren(pageHeader('Récaps', 'Tes mois et tes années de films et de séries.'), note, grid);
+  root.replaceChildren(pageHeader('Récaps', 'Tes mois et tes années de films et de séries.'), ...(yearNote ? [yearNote] : []), note, grid);
   let cast = new Map();
   const loaded = new Map(); // « kind:clé » → données
 
@@ -59,7 +63,12 @@ export function renderRecaps(root, { open = null } = {}) {
       if (!data) return;
       loaded.set(key, data);
     }
-    openStory({ ...data, provisional: recap.provisional }, { onClose: paint });
+    // « meilleur ami ciné » : seulement pour Ton année ciné, et sans bloquer l'ouverture si les amis ne répondent pas
+    let bestFriend = null;
+    if (recap.kind === 'year' && state.social) {
+      bestFriend = await Promise.race([friendCompatRows().then((rows) => rows.filter((r) => r.score != null && r.common >= 3).sort((a, b) => b.score - a.score || b.common - a.common)[0] || null).catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), 4000))]);
+    }
+    openStory({ ...data, provisional: recap.provisional, bestFriend: bestFriend ? { pseudo: bestFriend.pseudo, score: bestFriend.score, common: bestFriend.common } : null }, { onClose: paint });
     if (!recap.seen) markRecapSeen(recap.kind, recap.key).catch(() => {});
   }
 

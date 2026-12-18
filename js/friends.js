@@ -131,6 +131,37 @@ export function compatibility(mine, theirNotes) {
   return { score, count: common.length, agree, disagree };
 }
 
+/**
+ * Compatibilité de goûts avec chacun de mes amis (V7, page Statistiques et bilan « Ton année ciné »).
+ * Seuls les amis qui partagent leurs notes ont un score : la base décide ce que je vois (friend_view).
+ * Renvoie [{ id, pseudo, sharesNotes, score, common, notes }], relu au plus une fois par minute.
+ */
+let compatCache = null;
+export async function friendCompatRows() {
+  const uid = state.user?.id;
+  if (compatCache && compatCache.uid === uid && Date.now() - compatCache.at < 60000) return compatCache.rows;
+  const { friends } = await loadFriendships();
+  const mine = myWorkRatings();
+  const rows = [];
+  for (let i = 0; i < friends.length; i += 6) { // par paquets de 6 : pas de rafale vers la base
+    const batch = await Promise.allSettled(friends.slice(i, i + 6).map((f) => friendView(f.id)));
+    batch.forEach((result, j) => {
+      const friend = friends[i + j];
+      const view = result.status === 'fulfilled' ? result.value : null;
+      const shares = view?.shares || {};
+      const notes = Array.isArray(view?.notes) ? view.notes : [];
+      const comp = shares.notes ? compatibility(mine, notes) : null;
+      rows.push({ id: friend.id, pseudo: friend.pseudo, sharesNotes: !!shares.notes, score: comp?.score ?? null, common: comp?.count ?? 0, notes: shares.notes ? notes : null });
+    });
+  }
+  compatCache = { at: Date.now(), uid, rows };
+  return rows;
+}
+/** L'ami le plus proche de mes goûts d'après le dernier chargement, ou null. */
+export function topCompatFriend() {
+  return (compatCache?.rows || []).filter((r) => r.score != null).sort((a, b) => b.score - a.score)[0] || null;
+}
+
 // ---------------------------------------------------------------------------
 //  V5 « social » : 9 catégories de partage, choix par ami, profil, recherche,
 //  fil d'activité. Toutes les règles de visibilité sont vérifiées par la base
