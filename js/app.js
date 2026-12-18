@@ -11,6 +11,7 @@ import { createSearch } from './ui/search.js';
 import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
+import { revealApp } from './ui/launch.js';
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
@@ -42,6 +43,11 @@ const GROUPS = [
 ];
 // V7 : pages de « Mon profil » (#/profil/<id>) — un identifiant d'utilisateur, lui, est un long code
 const PROFILE_PAGES = ['favoris', 'partage', 'ami-par-ami', 'visibilite', 'fin-annee', 'bloques'];
+/** Onglet de la barre du bas auquel appartient une adresse (« #/… ») : son lien, ou null. */
+function tabOfHash(hash) {
+  const page = String(hash || '').replace(/^#\/?/, '').split(/[/?]/)[0] || '';
+  return NAV.find((item) => item.match.includes(page))?.href || null;
+}
 const groupOf = (page) => GROUPS.find((g) => g.tabs.some(([id]) => id === page) || g.alias?.[page]) || null;
 // « Mes amis ont aimé » demande les fonctions « amis » : sinon l'onglet n'apparaît pas
 const visibleTabs = (group) => group.tabs.filter(([id]) => id !== 'amis-ont-aime' || state.social);
@@ -110,6 +116,26 @@ function showShell() {
         notificationBell())),
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
+  transitions?.initTransitions({ view, tabOf: tabOfHash }); // (déjà chargées : nouvelle zone de pages après une reconnexion)
+}
+
+// V7 : transitions entre les pages (pages qui glissent, fiche qui s'agrandit, geste retour) et gestes
+// (appui long, cartes à glisser, panneaux à tirer, onglet touché deux fois…) : ~56 Ko, chargés juste
+// après le premier affichage pour ne pas retarder le démarrage. Avant leur arrivée (une fraction de
+// seconde), une page change simplement sans animation. S'ils ne se chargent pas, le site marche quand même.
+let transitions = null; // js/ui/transitions.js, une fois chargé
+let motionLoading = null;
+function startMotion() {
+  motionLoading ||= Promise.all([import('./ui/transitions.js'), import('./ui/gestures.js')]).then(([moduleT, moduleG]) => {
+    transitions = moduleT;
+    // la page déjà affichée devient le point de départ de la prochaine transition
+    if (view) moduleT.initTransitions({ view, tabOf: tabOfHash, shown: location.hash.startsWith('#/') ? location.hash : '#/' });
+    moduleG.startGestures();
+  }).catch((error) => {
+    motionLoading = null; // (réessayé au prochain affichage)
+    logError(`Gestes et transitions : ${error?.message || error}`);
+  });
+  return motionLoading;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,8 +160,11 @@ function route({ keepScroll = false } = {}) {
   const y = window.scrollY;
   if (shownHash !== null) scrollMemory.set(shownHash, y);
   shownHash = null;
+  // la page quittée range d'abord ses affaires (le profil d'un ami y note sa position de défilement)…
   leaveView?.();
   leaveView = null;
+  // … puis, V7 : elle est mise de côté (calque) pour la transition vers la nouvelle (js/ui/transitions.js)
+  const plan = transitions ? transitions.beforeRoute(shownNow, { redraw: keepScroll }) : null;
   pageChanged(); // la nouvelle page dira elle-même comment elle s'actualise
 
   const hash = location.hash.startsWith('#/') ? location.hash.slice(2) : '';
@@ -151,6 +180,12 @@ function route({ keepScroll = false } = {}) {
   const settingsSection = page === 'compte' ? 'compte' : page === 'reglages' ? (parts[1] || new URLSearchParams(query).get('section')) : null;
   const profileSection = page === 'confidentialite' ? 'partage' : myProfile && PROFILE_PAGES.includes(parts[1]) ? parts[1] : null;
   const navKey = myProfile ? 'mon-profil' : page;
+  // V7 : l'onglet touché s'allume tout de suite (comme sur l'iPhone), sans attendre que sa page soit chargée
+  for (const node of document.querySelectorAll('.nav__link')) {
+    const active = node.dataset.match.split(' ').includes(navKey);
+    node.classList.toggle('is-active', active);
+    if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
+  }
 
   // page d'un groupe (Pour toi, Statistiques, Moi) : sous-onglets + zone de la page
   let root = view;
@@ -204,13 +239,9 @@ function route({ keepScroll = false } = {}) {
   const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
   const here = location.hash;
   const finish = () => {
-    for (const node of document.querySelectorAll('.nav__link')) {
-      const active = node.dataset.match.split(' ').includes(navKey);
-      node.classList.toggle('is-active', active);
-      if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
-    }
     window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
     shownHash = here;
+    transitions?.afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer
   };
   const mount = (module) => {
     if (token !== routeToken) return; // on est déjà passé à une autre page
@@ -332,8 +363,11 @@ function showApp() {
   // une visite comptée au plus une fois par session (simple compteur du jour)
   try { if (!sessionStorage.getItem('macinetheque:visite')) { sessionStorage.setItem('macinetheque:visite', '1'); trackEvent('visit'); } } catch { /* navigation privée */ }
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
+  const splash = app.querySelector('.splash'); // écran de démarrage (logo) : il s'effacera en douceur
   showShell();
   route();
+  revealApp(splash);
+  requestAnimationFrame(() => setTimeout(startMotion, 0)); // gestes et transitions : juste après la première image
   startLive(redrawInPlace); // actualisation automatique + temps réel
   startPullToRefresh(); // tirer pour actualiser (écrans tactiles)
   if (!state.fromDevice) startBackground(); // (copie de l'appareil : après sa vérification)

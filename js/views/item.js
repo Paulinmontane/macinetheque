@@ -24,12 +24,13 @@ import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
 import { translateToFrench, cachedTranslations, looksEnglish } from '../api/translate.js';
 import { starInput, starDisplay } from '../ui/stars.js';
-import { poster, typeLabel, emptyState } from '../ui/cards.js';
+import { poster, typeLabel, emptyState, itemUrl } from '../ui/cards.js';
 import { refreshItem, applyFresh, isStale } from '../refresh.js';
 import { addToListButton } from './lists.js';
 import { friendsRatingsBlock } from './friends.js';
 import { rateHint } from './ratehint.js';
 import { whereBlock } from '../watch.js';
+import { share } from '../ui/gestures.js';
 
 export function renderItem(root, { source, id, focusRating = false }) {
   const controller = new AbortController();
@@ -166,7 +167,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
           h('h1', { class: 'item__title' }, item.title),
           facts.length ? h('p', { class: 'item__facts' }, facts.join(' · ')) : null,
           item.genres?.length ? h('ul', { class: 'chips' }, item.genres.map((g) => h('li', { class: 'chip' }, g))) : null,
-          h('div', { class: 'item__actions' }, watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : [])),
+          h('div', { class: 'item__actions' }, watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : []), shareButton(item)),
           whereBlock(item, { signal: drawing.signal }), // « Où regarder en France » (rien sans clé TMDB)
           h('section', { class: 'item__summary' },
             h('h2', { class: 'sr-only' }, 'Résumé'),
@@ -240,6 +241,11 @@ export function renderItem(root, { source, id, focusRating = false }) {
 
   // ------------------------------------------------------------------ actualiser
   /** « Actualiser » : recharge la fiche depuis la source (visible seulement si l'œuvre est enregistrée). */
+  /** V7 : envoyer la fiche à un pote avec le menu de partage du téléphone (sinon le lien est copié). */
+  function shareButton(item) {
+    return h('button', { class: 'btn', type: 'button', onClick: () => share({ href: itemUrl(item) }, item.title) }, icon('share', 18), 'Partager');
+  }
+
   function refreshButton(item) {
     const button = h('button', { class: 'btn', type: 'button', title: 'Recharger la fiche depuis la source (affiche, résumé, épisodes…)' }, icon('refresh', 18), 'Actualiser');
     const sync = () => { button.hidden = !findItem(item.source, item.source_id); };

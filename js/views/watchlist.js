@@ -3,7 +3,9 @@
 //  fait passer l'œuvre dans la collection et ouvre sa fiche pour la noter.
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
-import { state, saveRating, removeFromWatchlist } from '../store.js';
+import { state, saveRating, removeFromWatchlist, addToWatchlist } from '../store.js';
+import { swipeable } from '../ui/swipe.js';
+import { undoBar } from '../ui/reactions.js';
 import { card, lazyGrid, emptyState, pageHeader, itemUrl } from '../ui/cards.js';
 import { releaseDates } from '../api/upcoming.js';
 import { todayISO, isAbort } from '../utils.js';
@@ -77,9 +79,11 @@ export function renderWatchlist(root) {
     remove.addEventListener('click', async () => {
       remove.disabled = true;
       try {
+        const copy = { ...item };
         await removeFromWatchlist(item.id);
-        toast('Retiré de ta liste à voir');
         renderWatchlist(root);
+        // V7 : « Annuler » pendant quelques secondes (comme en glissant la carte)
+        undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy); renderWatchlist(root); });
       } catch (error) {
         toast(`Impossible de retirer : ${error.message}`, 'error');
         remove.disabled = false;
@@ -94,7 +98,18 @@ export function renderWatchlist(root) {
     }
     built.set(item.id, cardEl);
     if (available.has(item.id)) markAvailable(item);
-    return cardEl;
+    // V7 : glisser la carte vers la gauche (téléphone) la retire de la liste, avec « Annuler »
+    return swipeable(cardEl, {
+      left: {
+        label: 'Retirer', iconName: 'trash',
+        run: async () => {
+          const copy = { ...item };
+          await removeFromWatchlist(item.id);
+          renderWatchlist(root);
+          undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy); renderWatchlist(root); });
+        },
+      },
+    });
   };
 
   // Badge « Disponible » : film qui n'était pas encore sorti quand je l'ai ajouté, et qui l'est maintenant.

@@ -16,7 +16,7 @@ import { refreshNow, busy } from '../live.js';
 const THRESHOLD = 70; // px (après résistance) pour déclencher
 const MAX = 110; // px : on ne tire pas plus loin
 // zones où le geste appartient à autre chose (défilement horizontal, saisie…)
-const IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .story, .quickrate, [data-no-pull], .chart';
+const IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .story, .quickrate, [data-no-pull], .chart, .ctx, .stars--input';
 
 export function startPullToRefresh() {
   if (!('ontouchstart' in window) || document.querySelector('.pull')) return;
@@ -42,6 +42,8 @@ export function startPullToRefresh() {
   document.addEventListener('touchstart', (event) => {
     if (refreshing || event.touches.length !== 1 || window.scrollY > 0 || busy()) { tracking = false; return; }
     if (event.target.closest?.(IGNORE)) { tracking = false; return; }
+    // V7 : sur une fiche, tirer vers le bas la referme (js/ui/transitions.js) : pas d'actualisation
+    if (document.documentElement.classList.contains('page-fiche')) { tracking = false; return; }
     tracking = true;
     pulling = false;
     startX = event.touches[0].clientX;
@@ -54,6 +56,8 @@ export function startPullToRefresh() {
     const dx = event.touches[0].clientX - startX;
     const dy = event.touches[0].clientY - startY;
     if (!pulling) {
+      // V7 : doigt qui descend tout en haut : pas de rebond du navigateur pendant qu'on décide
+      if (dy >= 2 && Math.abs(dx) < dy && event.cancelable) event.preventDefault();
       // on décide au premier vrai mouvement : vers le bas et surtout vertical
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
       if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { tracking = false; return; }
