@@ -71,6 +71,13 @@ check('fil : season 1, season 2, finished', ['season:1', 'season:2', 'finished:'
 check('fil : pas de « started » (déjà commencée avant)', !act.some((a) => a.kind === 'started'));
 // ---- film noté pour la première fois (moins d'animations)
 await p.goto(`${SITE}#/`);
+// V7 mission 6 : réglage par défaut (animation d'ajout légère) → plus de grand écran « Film terminé ! »
+await save({}, { rating: 4 }, { source: 'wikidata', source_id: `QL${run}`, type: 'film', title: 'Film Léger', year: 2015, runtime: 100 });
+await p.waitForTimeout(2500);
+check('animation légère (par défaut) : pas d’écran « Film terminé ! »', (await p.locator('.celebrate').count()) === 0);
+await p.evaluate(async (run) => { const s = await import('/js/store.js'); const it = s.findItem('wikidata', `QL${run}`); if (it) await s.deleteRating(it.id); }, run); // (ne compte pas dans la suite)
+// … il revient avec le réglage « Grand écran »
+await p.evaluate(() => localStorage.setItem('macinetheque:ajout', 'grand'));
 await p.emulateMedia({ reducedMotion: 'reduce' });
 await save({}, { rating: 5 }, { source: 'wikidata', source_id: `QA${run}`, type: 'film', title: 'Premier Contact', year: 2016, runtime: 116 });
 await p.waitForSelector('.celebrate.is-visible', { timeout: 8000 });
@@ -82,6 +89,7 @@ await p.locator('.celebrate').click({ position: { x: 5, y: 5 } });
 await p.waitForSelector('.celebrate', { state: 'detached', timeout: 3000 });
 check('un tap ferme l’écran', true);
 await p.emulateMedia({ reducedMotion: 'no-preference' });
+await p.evaluate(() => localStorage.removeItem('macinetheque:ajout'));
 await p.waitForTimeout(800);
 act = (await rest(A, `activity?user_id=eq.${A.id}&kind=eq.rated`)).data;
 check('fil : « rated » 5★ pour le film', act.some((a) => a.rating === 5 && a.title === 'Premier Contact'), JSON.stringify(act));
@@ -190,6 +198,7 @@ await q.getByRole('button', { name: '3 films par semaine' }).click();
 await q.waitForTimeout(1500);
 await q.screenshot({ path: `${shots}/objectifs-iphone-clair.png`, fullPage: true });
 await q.evaluate(() => window.__stopGoals?.());
+await q.evaluate(() => localStorage.setItem('macinetheque:ajout', 'grand')); // V7 mission 6 : « Film terminé ! » seulement avec « Grand écran »
 await q.evaluate(async (run) => {
   const s = await import('/js/store.js');
   await s.saveRating({ source: 'wikidata', source_id: `QB${run}`, type: 'film', title: 'Le Voyage de Chihiro', year: 2001, runtime: 125, genres: ['Anime'] }, {}, {});

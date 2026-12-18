@@ -11,6 +11,7 @@ import { resumeRow } from './resume.js';
 import { isAnime } from '../anime.js';
 import { goalCard } from './badges.js';
 import { onPageRefresh } from '../live.js';
+import { readClassement, tieRank } from '../ranking.js';
 
 // Les réglages sont gardés tant que l'onglet reste ouvert.
 const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true, shown: 0 };
@@ -91,6 +92,8 @@ export function renderCollection(root, { query = '' } = {}) {
     update();
   });
 
+  // « Affiner mon classement » (V7, mission 6) : lien discret, utile surtout avec le tri par note
+  const refineLink = h('a', { class: 'link link--small collection__refine', href: '#/classement' }, icon('sliders', 14), 'Affiner mon classement');
   const toolbar = h('div', { class: 'toolbar' },
     h('div', { class: 'toolbar__row' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
@@ -116,13 +119,23 @@ export function renderCollection(root, { query = '' } = {}) {
       && (!needle || normalize(e.item.title).includes(needle)));
 
     const value = SORTS[filters.sort].value;
+    // tri par note : à note égale, mon classement affiné décide (la préférée compte comme « plus haute »)
+    const classement = filters.sort === 'rating' ? readClassement(state.prefs) : null;
+    const tie = (a, b) => {
+      if (classement) {
+        const ra = tieRank(classement, a);
+        const rb = tieRank(classement, b);
+        if (ra !== rb) return ra < rb ? 1 : -1;
+      }
+      return normalize(a.item.title).localeCompare(normalize(b.item.title));
+    };
     visible.sort((a, b) => {
       const va = value(a);
       const vb = value(b);
       if (va == null && vb == null) return normalize(a.item.title).localeCompare(normalize(b.item.title));
       if (va == null) return 1; // sans valeur : toujours à la fin
       if (vb == null) return -1;
-      const order = va < vb ? -1 : va > vb ? 1 : normalize(a.item.title).localeCompare(normalize(b.item.title));
+      const order = va < vb ? -1 : va > vb ? 1 : tie(a, b);
       return filters.descending ? -order : order;
     });
 
@@ -150,7 +163,7 @@ export function renderCollection(root, { query = '' } = {}) {
   const banner = recapBanner();
   const goal = goalCard(); // mes objectifs en cours (V5), sinon l'objectif de l'année (null s'il n'y a rien)
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
-  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, count, results);
+  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, h('div', { class: 'collection__countrow' }, count, refineLink), results);
   update(true);
   // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
   onPageRefresh(null, { every: 5 * 60 * 1000 });

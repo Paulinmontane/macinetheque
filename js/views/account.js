@@ -59,7 +59,7 @@ export function accountPanels() {
 /** « Mon espace » : les pages qui ne sont pas dans la barre de navigation (lignes cliquables). */
 export function spaceLinks() {
   return [...(state.social ? [['#/objectifs', 'target', 'Objectifs et défis']] : []),
-    ['#/listes', 'list', 'Mes listes'], ['#/badges', 'medal', state.social ? 'Badges' : 'Badges et objectif'],
+    ['#/listes', 'list', 'Mes listes'], ['#/classement', 'sliders', 'Affiner mon classement'], ['#/badges', 'medal', state.social ? 'Badges' : 'Badges et objectif'],
     ['#/importer', 'download', 'Importer Netflix / Prime / Disney+'],
     ...(state.isAdmin ? [['admin.html', 'chart', 'Administration']] : [])]
     .map(([href, name, label]) => h('a', { class: 'rowlink', href }, h('span', { class: 'rowlink__icon' }, icon(name, 18)), h('span', { class: 'rowlink__label' }, label), icon('chevron', 16)));

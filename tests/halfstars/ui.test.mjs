@@ -24,6 +24,8 @@ const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
 async function open({ blockMigration = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });
   if (SCHEME === 'light') await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:theme', JSON.stringify({ preset: 'givre', accent: '#9ABAE6', mode: 'light' })); } catch {} });
+  // V7 mission 6 : ce test vérifie le grand écran « Note enregistrée » (désormais au choix, plus par défaut)
+  await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:ajout', 'grand'); } catch {} });
   const p = await ctx.newPage();
   p.errors = [];
   p.on('pageerror', (e) => { if (!/ResizeObserver/.test(e.message)) p.errors.push(e.message); }); // « ResizeObserver loop » : avertissement sans gravité du navigateur

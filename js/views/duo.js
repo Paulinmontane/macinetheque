@@ -15,7 +15,7 @@ import { cachedSuggestions, rank } from '../reco/engine.js';
 import { duoBlend, agreementLabel } from '../reco/bonus.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl } from '../ui/cards.js';
-import { showSaved, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, showFailed } from '../ui/confirm.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
 let chosen = ''; // ami choisi (gardé tant que l'onglet reste ouvert)
@@ -106,7 +106,7 @@ export function duoSection({ signal } = {}) {
       : h('button', { class: 'btn btn--small', type: 'button', onClick: async (event) => {
         const button = event.currentTarget;
         button.disabled = true;
-        try { await addToWatchlist({ ...work, credits_at: null }); showSaved({ label: 'Ajouté à ta liste à voir', title: work.title, short: true }); button.replaceWith(h('span', { class: 'duo__tag' }, 'Dans ta liste')); } catch { button.disabled = false; showFailed({}); }
+        try { await addToWatchlist({ ...work, credits_at: null }); showWatchAdded(work, button); button.replaceWith(h('span', { class: 'duo__tag' }, 'Dans ta liste')); } catch { button.disabled = false; showFailed({}); }
       } }, 'À voir');
     return h('article', { class: 'duo__card', dataset: { key: pick.key } },
       h('a', { class: 'duo__poster', href: itemUrl(work), tabindex: '-1', 'aria-hidden': 'true' }, poster(work)),

@@ -22,6 +22,8 @@ import { isAnime, isYearly, absoluteOffsets, seasonTitle } from '../anime.js';
 import * as jikan from '../api/jikan.js';
 import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
+import { addMode } from '../ui/added.js';
+import { refinePrompt } from './ranking.js';
 import { translateToFrench, cachedTranslations, looksEnglish } from '../api/translate.js';
 import { starInput, starDisplay } from '../ui/stars.js';
 import { poster, typeLabel, emptyState, itemUrl } from '../ui/cards.js';
@@ -229,7 +231,17 @@ export function renderItem(root, { source, id, focusRating = false }) {
       button.disabled = true;
       try {
         const saved = findItem(item.source, item.source_id);
-        if (isInWatchlist(saved?.id)) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else { await addToWatchlist(item); toast('Ajouté à ta liste à voir'); }
+        if (isInWatchlist(saved?.id)) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else {
+          await addToWatchlist(item);
+          button.disabled = false;
+          sync();
+          // V7 (mission 6) : coche dans le bouton, affiche qui file vers « Pour toi », bandeau « Annuler »
+          showSaved({
+            label: 'Ajouté à À voir', title: item.title, short: true, from: button, poster: page.querySelector('.item__poster'), to: 'avoir',
+            onUndo: async () => { const known = findItem(item.source, item.source_id); if (known) await removeFromWatchlist(known.id); sync(); },
+          });
+          return;
+        }
       } catch (error) { toast(`Impossible d’enregistrer : ${error.message}`, 'error'); }
       button.disabled = false;
       sync();
@@ -662,6 +674,8 @@ export function renderItem(root, { source, id, focusRating = false }) {
     // Date qui sera enregistrée au premier enregistrement : aujourd'hui (heure
     // de Paris) par défaut, modifiable avec le sélecteur avant même de noter.
     let pendingDate = todayISO();
+    // « Affiner mon classement » (V7, mission 6) : place de l'encadré, seulement pour l'œuvre entière
+    const refineSlot = !compact && season == null && episode == null ? h('div', { class: 'refine-slot' }) : null;
 
     /**
      * Envoie une modification. `feedback` décrit la confirmation à afficher.
@@ -670,6 +684,10 @@ export function renderItem(root, { source, id, focusRating = false }) {
      */
     async function save(patch, feedback) {
       const row = current();
+      // V7 (mission 6) : l'œuvre entre-t-elle dans ma collection ? (aucune note ni « vu » avant)
+      const known = findItem(item.source, item.source_id);
+      const isNew = !known || !ratingsOf(known.id).length;
+      const before = row ? { rating: row.rating, comment: row.comment, watched_on: row.watched_on } : null;
       const full = {
         ...(runtime != null ? { runtime } : {}),
         ...(!row && !('watched_on' in patch) ? { watched_on: pendingDate } : {}),
@@ -682,8 +700,27 @@ export function renderItem(root, { source, id, focusRating = false }) {
         const result = await saveRating(item, { season, episode }, full);
         sync();
         notify();
-        showSaved({ ...about, ...feedback });
-        if (result.removedFromWatchlist) toast('Retiré de ta liste à voir.');
+        const light = addMode() !== 'grand';
+        // « Annuler » : remet la ligne comme avant (ou la retire), et l'œuvre dans « À voir » si la note l'en avait sortie
+        const onUndo = result.offline ? null : async () => {
+          if (result.removedFromWatchlist) await addToWatchlist(item);
+          const saved = findItem(item.source, item.source_id);
+          if (before) await saveRating(item, { season, episode }, before);
+          else if (saved) await deleteRating(saved.id, season, episode);
+          pendingDate = todayISO();
+          sync();
+          notify();
+          refineSlot?.replaceChildren();
+        };
+        showSaved({
+          ...about, ...feedback,
+          ...(isNew ? { label: 'Ajouté à ta collection', to: 'collection', poster: page.querySelector('.item__poster') } : {}),
+          ...(light && result.removedFromWatchlist ? { detail: [about.detail, 'retiré de À voir'].filter(Boolean).join(' · ') } : {}),
+          onUndo,
+        });
+        if (result.removedFromWatchlist && !light) toast('Retiré de ta liste à voir.');
+        // « Affiner mon classement » : juste après une note de l'œuvre entière (fiche), si d'autres ont la même note
+        if (refineSlot && 'rating' in patch) refineSlot.replaceChildren(...[patch.rating != null ? refinePrompt(item, patch.rating) : null].filter(Boolean));
         return true;
       } catch (error) {
         console.error(error);
@@ -701,12 +738,15 @@ export function renderItem(root, { source, id, focusRating = false }) {
       if ((row.rating || row.comment) && !window.confirm(`Supprimer ta note, ton commentaire et la date pour ${what} ?`)) return;
       try {
         const saved = findItem(item.source, item.source_id);
+        const before = { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...(row.runtime != null ? { runtime: row.runtime } : {}) };
         await deleteRating(saved.id, season, episode);
         pendingDate = todayISO();
         comment.value = '';
         sync();
         notify();
-        showSaved({ ...about, label: 'Supprimé', short: true });
+        refineSlot?.replaceChildren();
+        // bandeau « Supprimé · Annuler » (V7) : la ligne revient telle qu'elle était
+        showSaved({ ...about, label: 'Supprimé', short: true, onUndo: async () => { await saveRating(item, { season, episode }, before); sync(); notify(); } });
       } catch (error) {
         console.error(error);
         showFailed({ onRetry: remove });
@@ -716,7 +756,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
     // ---- étoiles
     const stars = starInput({
       value: current()?.rating ?? null, label, size: compact ? 'sm' : 'lg',
-      onChange: (n) => save({ rating: n }, { label: 'Note enregistrée', rating: n }),
+      onChange: (n) => save({ rating: n }, { label: 'Note enregistrée', rating: n, from: stars }),
     });
     const value = h('span', { class: 'rating__value' });
     const indicative = h('p', { class: 'indicative indicative--line', hidden: true });
@@ -748,9 +788,9 @@ export function renderItem(root, { source, id, focusRating = false }) {
     pendingComments.add(saveComment); // enregistré aussi si on quitte la page sans sortir du champ
 
     const removeBtn = h('button', { class: 'link link--danger', type: 'button', onClick: remove }, icon('trash', 15), 'Tout supprimer');
-    const seenBtn = h('button', { class: 'btn btn--small', type: 'button', onClick: () => save({}, { label: 'Marqué comme vu', short: true }) }, icon('check', 16), 'Marquer comme vu, sans noter');
+    const seenBtn = h('button', { class: 'btn btn--small', type: 'button', onClick: () => save({}, { label: 'Marqué comme vu', short: true, from: seenBtn }) }, icon('check', 16), 'Marquer comme vu, sans noter');
     // Pastille « vu » des épisodes : un clic marque / démarque.
-    const seenToggle = h('button', { class: 'seen', type: 'button', onClick: () => (current() ? remove() : save({}, { label: 'Marqué comme vu', short: true })) }, icon('check', 16));
+    const seenToggle = h('button', { class: 'seen', type: 'button', onClick: () => (current() ? remove() : save({}, { label: 'Marqué comme vu', short: true, from: seenToggle })) }, icon('check', 16));
 
     let fieldsNode = null;
     const fields = () => {
@@ -802,6 +842,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
     if (compact) return { stars, fields, seenToggle };
     return h('div', { class: 'rating' },
       h('div', { class: 'rating__row' }, stars, value, clearRating),
+      ...(refineSlot ? [refineSlot] : []),
       indicative,
       fields(),
       h('div', { class: 'rating__more' }, seenBtn));

@@ -24,7 +24,7 @@ import { upNext, loadStartedShows } from './resume.js';
 import { remember, thumbnail } from '../catalog.js';
 import { poster, typeLabel, itemUrl, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showSaved, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, showFailed } from '../ui/confirm.js';
 import { onPageRefresh } from '../live.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -162,8 +162,9 @@ export function renderExplorer(root) {
       const rate = h('button', { class: 'btn btn--small btn--primary', type: 'button', onClick: () => openQuickRate({ ...work, credits_at: null }, { onSaved: paintActions }) }, 'Déjà vu → noter');
       const later = k.isPlanned(work) ? h('span', { class: 'weekend__done' }, icon('bookmark', 16), 'Dans ta liste')
         : h('button', { class: 'btn btn--small', type: 'button', onClick: async (event) => {
-          event.currentTarget.disabled = true;
-          try { await addToWatchlist({ ...work, credits_at: null }); showSaved({ label: 'Ajouté à ta liste à voir', title: work.title, short: true }); paintActions(); } catch { showFailed({}); paintActions(); }
+          const button = event.currentTarget;
+          button.disabled = true;
+          try { await addToWatchlist({ ...work, credits_at: null }); showWatchAdded(work, button, { onUndone: paintActions }); paintActions(); } catch { showFailed({}); paintActions(); }
         } }, icon('bookmark', 16), 'À voir');
       actions.replaceChildren(rate, later);
     };

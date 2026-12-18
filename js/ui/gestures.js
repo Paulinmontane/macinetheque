@@ -13,6 +13,7 @@ import { state, findItem, isInWatchlist, addToWatchlist, removeFromWatchlist } f
 import { recall } from '../catalog.js';
 import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
 import { historyIndex } from './transitions.js';
+import { showWatchAdded } from './confirm.js';
 
 let started = false;
 export function startGestures() {
@@ -283,8 +284,8 @@ function openMenu(link, at = null) {
 
   const entries = [
     { key: 'ouvrir', label: 'Ouvrir la fiche', iconName: 'chevron', run: () => { location.hash = ref.href; } },
-    { key: 'noter', label: rated ? 'Modifier ma note' : 'Noter', iconName: 'star', run: () => rate(ref, saved, known) },
-    ...(known?.title ? [{ key: 'avoir', label: inList ? 'Retirer de À voir' : 'Ajouter à À voir', iconName: 'bookmark', run: () => toggleWatch(saved, known, inList) }] : []),
+    { key: 'noter', label: rated ? 'Modifier ma note' : 'Noter', iconName: 'star', run: () => rate(ref, saved, known, posterBoxOf(link)) },
+    ...(known?.title ? [{ key: 'avoir', label: inList ? 'Retirer de À voir' : 'Ajouter à À voir', iconName: 'bookmark', run: () => toggleWatch(saved, known, inList, posterBoxOf(link)) }] : []),
     { key: 'partager', label: 'Partager', iconName: 'share', run: () => share(ref, title) },
   ];
   const rect = box.getBoundingClientRect();
@@ -355,20 +356,24 @@ function openMenu(link, at = null) {
   ctx = { node, close };
 }
 
-async function rate(ref, saved, known) {
+async function rate(ref, saved, known, box = null) {
   // déjà dans ma collection : la fiche s'ouvre sur « Ma note » ; sinon la fenêtre « Noter » (comme « Déjà vu → noter »)
   if (saved || !known?.title) { location.hash = `${ref.href}?noter=1`; return; }
   try {
     const { openQuickRate } = await import('./quickrate.js');
-    openQuickRate({ ...known, credits_at: null });
+    openQuickRate({ ...known, credits_at: null }, { origin: box });
   } catch { location.hash = `${ref.href}?noter=1`; }
 }
 
-async function toggleWatch(saved, known, inList) {
+async function toggleWatch(saved, known, inList, box = null) {
+  // la page affichée (À voir, collection…) se redessine sur place
+  const redraw = () => { if (/^#\/(a-voir|$)/.test(location.hash || '#/')) window.dispatchEvent(new HashChangeEvent('hashchange')); };
   try {
-    if (inList) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else { await addToWatchlist({ ...known, credits_at: null }); toast('Ajouté à ta liste à voir'); }
-    // la page affichée (À voir, collection…) se redessine sur place
-    if (/^#\/(a-voir|$)/.test(location.hash || '#/')) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    if (inList) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else {
+      await addToWatchlist({ ...known, credits_at: null });
+      showWatchAdded(known, box, { onUndone: redraw }); // V7 (mission 6) : coche, affiche qui file, « Annuler »
+    }
+    redraw();
   } catch (error) { toast(`Impossible : ${error.message}`, 'error'); }
 }
 

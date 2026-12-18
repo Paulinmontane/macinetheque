@@ -12,6 +12,8 @@
 import { h, svg } from '../utils.js';
 import { logo } from './logo.js';
 import { formatRating, splitRating } from '../rating.js';
+import { playAdded } from './added.js';
+import { findItem, removeFromWatchlist } from '../store.js';
 
 const STAR_PATH = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 const FADE_MS = 250; // durée du fondu d'apparition / de disparition
@@ -56,8 +58,14 @@ function mark(kind) {
  *   detail : précision (« Saison 2 », « S02E05 »…)
  *   rating : note de 1 à 5 → affichée en grandes étoiles, une par une
  *   short  : version courte (~0,8 s) pour les actions secondaires
+ * V7 (mission 6) : par défaut, plus de grand écran mais un retour léger (js/ui/added.js) :
+ *   from   : bouton ou étoiles touchés (une coche s'y dessine)
+ *   poster : affiche qui file vers l'onglet `to` ('collection' | 'avoir')
+ *   onUndo : bouton « Annuler » dans le bandeau
+ * Le grand écran ci-dessous reste au choix (Réglages > Appli et animations > Après un ajout).
  */
-export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false } = {}) {
+export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false, from = null, poster = null, to = null, onUndo = null } = {}) {
+  if (playAdded({ label, title: [title, detail].filter(Boolean).join(' · '), rating, from, poster, to, onUndo })) return;
   const stars = rating
     ? h('div', { class: 'confirm__stars', role: 'img', 'aria-label': `${formatRating(rating)} sur 5` },
       [1, 2, 3, 4, 5].map((n) => {
@@ -80,6 +88,23 @@ export function showSaved({ label = 'Note enregistrée', title = '', detail = ''
       stars));
   node.addEventListener('click', () => close()); // un appui n'importe où ferme l'écran
   open(node, { hold: short ? HOLD_SHORT_MS : HOLD_MS });
+}
+
+/**
+ * « Ajouté à À voir » (V7, mission 6) : coche sur le bouton touché, affiche de la carte qui file vers
+ * l'onglet « Pour toi » (où est « À voir »), bandeau « Annuler ».
+ *   work : l'œuvre ajoutée ; from : bouton touché ; onUndone : redessiner la page après « Annuler »
+ */
+export function showWatchAdded(work, from = null, { onUndone = null } = {}) {
+  const poster = from?.closest?.('.reco, .card, .duo__card, .tn-card, article, li')?.querySelector('.poster') || null;
+  showSaved({
+    label: 'Ajouté à À voir', title: work.title, short: true, from, poster, to: 'avoir',
+    onUndo: async () => {
+      const known = findItem(work.source, String(work.source_id));
+      if (known) await removeFromWatchlist(known.id);
+      onUndone?.();
+    },
+  });
 }
 
 /**

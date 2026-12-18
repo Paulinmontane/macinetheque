@@ -20,6 +20,7 @@ import { state } from '../store.js';
 import { workTotals } from '../stats/core.js';
 import { seasonTitle, seasonsOfMeta, isYearly } from '../anime.js';
 import { poster, typeLabel } from './cards.js';
+import { addMode } from './added.js';
 
 const FADE_MS = 250;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,7 +146,10 @@ export function finishScreen(item, { kind, season = null, ratings = state.rating
 export function celebrateFinish(item, t) {
   let kind = null;
   let season = null;
-  if (t.film) kind = 'film';
+  // V7 (mission 6) : un film vu se fête désormais par l'animation d'ajout légère (coche, affiche qui file,
+  // bandeau) : le grand écran « Film terminé ! » ne revient qu'avec le réglage « Grand écran ».
+  // Les fins de saison et de série, plus rares, gardent leur écran.
+  if (t.film) kind = addMode() === 'grand' ? 'film' : null;
   else if (t.series) kind = 'series';
   else if (t.seasons.length) { kind = 'season'; season = t.seasons.at(-1); }
   if (!kind) return null;

@@ -14,7 +14,7 @@ import {
 } from '../reco/friends.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showSaved, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, showFailed } from '../ui/confirm.js';
 import { react, reactionControl } from '../ui/reactions.js';
 import { addToListButton } from './lists.js';
 import { remember } from '../catalog.js';
@@ -108,7 +108,7 @@ export function renderFriendsLoved(root) {
     seen.addEventListener('click', () => openQuickRate(candidate, { onSaved: () => draw() }));
     later.addEventListener('click', async () => {
       later.disabled = true;
-      try { await addToWatchlist(candidate); showSaved({ label: 'Ajouté à ta liste à voir', title: candidate.title, short: true }); draw(); } catch { later.disabled = false; showFailed({}); }
+      try { await addToWatchlist(candidate); showWatchAdded(candidate, later, { onUndone: () => draw() }); draw(); } catch { later.disabled = false; showFailed({}); }
     });
     return node;
   }
