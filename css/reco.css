@@ -139,14 +139,6 @@
    V6 — idées bonus : « Ce soir, je regarde… », plateformes des suggestions, Explorer (playlist du week-end,
    la suite, pépites, rattrapage), Ma carte des goûts, Soirée à deux. Couleurs : variables du thème uniquement.
    ============================================================================ */
-/* « Ce soir, je regarde… » */
-.tonight { display: grid; gap: 10px; padding: 14px; margin: -4px 0 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.tonight[hidden] { display: none; }
-.tonight__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.tonight__label { min-width: 74px; color: var(--muted); font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
-.tonight__reset { justify-self: start; }
-.tonight__note { margin: 0; font-size: 0.86rem; }
-.tonight__note:empty { display: none; }
 .reco-bar__mine { font-size: 0.86rem; }
 .reco__runtime { color: var(--faint); }
 .reco__meta .where__badge { margin-top: 0; }

@@ -87,38 +87,18 @@ if (want(1)) {
   await login(p, u);
   await p.goto(`${SITE}#/pour-toi`);
   await p.waitForSelector('.reco', { timeout: 20000 });
-  check('Ce soir : le bouton « Ce soir… » est dans la barre, le panneau est fermé', await p.locator('.reco-bar__tonight').isVisible() && await p.locator('#reco-tonight').isHidden());
+  // V7 mission 4 : l'ancien panneau « Ce soir… » est devenu une page à part (#/ce-soir, testée en détail dans tests/mission4)
+  check('Ce soir : le bouton « Ce soir » de la barre mène à la page #/ce-soir', await p.locator('a.reco-bar__tonight[href="#/ce-soir"]').isVisible() && await p.locator('#reco-tonight').count() === 0);
   await p.click('.reco-bar__tonight');
-  check('Ce soir : le panneau s’ouvre (durée, humeur, avec qui)', await p.locator('#reco-tonight').isVisible() && (await p.locator('#reco-tonight .tonight__group').count()) === 3);
-  const before = await titles(p);
-  await p.click('#reco-tonight [data-mood="rire"]');
-  let after = await titles(p);
-  check('Ce soir « Rire » : les comédies passent en tête', ['Rire Court Test', 'Annie Test', 'Série Drôle Test'].every((t) => after.slice(0, 3).includes(t)), JSON.stringify(after.slice(0, 5)));
-  check('Ce soir « Rire » : une phrase dit combien d’idées correspondent', /3 idées pour « rire » en tête de liste/.test(await p.locator('.tonight__note').innerText()), await p.locator('.tonight__note').innerText());
-  check('Ce soir : le bouton montre qu’un choix est actif', await p.locator('.reco-bar__tonight.btn--active').count() === 1);
-  await p.click('#reco-tonight [data-tonight="short"]');
-  after = await titles(p);
-  check('Ce soir « Moins de 1 h 40 » : plus aucun film long (séries gardées : un épisode suffit)', after.length > 0 && !after.some((t) => ['Burning Test', 'Long Test', 'Rocky Test', 'Jaws Test'].includes(t)) && after.includes('Série Drôle Test'), JSON.stringify(after));
-  check('Ce soir : la durée est affichée sur les cartes', (await p.locator('.reco__runtime').first().innerText()).includes('min'));
-  await p.click('#reco-tonight [data-mood="frissons"]');
-  after = await titles(p);
-  check('Ce soir « Frissons » + court : l’horreur courte en tête', after[0] === 'Frisson Test', JSON.stringify(after));
-  await p.click('.tonight__reset');
-  after = await titles(p);
-  check('Ce soir « Tout effacer » : la liste revient comme avant', JSON.stringify(after) === JSON.stringify(before), `${JSON.stringify(after)} / ${JSON.stringify(before)}`);
-  await p.click('#reco-tonight [data-company="groupe"]');
-  after = await titles(p);
-  check('Ce soir « À plusieurs » : des films grand public (comédie, action, science-fiction) en tête', after.slice(0, 3).every((t) => !/Série|Burning|Old/.test(t)), JSON.stringify(after.slice(0, 5)));
-  // (après la V6) « Seul » : séries et films prenants (drame, thriller, série) devant les comédies familiales
-  const groupOrder = after;
-  await p.click('#reco-tonight [data-company="seul"]');
-  after = await titles(p);
-  const seulNote = await p.locator('.tonight__note').innerText();
-  check('Ce soir « Seul » : la phrase le dit (« à savourer seul »)', /à savourer seul en tête de liste/.test(seulNote), seulNote);
-  check('Ce soir « Seul » : la liste change vraiment (séries, drames, thrillers devant), rien n’est retiré', JSON.stringify(after) !== JSON.stringify(groupOrder) && after.length === groupOrder.length
-    && after.slice(0, 4).some((t) => /^Série (Sombre|Drôle) Test$/.test(t)) && !after.slice(0, 3).includes('Annie Test'), JSON.stringify(after.slice(0, 6)));
-  await p.click('#reco-tonight [data-company="seul"]'); // on enlève le choix
+  await p.waitForSelector('#view .tn-card', { timeout: 20000 });
+  check('Ce soir : la page s’ouvre avec 3 propositions au plus', (await p.locator('#view .tn-card').count()) >= 1 && (await p.locator('#view .tn-card').count()) <= 3);
+  await p.locator('#view .tn-chip', { hasText: 'Moins de 100 min' }).click();
+  await p.waitForTimeout(300);
+  const after = await titles(p, '#view .tn-card__title');
+  check('Ce soir « Moins de 100 min » : plus aucun film long', !after.some((t) => ['Burning Test', 'Long Test', 'Rocky Test', 'Jaws Test'].includes(t)), JSON.stringify(after));
   check('Ce soir : rien d’enregistré dans la base (simple tri à l’écran)', !('tonight' in await prefsOf(u)));
+  await p.goto(`${SITE}#/pour-toi`);
+  await p.waitForSelector('.reco', { timeout: 20000 });
   check('Pour toi : lien « Ma carte des goûts »', await p.locator('a[href="#/gouts"]').count() >= 1);
   check('Ce soir : sans TMDB, pas de filtre plateformes', await p.locator('.reco-bar__mine').count() === 0);
   check('Ce soir : aucun « null/undefined » affiché, aucune erreur', !(await badText(p)).length && !p.errors.length, JSON.stringify([await badText(p), p.errors]));
@@ -334,11 +314,13 @@ if (want(6)) {
   await p.goto(`${SITE}#/pour-toi`);
   await p.waitForSelector('.reco');
   await p.click('.reco-bar__tonight');
-  await p.click('#reco-tonight [data-mood="reconfort"]');
-  check('iPhone : « Ce soir » utilisable (panneau visible, liste réordonnée)', await p.locator('#reco-tonight').isVisible() && (await p.locator('.reco').count()) > 0);
+  await p.waitForSelector('#view .tn-card', { timeout: 20000 });
+  check('iPhone : « Ce soir » utilisable (page ouverte, propositions visibles)', (await p.locator('#view .tn-card').count()) > 0);
   check('iPhone : « Ce soir » ne déborde pas', await overflow(p) <= 0);
+  await p.goto(`${SITE}#/pour-toi`);
+  await p.waitForSelector('.reco');
   const subnav = await p.evaluate(() => { const nav = document.querySelector('.subnav'); return { scroll: nav.scrollWidth, width: nav.clientWidth, labels: [...nav.querySelectorAll('a')].map((a) => a.textContent) }; });
-  check('iPhone : les 5 sous-onglets sont là (défilement si besoin, sans déborder de la page)', subnav.labels.join('|') === 'Suggestions|Explorer|Mes amis ont aimé|À voir|Prochainement', JSON.stringify(subnav));
+  check('iPhone : les 6 sous-onglets sont là (défilement si besoin, sans déborder de la page)', subnav.labels.join('|') === 'Suggestions|Ce soir|Explorer|Mes amis ont aimé|À voir|Prochainement', JSON.stringify(subnav));
   await p.goto(`${SITE}#/explorer`);
   await p.waitForSelector('.weekend__card', { timeout: 20000 });
   const box = await p.locator('.weekend__card').first().boundingBox();

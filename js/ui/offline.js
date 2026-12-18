@@ -16,7 +16,7 @@ let bar = null;
 let label = null;
 let button = null;
 let doneTimer = 0;
-let lastOffline = false; // la dernière vérification auprès de Supabase a échoué faute de réseau
+let lastOffline = null; // la dernière vérification auprès de Supabase a échoué faute de réseau (null = pas encore vérifié)
 let refresh = null; // actualisation du site (js/live.js), donnée au démarrage
 
 /** Le bandeau (créé une fois ; replacé dans l'ossature à chaque reconnexion). */
@@ -32,9 +32,10 @@ export function offlineBar({ onRetry } = {}) {
 }
 
 /** Le site sait-il qu'il est hors ligne ? (le navigateur le dit, ou Supabase n'a pas répondu) */
-export const isOffline = () => (globalThis.navigator?.onLine === false) || lastOffline;
+export const isOffline = () => (globalThis.navigator?.onLine === false) || lastOffline === true;
 
-/** Une vérification auprès de Supabase a réussi (online) ou échoué faute de réseau. */
+/** Une vérification auprès de Supabase a réussi (online) ou échoué faute de réseau.
+ *  La première réussite (au démarrage) envoie aussi les notes restées en attente d'une visite précédente. */
 export function reportNetwork(online) {
   if (lastOffline === !online) return;
   lastOffline = !online;

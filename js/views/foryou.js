@@ -30,14 +30,12 @@ import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
-import { tonightOrder, MOODS, SHORT_MINUTES } from '../reco/bonus.js';
 import * as watch from '../watch.js';
 
 const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
 const LIST_FIRST = 6; // (après la V6) les 6 meilleures idées restent dans la liste, jamais dans une rangée d'affiches
-// gardés tant que l'onglet reste ouvert ; tonight = « Ce soir, je regarde… », mine = seulement sur mes plateformes
-const filters = { type: 'all', genre: '', tonight: { short: false, mood: '', company: '' }, mine: false };
-const tonightOn = () => filters.tonight.short || !!filters.tonight.mood || !!filters.tonight.company;
+// gardés tant que l'onglet reste ouvert ; mine = seulement sur mes plateformes (« Ce soir » a sa page : #/ce-soir)
+const filters = { type: 'all', genre: '', mine: false };
 const availability = new Map(); // « source:id » → plateformes (TMDB), gardé tant que l'onglet reste ouvert
 const keyOf = (candidate) => `${candidate.source}:${candidate.source_id}`;
 
@@ -106,28 +104,7 @@ export function renderForYou(root) {
   genreSelect.addEventListener('change', () => { filters.genre = genreSelect.value; redraw(); });
   refresh.addEventListener('click', () => load(true));
   // ---- « Ce soir » : V7 mission 4, une page à part (#/ce-soir, filtres complets, humeurs détectées, entre potes).
-  // (l'ancien panneau de la V6 reste dans le code, fermé : il ne s'ouvre plus)
   const tonightButton = h('a', { class: 'btn btn--small reco-bar__tonight', href: '#/ce-soir' }, icon('sparkles', 16), 'Ce soir');
-  const tonightPanel = h('div', { class: 'tonight', id: 'reco-tonight', hidden: true });
-  const tonightNote = h('p', { class: 'tonight__note muted', 'aria-live': 'polite' });
-  const chip = (label, pressed, onClick, data = {}) => {
-    const button = h('button', { class: 'chip-btn', type: 'button', 'aria-pressed': String(pressed), dataset: data }, label);
-    button.addEventListener('click', onClick);
-    return button;
-  };
-  function drawTonight() {
-    const t = filters.tonight;
-    const group = (title, children) => h('div', { class: 'tonight__group', role: 'group', 'aria-label': title }, h('span', { class: 'tonight__label' }, title), ...children);
-    tonightPanel.replaceChildren(
-      group('Durée', [chip(`Moins de ${Math.floor(SHORT_MINUTES / 60)} h ${SHORT_MINUTES % 60}`, t.short, () => { t.short = !t.short; changed(); }, { tonight: 'short' })]),
-      group('Humeur', Object.entries(MOODS).map(([id, mood]) => chip(mood.label, t.mood === id, () => { t.mood = t.mood === id ? '' : id; changed(); }, { mood: id }))),
-      group('Avec qui', [['seul', 'Seul'], ['groupe', 'À plusieurs']].map(([id, label]) => chip(label, t.company === id, () => { t.company = t.company === id ? '' : id; changed(); }, { company: id }))),
-      ...(tonightOn() ? [h('button', { class: 'btn btn--small btn--ghost tonight__reset', type: 'button', onClick: () => { filters.tonight = { short: false, mood: '', company: '' }; changed(); } }, 'Tout effacer')] : []),
-      tonightNote);
-    tonightButton.classList.toggle('btn--active', tonightOn());
-  }
-  function changed() { drawTonight(); visible = STEP; redraw(); }
-  drawTonight();
 
   // ---- avec TMDB : « Seulement sur mes plateformes » (si j'ai choisi mes abonnements dans les Réglages)
   const whereOn = watch.available();
@@ -147,7 +124,7 @@ export function renderForYou(root) {
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
       genreSelect, tonightButton, ...(mineToggle ? [mineToggle] : []), refused,
       h('a', { class: 'reco-bar__link', href: '#/gouts' }, 'Ma carte des goûts'), refresh),
-    tonightPanel, cold, startBox, fresh, note, rowsBox, list, more);
+    cold, startBox, fresh, note, rowsBox, list, more);
 
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
@@ -200,24 +177,12 @@ export function renderForYou(root) {
   }
 
   /**
-   * L'ordre affiché : « Ce soir, je regarde… » réordonne (et « court » retire ce qui est trop long) ;
+   * L'ordre affiché :
    * « Seulement sur mes plateformes » garde ce qui est disponible chez moi (vérifié avec TMDB, par paquets).
    */
   let checking = false;
   function arranged(list) {
     let out = list;
-    if (tonightOn()) {
-      const { list: reordered, matched } = tonightOrder(out, filters.tonight);
-      out = reordered;
-      const { mood, company } = filters.tonight;
-      const ideas = (n) => `${n} idée${n > 1 ? 's' : ''}`;
-      const who = company === 'seul' ? ' (seul)' : company === 'groupe' ? ' (à plusieurs)' : '';
-      tonightNote.textContent = !out.length ? 'Rien ne correspond : essaie un autre choix.'
-        : mood ? `${ideas(matched)} pour « ${MOODS[mood].label.toLowerCase()} »${who} en tête de liste.`
-          : company === 'seul' ? `${ideas(matched)} à savourer seul en tête de liste : séries, drames, thrillers, documentaires…`
-            : company === 'groupe' ? `${ideas(matched)} à partager en tête de liste : comédies, aventures, films grand public…`
-              : `${ideas(out.length)} pour ce soir.`;
-    } else tonightNote.textContent = '';
     if (filters.mine && whereOn) {
       const unknown = out.slice(0, 60).filter((entry) => !availability.has(keyOf(entry.candidate)));
       if (unknown.length) checkPlatforms(unknown.map((entry) => entry.candidate));
@@ -252,7 +217,7 @@ export function renderForYou(root) {
   function drawRows(result, { keep = [] } = {}) {
     const avoid = new Set(keep);
     const pool = avoid.size ? result.list.filter((entry) => !avoid.has(keyOf(entry.candidate))) : result.list;
-    const rows = tmdbActive() && !tonightOn() && !filters.mine ? buildRows(pool, result.profile) : [];
+    const rows = tmdbActive() && !filters.mine ? buildRows(pool, result.profile) : [];
     rowsBox.replaceChildren(...rows.map(rowNode));
     rowKeys = new Set(rows.flatMap((row) => row.entries.map((entry) => keyOf(entry.candidate))));
     return rowKeys;
