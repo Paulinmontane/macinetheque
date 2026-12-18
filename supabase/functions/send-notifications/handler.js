@@ -35,7 +35,7 @@ import { db, json, CORS } from '../_shared/rest.js';
 import { withDbSecrets } from '../_shared/rest.js';
 import { sendPush, generateVapidKeys, pushHostAllowed } from '../_shared/webpush.js';
 
-export const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system'];
+export const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms']; // platforms : créées par le site (V7)
 const MAX_PER_DAY = 3; // envois sur le téléphone par jour (heure de Paris)
 const SCAN_HOUR = 7; // recherche quotidienne des événements à partir de 7 h
 const PUSH_MAX_AGE_DAYS = 8; // plus vieux : reste dans le centre, n'est plus poussé
@@ -45,7 +45,7 @@ const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_ho
 const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
 
 /** Écran ouvert par un envoi qui regroupe plusieurs notifications d'un même type. */
-const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications' };
+const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications', platforms: '#/a-voir' };
 /** « 4 nouveautés de tes amis » */
 const GROUP_LABEL = {
   series: 'nouveautés de tes séries', releases: 'sorties de ta liste à voir', friends: 'nouveautés de tes amis',
@@ -379,6 +379,7 @@ const TEST_MESSAGES = {
   recaps: { title: 'Ton récap est prêt', body: 'Notification test : ton mois en images.', url: '#/recaps' },
   goals: { title: 'Objectif presque atteint', body: 'Notification test : plus que 3 jours pour ton objectif.', url: '#/objectifs' },
   system: { title: 'MaCinéthèque', body: 'Notification test : tout fonctionne !', url: '#/reglages' },
+  platforms: { title: 'Ton film', body: 'Notification test : vient d’arriver sur ta plateforme. Il est dans ta liste « À voir ».', url: '#/a-voir' },
 };
 
 async function sendTest(base, env, vapid, uid, kind, now) {

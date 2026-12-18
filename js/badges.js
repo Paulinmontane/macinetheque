@@ -1,5 +1,5 @@
 // ============================================================================
-//  Badges et objectif de l'année : définitions et calcul.
+//  Badges (16, à niveaux : V7 mission 4) et objectif de l'année : définitions et calcul.
 //
 //  Tout est calculé à partir des notes / visionnages (via js/stats/core.js) :
 //  fonctions « pures » (aucun accès au réseau ni à la page).
@@ -8,179 +8,201 @@
 //  pour le total, mais compte comme le plus ancien : si c'est lui qui débloque
 //  le badge, la date est inconnue (null) et le jour de la détection sert de date.
 // ============================================================================
-import { buildViewings, periodStats, addDays } from './stats/core.js';
+import { buildViewings, periodStats, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
+import { isAnime } from './anime.js';
 
-/** Règles « 7 jours d'affilée », « série finie en une semaine »… */
-export const MARATHON_DAYS = 6; // premier et dernier épisode séparés d'au plus 6 jours = 7 jours calendaires
-export const MARATHON_MIN_EPISODES = 3; // une série d'un seul épisode ne compte pas
-export const DIRECTOR_FILMS = 3; // films d'un même réalisateur
-export const COUNTRIES_TARGET = 10;
-
+// ---------------------------------------------------------------------------
+//  V7 mission 4 : 16 badges sobres, chacun avec 1 à 3 niveaux (I, II, III).
+//  Un niveau obtenu est enregistré dans user_badges sous « <id>-<niveau> »
+//  (ex. « collectionneur-2 »). Les badges des versions précédentes (« film-10 »…)
+//  restent dans la base mais ne sont plus affichés.
+// ---------------------------------------------------------------------------
 /**
- * Les badges. `glyph` : texte ou nom d'icône (js/utils.js) affiché dans la médaille.
- *  group : pour l'ordre d'affichage dans la page.
+ *  id     : identifiant (minuscules, chiffres, tirets)
+ *  levels : seuils des niveaux (1 seul = badge sans niveau)
+ *  unit   : [singulier, pluriel] de ce qui est compté
+ *  glyph  : forme dessinée (0 à 7, voir js/views/badges.js)
  */
 export const BADGES = [
-  { id: 'film-1', group: 'Films', name: 'Premier film', glyph: '1', text: 'Note ou marque vu ton premier film.', target: 1 },
-  { id: 'film-10', group: 'Films', name: '10 films', glyph: '10', text: 'Vois 10 films.', target: 10 },
-  { id: 'film-50', group: 'Films', name: '50 films', glyph: '50', text: 'Vois 50 films.', target: 50 },
-  { id: 'film-100', group: 'Films', name: '100 films', glyph: '100', text: 'Vois 100 films.', target: 100 },
-  { id: 'film-500', group: 'Films', name: '500 films', glyph: '500', text: 'Vois 500 films : un vrai cinéphile.', target: 500 },
-  { id: 'serie-1', group: 'Séries', name: 'Première série', glyph: 'replay', text: 'Regarde au moins un épisode d’une première série.', target: 1 },
-  { id: 'episodes-100', group: 'Séries', name: '100 épisodes', glyph: '100', text: 'Vois 100 épisodes de séries.', target: 100 },
-  { id: 'episodes-500', group: 'Séries', name: '500 épisodes', glyph: '500', text: 'Vois 500 épisodes de séries.', target: 500 },
-  { id: 'saisons-10', group: 'Séries', name: '10 saisons terminées', glyph: 'check', text: 'Termine 10 saisons (tous leurs épisodes vus).', target: 10 },
-  { id: 'marathon-semaine', group: 'Défis', name: 'Marathon', glyph: 'clock', text: `Finis une série (tous ses épisodes connus, au moins ${MARATHON_MIN_EPISODES}) en 7 jours ou moins.`, target: 1 },
-  { id: 'pays-10', group: 'Défis', name: 'Tour du monde', glyph: 'sparkles', text: `Vois des œuvres de ${COUNTRIES_TARGET} pays différents.`, target: COUNTRIES_TARGET },
-  { id: 'realisateur-complet', group: 'Défis', name: 'Fan de réalisateur', glyph: 'eye', text: `Vois tous les films d’un réalisateur : au moins ${DIRECTOR_FILMS} films de lui enregistrés dans ta cinémathèque, et aucun encore à voir.`, target: DIRECTOR_FILMS },
-  { id: 'serie-7-jours', group: 'Défis', name: '7 jours d’affilée', glyph: 'calendar', text: 'Regarde quelque chose 7 jours de suite.', target: 7 },
-  { id: 'serie-30-jours', group: 'Défis', name: '30 jours d’affilée', glyph: 'calendar', text: 'Regarde quelque chose 30 jours de suite.', target: 30 },
-  { id: 'commentaires-10', group: 'Défis', name: 'Plume', glyph: 'comment', text: 'Écris 10 commentaires sur tes visionnages.', target: 10 },
-];
+  { id: 'premiere-note', name: 'Première note', text: 'Noter une première œuvre.', levels: [1], unit: ['note', 'notes'] },
+  { id: 'collectionneur', name: 'Collectionneur', text: 'Films vus.', levels: [10, 50, 100], unit: ['film', 'films'] },
+  { id: 'marathonien', name: 'Marathonien', text: 'Heures de visionnage.', levels: [24, 100, 500], unit: ['heure', 'heures'] },
+  { id: 'serie-complete', name: 'Série complète', text: 'Séries terminées (toutes leurs saisons vues).', levels: [1, 5, 15], unit: ['série', 'séries'] },
+  { id: 'regulier', name: 'Régulier', text: 'Jours d’affilée avec au moins un visionnage.', levels: [7, 30, 100], unit: ['jour', 'jours'] },
+  { id: 'mois-tenu', name: 'Mois tenu', text: 'Objectif du mois atteint, plusieurs mois de suite.', levels: [1, 3, 6], unit: ['mois', 'mois'] },
+  { id: 'critique', name: 'Critique', text: 'Commentaires écrits sur tes visionnages.', levels: [10, 50, 200], unit: ['commentaire', 'commentaires'] },
+  { id: 'exigeant', name: 'Exigeant', text: 'Œuvres notées 2 ou moins.', levels: [10, 30], unit: ['note', 'notes'] },
+  { id: 'enthousiaste', name: 'Enthousiaste', text: 'Œuvres notées 4,5 ou plus.', levels: [10, 30], unit: ['note', 'notes'] },
+  { id: 'eclectique', name: 'Éclectique', text: 'Genres différents vus.', levels: [5, 8, 12], unit: ['genre', 'genres'] },
+  { id: 'globe-trotter', name: 'Globe-trotter', text: 'Pays d’origine différents.', levels: [5, 15, 30], unit: ['pays', 'pays'] },
+  { id: 'classiques', name: 'Classiques', text: 'Films d’avant 1980 vus.', levels: [5, 15, 40], unit: ['film', 'films'] },
+  { id: 'anime', name: 'Animé', text: 'Animes terminés (séries finies ou films vus).', levels: [3, 10, 25], unit: ['anime', 'animes'] },
+  { id: 'documentaires', name: 'Documentaires', text: 'Documentaires vus.', levels: [5, 15, 30], unit: ['documentaire', 'documentaires'] },
+  { id: 'sociable', name: 'Sociable', text: 'Amis ajoutés.', levels: [1, 3, 10], unit: ['ami', 'amis'] },
+  { id: 'conseiller', name: 'Conseiller', text: 'Listes partagées avec des amis.', levels: [1, 3, 10], unit: ['liste', 'listes'] },
+].map((badge, index) => ({ ...badge, glyph: index % 8 }));
 
-/** Écart en jours entre deux dates AAAA-MM-JJ. */
-const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+const ROMAN = ['', 'I', 'II', 'III'];
+/** Nom d'un niveau : « Collectionneur II » (un badge sans niveau garde son nom). */
+export const levelName = (badge, level) => (badge.levels.length > 1 ? `${badge.name} ${ROMAN[level]}` : badge.name);
+/** Clé enregistrée dans user_badges pour un niveau. */
+export const levelKey = (badge, level) => `${badge.id}-${level}`;
+
+/** Le badge (et son niveau) d'une clé « collectionneur-2 » ; null pour une clé inconnue (anciens badges). */
+export function badgeFromKey(key) {
+  const match = /^([a-z0-9-]+)-([1-3])$/.exec(String(key || ''));
+  const badge = match && BADGES.find((b) => b.id === match[1]);
+  const level = match ? Number(match[2]) : 0;
+  if (!badge || level > badge.levels.length) return null;
+  return { ...badge, key, level, name: levelName(badge, level), text: `${badge.text} Niveau ${ROMAN[level] || '1'} : ${badge.levels[level - 1]} ${badge.unit[badge.levels[level - 1] > 1 ? 1 : 0]}.` };
+}
 
 /** Dates triées (les « inconnues » en premier, comme des visionnages anciens). */
 const sortedDates = (list) => list.map((value) => value || '').sort();
 
-/** Résultat d'un badge « il faut N éléments » : valeur, objectif, date du N-ième. */
-function counted(dates, target) {
+/** Pour une liste de dates : la date où chaque seuil est atteint ('' = inconnue, null = pas atteint). */
+function reachedDates(dates, levels) {
   const sorted = sortedDates(dates);
-  const earned = sorted.length >= target;
-  return { value: Math.min(sorted.length, target), earned, date: earned ? sorted[target - 1] || null : null };
+  return { value: sorted.length, dates: levels.map((target) => (sorted.length >= target ? sorted[target - 1] : null)) };
 }
 
-/** Identifiant d'un réalisateur : « Q123 » si connu, sinon son nom. */
-const directorKey = (d) => (typeof d === 'string' ? d : d?.id || d?.name || '');
+/** Choses DIFFÉRENTES (genres, pays…) : jour où la N-ième nouvelle chose est vue. */
+function distinctDates(viewings, keysOf, levels) {
+  const ordered = [...viewings].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const seen = new Set();
+  const firsts = [];
+  for (const v of ordered) {
+    for (const key of keysOf(v)) {
+      const k = String(key).toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      firsts.push(v.date || '');
+    }
+  }
+  return { value: seen.size, dates: levels.map((target) => (firsts.length >= target ? firsts[target - 1] : null)) };
+}
 
-/** Série finie en une semaine : renvoie { earned, date } pour la meilleure série. */
-function marathon(items, viewings) {
-  const byItem = new Map();
+/** Une œuvre ne compte qu'une fois (date de son premier visionnage). */
+function firstPerWork(viewings) {
+  const first = new Map();
   for (const v of viewings) {
-    if (v.kind !== 'episode') continue;
-    if (!byItem.has(v.itemId)) byItem.set(v.itemId, []);
-    byItem.get(v.itemId).push(v);
+    const current = first.get(v.itemId);
+    if (current === undefined || (v.date || '') < current) first.set(v.itemId, v.date || '');
   }
-  let best = null;
-  for (const [itemId, eps] of byItem) {
-    const meta = items.get(itemId)?.seasons_meta;
-    if (!meta || typeof meta !== 'object') continue;
-    const total = Object.values(meta).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
-    if (total < MARATHON_MIN_EPISODES || eps.length < total) continue; // il manque des épisodes
-    if (eps.some((v) => !v.date)) continue; // une date inconnue : on ne peut pas affirmer « en une semaine »
-    const dates = eps.map((v) => v.date).sort();
-    if (daysBetween(dates[0], dates.at(-1)) > MARATHON_DAYS) continue;
-    if (!best || dates.at(-1) < best) best = dates.at(-1); // la plus ancienne des séries réussies
-  }
-  return { earned: !!best, date: best, value: best ? 1 : 0 };
+  return [...first.values()];
 }
 
-/** Jours d'affilée : plus longue suite de jours avec au moins un visionnage, et jour où elle atteint `target`. */
-function streaks(viewings) {
+/** Heures de visionnage : jour où le total dépasse chaque seuil (en heures). */
+function hoursDates(viewings, levels) {
+  const ordered = [...viewings].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  let minutes = 0;
+  const dates = levels.map(() => null);
+  for (const v of ordered) {
+    minutes += v.minutes || 0;
+    levels.forEach((hours, i) => { if (dates[i] === null && minutes >= hours * 60) dates[i] = v.date || ''; });
+  }
+  return { value: Math.floor(minutes / 60), dates };
+}
+
+/** Jours d'affilée : plus longue suite, et jour où elle atteint chaque seuil. */
+function streakDates(viewings, levels) {
   const days = [...new Set(viewings.map((v) => v.date).filter(Boolean))].sort();
   let longest = 0;
   let run = 0;
-  const reached = new Map(); // objectif → premier jour où la suite l'atteint
+  const dates = levels.map(() => null);
   for (let i = 0; i < days.length; i += 1) {
     run = i > 0 && days[i] === addDays(days[i - 1], 1) ? run + 1 : 1;
     longest = Math.max(longest, run);
-    for (const target of [7, 30]) if (run === target && !reached.has(target)) reached.set(target, days[i]);
+    levels.forEach((target, k) => { if (dates[k] === null && run >= target) dates[k] = days[i]; });
   }
-  return { longest, reached };
-}
-
-/** Pays différents (par ordre de visionnage) : jour où le N-ième pays est atteint. */
-function countries(viewings, target) {
-  const ordered = [...viewings].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  const seen = new Set();
-  let date = null;
-  let reached = false;
-  for (const v of ordered) {
-    for (const code of v.item.countries || []) {
-      seen.add(String(code).toLowerCase());
-      if (!reached && seen.size >= target) { reached = true; date = v.date || null; }
-    }
-  }
-  return { value: Math.min(seen.size, target), earned: reached, date };
+  return { value: longest, dates };
 }
 
 /**
- * Réalisateurs dont tous les films enregistrés sont vus (au moins `DIRECTOR_FILMS`).
- * Règle : pour un réalisateur, on regarde tous ses films présents dans ta
- * cinémathèque (vus ou « à voir »). Le badge est gagné quand il y en a au moins 3
- * et qu'aucun n'est resté « à voir ».
+ * « Mois tenu » : mois d'affilée où un objectif mensuel (page Objectifs) est atteint.
+ * La date d'un niveau est le dernier jour du mois qui l'atteint (aujourd'hui pour le mois en cours).
  */
-function directors(items, viewings) {
-  const seenFilms = new Map(); // id d'œuvre → date de visionnage
-  for (const v of viewings) if (v.kind === 'film') seenFilms.set(v.itemId, v.date || '');
-  const byDirector = new Map();
-  for (const item of items.values()) {
-    if (item.type !== 'film') continue;
-    for (const d of item.directors || []) {
-      const key = directorKey(d);
-      if (!key) continue;
-      if (!byDirector.has(key)) byDirector.set(key, []);
-      byDirector.get(key).push(item.id);
-    }
-  }
+function monthsDates(goals, data, today, levels) {
   let value = 0;
-  let date = null;
-  let earned = false;
-  for (const ids of byDirector.values()) {
-    const seen = ids.filter((id) => seenFilms.has(id));
-    if (seen.length < ids.length) continue; // un film de lui reste à voir
-    value = Math.max(value, Math.min(seen.length, DIRECTOR_FILMS));
-    if (ids.length >= DIRECTOR_FILMS) {
-      const dates = sortedDates(seen.map((id) => seenFilms.get(id)));
-      const last = dates.at(-1) || null; // le visionnage qui complète la filmographie
-      if (!earned || (last && (!date || last < date))) date = last;
-      earned = true;
+  const dates = levels.map(() => null);
+  for (const goal of (goals || []).filter((g) => g.period === 'month')) {
+    const status = goalStatus(goal, data, today);
+    // du plus ancien au plus récent : mois passés, puis le mois en cours s'il est déjà réussi
+    const months = [...status.history].reverse().map((m) => ({ key: m.key, ok: m.reached }));
+    if (status.reached) months.push({ key: status.period.key, ok: true, current: true });
+    let run = 0;
+    for (const m of months) {
+      run = m.ok ? run + 1 : 0;
+      value = Math.max(value, run);
+      const end = m.current ? today : addDays(`${shiftMonth(m.key)}-01`, -1);
+      levels.forEach((target, k) => { if (run >= target && (dates[k] === null || end < dates[k])) dates[k] = end; });
     }
   }
-  return { value, earned, date };
+  return { value, dates };
+}
+/** « 2026-03 » → « 2026-04 ». */
+function shiftMonth(key) {
+  const [y, m] = key.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
 }
 
+/** Un nombre connu sans date (amis, listes partagées) : chaque seuil atteint compte d'aujourd'hui. */
+const countNow = (count, levels) => ({ value: count ?? 0, dates: levels.map((target) => (count != null && count >= target ? '' : null)) });
+
 /**
- * Calcule l'état de tous les badges.
- * Renvoie [{ ...définition, value, earned, date }] (date : AAAA-MM-JJ ou null).
+ * Calcule l'état des 16 badges.
+ *   extra : { friends, sharedLists, goals, today } (amis, listes partagées : null = pas encore connus)
+ * Renvoie [{ ...définition, value, level, next, dates }] :
+ *   level : niveau obtenu (0 = aucun) ; next : seuil suivant (null = tout obtenu)
+ *   dates : pour chaque niveau, 'AAAA-MM-JJ', '' (obtenu, date inconnue) ou null (pas obtenu)
  */
-export function computeBadges(items, ratings) {
+export function computeBadges(items, ratings, extra = {}) {
   const data = buildViewings(items, ratings);
-  const films = data.viewings.filter((v) => v.kind === 'film');
-  const episodes = data.viewings.filter((v) => v.kind === 'episode');
-  const firstOfSeries = new Map();
-  for (const v of episodes) {
-    const current = firstOfSeries.get(v.itemId);
-    if (current === undefined || (v.date || '') < current) firstOfSeries.set(v.itemId, v.date || '');
-  }
-  const comments = ratings.filter((row) => row.comment && items.has(row.item_id)).map((row) => row.watched_on || (row.created_at || '').slice(0, 10) || '');
-  const streak = streaks(data.viewings);
+  const today = extra.today || new Date().toISOString().slice(0, 10);
+  const views = data.viewings;
+  const films = views.filter((v) => v.kind === 'film');
+  const workRows = ratings.filter((row) => row.season == null && row.episode == null && row.rating != null && items.has(row.item_id));
+  const dayOf = (row) => row.watched_on || String(row.created_at || '').slice(0, 10) || '';
+  const finished = finishedSeries(data);
+  const level = (id) => BADGES.find((b) => b.id === id).levels;
 
   const results = {
-    'film-1': counted(films.map((v) => v.date), 1),
-    'film-10': counted(films.map((v) => v.date), 10),
-    'film-50': counted(films.map((v) => v.date), 50),
-    'film-100': counted(films.map((v) => v.date), 100),
-    'film-500': counted(films.map((v) => v.date), 500),
-    'serie-1': counted([...firstOfSeries.values()], 1),
-    'episodes-100': counted(episodes.map((v) => v.date), 100),
-    'episodes-500': counted(episodes.map((v) => v.date), 500),
-    'saisons-10': counted(data.seasons.map((s) => s.date), 10),
-    'marathon-semaine': marathon(items, data.viewings),
-    'pays-10': countries(data.viewings, COUNTRIES_TARGET),
-    'realisateur-complet': directors(items, data.viewings),
-    'serie-7-jours': { value: Math.min(streak.longest, 7), earned: streak.reached.has(7), date: streak.reached.get(7) || null },
-    'serie-30-jours': { value: Math.min(streak.longest, 30), earned: streak.reached.has(30), date: streak.reached.get(30) || null },
-    'commentaires-10': counted(comments, 10),
+    'premiere-note': reachedDates(ratings.filter((row) => row.rating != null && items.has(row.item_id)).map(dayOf), level('premiere-note')),
+    collectionneur: reachedDates(films.map((v) => v.date), level('collectionneur')),
+    marathonien: hoursDates(views, level('marathonien')),
+    'serie-complete': reachedDates(finished.map((s) => s.date), level('serie-complete')),
+    regulier: streakDates(views, level('regulier')),
+    'mois-tenu': monthsDates(extra.goals, data, today, level('mois-tenu')),
+    critique: reachedDates(ratings.filter((row) => row.comment && String(row.comment).trim() && items.has(row.item_id)).map(dayOf), level('critique')),
+    exigeant: reachedDates(workRows.filter((row) => Number(row.rating) <= 2).map(dayOf), level('exigeant')),
+    enthousiaste: reachedDates(workRows.filter((row) => Number(row.rating) >= 4.5).map(dayOf), level('enthousiaste')),
+    eclectique: distinctDates(views, (v) => (v.item.genres || []).filter((g) => !/^anime$/i.test(g)), level('eclectique')),
+    'globe-trotter': distinctDates(views, (v) => v.item.countries || [], level('globe-trotter')),
+    classiques: reachedDates(films.filter((v) => v.item.year && v.item.year < 1980).map((v) => v.date), level('classiques')),
+    anime: reachedDates([...finished.filter((s) => isAnime(s.item)).map((s) => s.date), ...films.filter((v) => isAnime(v.item)).map((v) => v.date)], level('anime')),
+    documentaires: reachedDates(firstPerWork(views.filter((v) => matchesGenre(v.item, 'Documentaire'))), level('documentaires')),
+    sociable: countNow(extra.friends, level('sociable')),
+    conseiller: countNow(extra.sharedLists, level('conseiller')),
   };
-  return BADGES.map((badge) => ({ ...badge, ...results[badge.id] }));
+  return BADGES.map((badge) => {
+    const r = results[badge.id];
+    const reached = r.dates.filter((d) => d !== null).length;
+    return { ...badge, value: r.value, dates: r.dates, level: reached, next: badge.levels[reached] ?? null };
+  });
 }
 
-/** Badges obtenus pendant une année (AAAA), pour le récap annuel. */
-export function badgesOfYear(items, ratings, year) {
-  return computeBadges(items, ratings).filter((b) => b.earned && b.date && b.date.startsWith(String(year)));
+/** Tous les niveaux obtenus : [{ ...badge du niveau (badgeFromKey), date }] (date '' = inconnue). */
+export function earnedLevels(badges) {
+  return badges.flatMap((badge) => badge.dates.map((date, i) => (date === null ? null : { ...badgeFromKey(levelKey(badge, i + 1)), date })).filter(Boolean));
 }
+
+/** Niveaux de badges obtenus pendant une année (AAAA), pour le récap annuel. */
+export function badgesOfYear(items, ratings, year, extra = {}) {
+  return earnedLevels(computeBadges(items, ratings, extra)).filter((b) => b.date && b.date.startsWith(String(year)));
+}
+
+/** Écart en jours entre deux dates AAAA-MM-JJ. */
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 
 /**
  * Objectif de l'année : prefs.goal = { films: 100 } (nombre de films à voir

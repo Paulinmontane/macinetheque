@@ -20,7 +20,8 @@ await rest(C, 'friend_shares', { method: 'POST', body: { owner: C.id, friend: A.
 await rest(C, 'items', { method: 'POST', body: { source: 'wikidata', source_id: `Q${run}`, type: 'film', title: 'Dune' } });
 const lst = (await rest(C, 'lists', { method: 'POST', prefer: 'return=representation', body: { user_id: C.id, name: 'Mes films', visibility: 'link' } })).data?.[0];
 check('avant : A voit C dans ses amis', (await rest(A, 'friendships')).data.length === 1 && (await rest(A, `profiles?user_id=eq.${C.id}`)).data.length === 1);
-check('avant : le lien public de la liste de C marche', !!lst && (await rpc(null, 'public_list', { token: lst.share_token })).data?.name === 'Mes films');
+// V7 : plus de lien public (listes partagées aux amis inscrits seulement) → public_list ne renvoie jamais rien.
+check('avant : la liste de C existe (lien public désactivé en V7)', !!lst && (await rpc(null, 'public_list', { token: lst.share_token })).data == null);
 
 check('un non-admin ne peut pas bannir', (await rpc(A, 'admin_action', { action: 'bannir', target: C.id })).data === 'pas_admin');
 check('un non-admin ne peut pas débannir', (await rpc(A, 'admin_action', { action: 'debannir', target: C.id })).data === 'pas_admin');

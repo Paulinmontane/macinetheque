@@ -12,6 +12,7 @@ import { startLive, stopLive, pageChanged, refreshNow } from './live.js';
 import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
 import { revealApp } from './ui/launch.js';
+import { offlineBar, reportNetwork } from './ui/offline.js';
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
@@ -26,7 +27,7 @@ const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
-  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'explorer', 'gouts', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
+  { href: '#/pour-toi', label: 'Pour toi', icon: 'sparkles', match: ['pour-toi', 'ce-soir', 'explorer', 'gouts', 'amis-ont-aime', 'refus', 'a-voir', 'prochainement'] },
   { href: '#/amis', label: 'Amis', icon: 'friends', match: ['amis', 'ami', 'profil'] },
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
   // V7 : « Moi » réunit les Réglages (tous les paramètres de l'appli, compte compris) et le Profil (ce que
@@ -36,7 +37,7 @@ const NAV = [
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
 const GROUPS = [
-  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['explorer', 'Explorer'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
+  { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['ce-soir', 'Ce soir'], ['explorer', 'Explorer'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
   { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
   // « compte » et « confidentialite » (anciennes adresses) ouvrent l'onglet correspondant, à la bonne section
   { label: 'Moi', tabs: [['reglages', 'Réglages'], ['profil', 'Profil']], alias: { compte: 'reglages', confidentialite: 'profil' } },
@@ -114,6 +115,7 @@ function showShell() {
         h('nav', { class: 'nav nav--top', 'aria-label': 'Navigation principale' }, NAV.map(link)),
         h('button', { class: 'icon-btn topbar__refresh', type: 'button', 'aria-label': 'Actualiser', title: 'Actualiser (Ctrl+R)', onClick: () => refreshNow({ source: 'button' }) }, icon('refresh', 20)),
         notificationBell())),
+    offlineBar({ onRetry: () => refreshNow({ source: 'button' }) }), // « Hors ligne · Réessayer » (V7)
     view,
     h('nav', { class: 'nav nav--bottom', 'aria-label': 'Navigation principale' }, NAV.map(link)));
   transitions?.initTransitions({ view, tabOf: tabOfHash }); // (déjà chargées : nouvelle zone de pages après une reconnexion)
@@ -205,6 +207,7 @@ function route({ keepScroll = false } = {}) {
   let target;
   if (page === 'a-voir') target = lazy(() => import('./views/watchlist.js'), (m) => m.renderWatchlist(root));
   else if (page === 'pour-toi') target = lazy(() => import('./views/foryou.js'), (m) => m.renderForYou(root));
+  else if (page === 'ce-soir') target = lazy(() => import('./views/tonight.js'), (m) => m.renderTonight(root));
   else if (page === 'explorer') target = lazy(() => import('./views/explorer.js'), (m) => m.renderExplorer(root));
   else if (page === 'gouts') target = lazy(() => import('./views/tastemap.js'), (m) => m.renderTasteMap(view));
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
@@ -381,8 +384,10 @@ let backgroundStarted = false;
 function startBackground() {
   if (backgroundStarted) return;
   backgroundStarted = true;
+  reportNetwork(true); // données vérifiées : les notes données hors ligne partent maintenant
   import('./refresh.js').then((m) => m.refreshStale()).catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
   import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
+  import('./alerts.js').then((m) => m.startPlatformAlerts()).catch(() => {}); // alertes de plateforme : une vérification par jour (V7)
 }
 
 /**
@@ -394,8 +399,9 @@ function verifyDeviceCopy(attempt = 0) {
   const uid = state.user?.id;
   refreshNow({ source: 'boot' }).then((result) => {
     if (state.user?.id !== uid) return;
-    if (result?.ok) { applyRemoteTheme(); startBackground(); return; }
-    if (attempt === 0 && !result?.suspended) toast(result?.offline ? 'Hors connexion : tes données de ta dernière visite' : 'Vérification de tes données impossible pour le moment', 'error');
+    if (result?.ok) { reportNetwork(true); applyRemoteTheme(); startBackground(); return; }
+    if (result?.offline) reportNetwork(false); // le bandeau « Hors ligne · Réessayer » le dit (pas de message en plus)
+    else if (attempt === 0 && !result?.suspended) toast(result?.offline ? 'Hors connexion : tes données de ta dernière visite' : 'Vérification de tes données impossible pour le moment', 'error');
     if (attempt < 3 && state.fromDevice && !signedOut) setTimeout(() => { if (state.user?.id === uid && state.fromDevice) verifyDeviceCopy(attempt + 1); }, 15000);
   });
 }

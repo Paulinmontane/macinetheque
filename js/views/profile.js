@@ -17,7 +17,8 @@ import { openQuickRate } from '../ui/quickrate.js';
 import { showSaved } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { friendsRatingsBlock, privacyPanel } from './friends.js';
-import { BADGES } from '../badges.js';
+import { badgeFromKey } from '../badges.js';
+import { medal } from './badges.js';
 import {
   profileView, friendWork, DEFAULT_VIEWER, loadFriendShares, defaultShares, friendRequest, friendAccept,
   follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS, sharedCount,
@@ -294,12 +295,12 @@ function build(view, { mine, preview, choice, redraw }) {
   // ---- chiffres clés et badges
   if (sh.stats && view.stats) {
     const st = view.stats;
-    const badges = (st.badges || []).map((b) => BADGES.find((x) => x.id === b.badge)).filter(Boolean);
+    const badges = (st.badges || []).map((b) => badgeFromKey(b.badge)).filter(Boolean); // (anciens badges d'avant la V7 : ignorés)
     out.push(section('Chiffres clés',
       h('div', { class: 'friend__tiles' },
         [[st.films, 'films'], [st.series, 'séries'], [st.episodes, 'épisodes'], [st.average != null ? formatNumber(Number(st.average), 1) : '—', 'note moyenne']]
           .map(([value, label]) => h('div', { class: 'friend__tile' }, h('strong', {}, String(value ?? 0)), h('span', {}, label)))),
-      ...(badges.length ? [h('p', { class: 'field__label social__who' }, 'Badges récents'), h('ul', { class: 'profile__badges' }, badges.map((b) => h('li', { title: b.text }, icon('medal', 14), b.name)))] : [])));
+      ...(badges.length ? [h('p', { class: 'field__label social__who' }, 'Badges récents'), h('ul', { class: 'profile__badges' }, badges.map((b) => h('li', { title: b.text }, medal(b), b.name)))] : [])));
   }
 
   // ---- objectifs (instantané calculé par le site de la personne)
@@ -317,9 +318,9 @@ function build(view, { mine, preview, choice, redraw }) {
     })), ...(mine ? [h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')] : [])));
   } else if (mine) out.push(section('Objectifs', h('p', { class: 'muted' }, 'Fixe-toi des objectifs (1 film par soirée, 3 films par semaine…).'), h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')));
 
-  // ---- listes publiques
+  // ---- listes (V7 : plus de lien public ; une liste se partage directement à un ami, page « Listes »)
   const lists = Array.isArray(view.lists) ? view.lists : [];
-  if (sh.lists && lists.length) {
+  if (mine && sh.lists && lists.length) {
     out.push(section(mine ? 'Mes listes partagées' : 'Ses listes', h('ul', { class: 'profile__lists' }, lists.map((l) => h('li', {},
       h('a', { class: 'profile__list', href: mine ? `#/liste/${l.id}` : `#/l/${l.token}` },
         h('span', { class: 'profile__list-emoji', 'aria-hidden': 'true' }, listIcon(l.emoji)),

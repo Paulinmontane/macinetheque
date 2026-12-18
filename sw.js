@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v21'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v22'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -48,6 +48,8 @@ const SHELL = [
   'js/localdata.js',
   // V7 mission 2 : gestes et transitions « façon iPhone », Réglages > Appli
   'css/gestures.css', 'js/ui/motion.js', 'js/ui/transitions.js', 'js/ui/gestures.js', 'js/ui/launch.js', 'js/ui/swipe.js', 'js/views/install.js',
+  // V7 mission 4 : « Ce soir », listes partagées aux amis, alertes de plateforme, badges à niveaux, hors ligne
+  'css/soir.css', 'js/alerts.js', 'js/ui/offline.js', 'js/reco/tonight.js', 'js/views/tonight.js',
   'icons/icon-192.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer
