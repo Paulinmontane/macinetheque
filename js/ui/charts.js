@@ -137,3 +137,59 @@ export function rankList({ data, caption, unit = (n) => String(n) }) {
         h('span', { class: 'rank__value' }, formatNumber(d.value)),
         h('span', { class: 'rank__note' }, d.note || '')))));
 }
+
+// ---------------------------------------------------------------------------
+//  V7 mission 3 : calendrier « un carré par jour » et radar (en gris, via les variables du thème)
+// ---------------------------------------------------------------------------
+const MONTH_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const dayName = (date) => { const [y, m, d] = date.split('-').map(Number); return `${d} ${MONTH_LONG[m - 1]} ${y}`; };
+
+/**
+ * Calendrier : une colonne par semaine, un carré par jour, de plus en plus clair quand on regarde plus.
+ *   calendar : résultat de calendarHeatmap (js/stats/core.js)
+ * Il défile à l'horizontale (on arrive sur la semaine d'aujourd'hui). Toucher un carré affiche son jour et le temps vu.
+ */
+export function heatmapChart({ calendar, caption, format }) {
+  const cell = 12; const gap = 3; const top = 16;
+  const width = calendar.weeks.length * (cell + gap);
+  const height = top + 7 * (cell + gap);
+  const root = svg('svg', { class: 'heat__svg', width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': caption });
+  for (const m of calendar.months) root.append(svg('text', { class: 'heat__month', x: m.week * (cell + gap), y: 10 }, m.label));
+  calendar.weeks.forEach((week, w) => week.days.forEach((day, d) => {
+    if (day.future) return;
+    root.append(svg('rect', { class: `heat__cell heat__l${day.level}`, x: w * (cell + gap), y: top + d * (cell + gap), width: cell, height: cell, rx: 3, 'data-date': day.date, 'data-minutes': day.minutes }));
+  }));
+  const tip = h('p', { class: 'heat__tip', 'aria-live': 'polite' }, 'Touche un carré pour voir le jour.');
+  root.addEventListener('pointerdown', (event) => {
+    const rect = event.target.closest('.heat__cell');
+    if (!rect) return;
+    const minutes = Number(rect.dataset.minutes);
+    root.querySelectorAll('.heat__cell.is-picked').forEach((el) => el.classList.remove('is-picked'));
+    rect.classList.add('is-picked');
+    tip.textContent = `${dayName(rect.dataset.date)} : ${minutes ? format(minutes) : 'rien de vu'}`;
+  });
+  const scroller = h('div', { class: 'heat__scroll', tabindex: '0', role: 'group', 'aria-label': `${caption} (défile à l’horizontale)` }, root);
+  // on arrive sur les semaines les plus récentes
+  requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
+  return h('div', { class: 'heat' }, scroller, tip);
+}
+
+/**
+ * Radar : une branche par entrée (6 à 8 de préférence), la forme grise montre où sont tes goûts.
+ *   data : [{ label, value }]
+ */
+export function radarChart({ data, caption }) {
+  const size = 280; const c = size / 2; const radius = size / 2 - 46;
+  const n = data.length;
+  const max = Math.max(...data.map((d) => d.value), 1);
+  const point = (i, k) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / n; return [c + Math.cos(a) * radius * k, c + Math.sin(a) * radius * k]; };
+  const root = svg('svg', { class: 'radar__svg', viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': `${caption} : ${data.map((d) => `${d.label} ${d.value}`).join(', ')}` });
+  for (const k of [1 / 3, 2 / 3, 1]) root.append(svg('polygon', { class: 'radar__ring', points: data.map((_, i) => point(i, k).join(',')).join(' ') }));
+  data.forEach((_, i) => { const [x, y] = point(i, 1); root.append(svg('line', { class: 'radar__axis', x1: c, y1: c, x2: x, y2: y })); });
+  root.append(svg('polygon', { class: 'radar__shape', points: data.map((d, i) => point(i, d.value / max).join(',')).join(' ') }));
+  data.forEach((d, i) => {
+    const [x, y] = point(i, 1.22);
+    root.append(svg('text', { class: 'radar__label', x, y: y + 3, 'text-anchor': x < c - 4 ? 'end' : x > c + 4 ? 'start' : 'middle' }, d.label.length > 16 ? `${d.label.slice(0, 15)}…` : d.label));
+  });
+  return h('div', { class: 'radar' }, root);
+}
