@@ -45,8 +45,9 @@ html, body { overscroll-behavior-y: none; }
 #app { overflow-x: clip; }
 /* page affichée « soulevée » au-dessus de l'ancienne le temps d'une animation */
 .view.is-lifted { position: relative; z-index: 12; background: var(--bg); will-change: transform; }
-/* fond prolongé sous une page courte (sans changer la hauteur de la page) */
-.view.is-lifted::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 100lvh; background: var(--bg); pointer-events: none; }
+/* fond prolongé sous une page courte, jusqu'en bas de l'écran seulement (hauteur calculée par lift() :
+   le document ne devient pas plus long, on ne peut donc pas y défiler pendant l'animation) */
+.view.is-lifted::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: var(--mc-fill, 0px); background: var(--bg); pointer-events: none; }
 .view.is-edge { box-shadow: -10px 0 28px var(--shadow-color); }
 .view.is-pulled { border-radius: 22px; overflow: clip; }
 .view.is-pulled::after { display: none; }

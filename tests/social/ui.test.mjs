@@ -23,7 +23,8 @@ const shots = process.env.SHOTS_DIR || '/tmp/macinetheque-shots'; fs.mkdirSync(s
 const pc = await open(b);
 await login(pc, C);
 await pc.goto(`${SITE}#/amis`);
-await pc.fill('input[aria-label="Pseudo de ton ami"]', 'jorys_');
+// (début du pseudo seulement ; assez long pour ne pas tomber sur les comptes des passages précédents : 10 propositions au plus)
+await pc.fill('input[aria-label="Pseudo de ton ami"]', A.pseudo.slice(0, -1));
 await pc.waitForSelector('.pseudo__row', { timeout: 8000 });
 const sugg = await pc.locator('.pseudo__list').innerText();
 check('suggestions de pseudos pendant la frappe', sugg.includes(A.pseudo), sugg);
@@ -64,21 +65,26 @@ check('« Choisir moi-même » : notes + commentaires seulement', aShares?.notes
 
 // ---- B ouvre le profil d'A : notes visibles, séries en cours non
 await pb.goto(`${SITE}#/profil/${A.id}`);
-await pb.waitForSelector('.profile__head', { timeout: 8000 });
+await pb.waitForSelector('#view .profile__head', { timeout: 8000 });
 let txt = await pb.locator('#view').innerText();
 check('profil d’ami : dernières notes visibles', txt.includes('Dernières notes') && txt.includes('Dune'));
 check('profil d’ami : séries en cours masquées (non partagées)', !txt.includes('En cours'));
 check('profil d’ami : rappel de ce qu’il voit de moi', /voit de toi/.test(txt));
 await pb.evaluate(() => window.scrollTo(0, 300));
+// (le clic fait d'abord apparaître la carte à l'écran, ce qui peut faire défiler : la position à retrouver
+//  est celle du moment où l'on quitte le profil, notée juste avant le clic)
+const dune = pb.locator('#view .profile__section .card__link', { hasText: 'Dune' }).first();
+await dune.scrollIntoViewIfNeeded();
+await pb.waitForTimeout(300);
 const y0 = await pb.evaluate(() => window.scrollY);
-await pb.locator('.profile__section .card__link', { hasText: 'Dune' }).first().click();
-await pb.waitForSelector('.friendwork__compare', { timeout: 8000 });
+await dune.click();
+await pb.waitForSelector('#view .friendwork__compare', { timeout: 8000 });
 txt = await pb.locator('#view').innerText();
 check('vue détaillée : note de l’ami et son commentaire', txt.includes('5/5') && txt.includes('Chef-d’œuvre'));
 check('vue détaillée : ma colonne « Pas encore vu » + boutons', txt.includes('Pas encore vu') && txt.includes('Ajouter à ma liste à voir') && /noter/.test(txt));
 await pb.screenshot({ path: `${shots}/oeuvre-ami-iphone.png`, fullPage: true });
-await pb.locator('.back').click();
-await pb.waitForSelector('.profile__head', { timeout: 8000 });
+await pb.locator('#view .back').click();
+await pb.waitForSelector('#view .profile__head', { timeout: 8000 });
 await pb.waitForTimeout(300);
 const y1 = await pb.evaluate(() => window.scrollY);
 check('retour : même position sur le profil', Math.abs(y1 - y0) < 40, `${y0} → ${y1}`);
@@ -90,32 +96,32 @@ check('adresse directe : épisodes notés visibles (notes partagées), épisode 
 
 // ---- A ouvre son profil (V7 : onglet Profil de « Moi ») : ce que ses amis voient + badge ; séries en cours dans l'aperçu
 await pa.goto(`${SITE}#/profil`);
-await pa.waitForSelector('.me--home', { timeout: 8000 });
-check('mon profil : badge Privé / Partagé visible', (await pa.locator('[data-testid=privacy-badge]').count()) === 1);
+await pa.waitForSelector('#view .me--home', { timeout: 8000 });
+check('mon profil : badge Privé / Partagé visible', (await pa.locator('#view [data-testid=privacy-badge]').count()) === 1);
 await pa.goto(`${SITE}#/profil/partage`); // V7 : rangé comme sur l'iPhone, une page par réglage
 await pa.waitForSelector('#profil-partage', { timeout: 8000 });
 txt = await pa.locator('#view').innerText();
 check('mon profil : partie « Ce que tes amis voient »', txt.includes('Ce que tes amis voient'));
 await pa.goto(`${SITE}#/profil?apercu=tous`);
-await pa.waitForSelector('.profile__preview', { timeout: 8000 });
+await pa.waitForSelector('#view .profile__preview', { timeout: 8000 });
 await pa.goto(`${SITE}#/profil/${A.id}`);
-await pa.waitForSelector('.me--home', { timeout: 8000 });
-check('mon propre profil par son adresse → onglet Profil', (await pa.locator('.subnav--two [aria-current="page"]').textContent()) === 'Profil');
+await pa.waitForSelector('#view .me--home', { timeout: 8000 });
+check('mon propre profil par son adresse → onglet Profil', (await pa.locator('#view .subnav--two [aria-current="page"]').textContent()) === 'Profil');
 // ---- page Confidentialité : « Tout partager », puis aperçu comme un ami
 await pa.goto(`${SITE}#/confidentialite`);
-await pa.waitForSelector('.privacy__preset');
-check('9 interrupteurs', (await pa.locator('.privacy__list .privacy__row').count()) === 9);
+await pa.waitForSelector('#view .privacy__preset');
+check('9 interrupteurs', (await pa.locator('#view .privacy__list .privacy__row').count()) === 9);
 await pa.getByRole('button', { name: 'Recommandé', exact: true }).click();
 await pa.waitForTimeout(500);
 const prof = (await rest(A, `profiles?user_id=eq.${A.id}`)).data[0];
 check('« Recommandé » = notes + derniers visionnages', prof.share_notes && prof.share_recent && !prof.share_stats && !prof.share_comments);
 await pa.goto(`${SITE}#/profil/ami-par-ami`); // V7 : « Ami par ami » a sa propre page
-await pa.waitForSelector('.privacy__friends');
-check('exception de Romain affichée', (await pa.locator('.privacy__friends').innerText()).includes('Exception'));
+await pa.waitForSelector('#view .privacy__friends');
+check('exception de Romain affichée', (await pa.locator('#view .privacy__friends').innerText()).includes('Exception'));
 await pa.goto(`${SITE}#/confidentialite`);
-await pa.waitForSelector('[data-testid=preview]');
-await pa.click('[data-testid=preview]');
-await pa.waitForSelector('.profile__preview');
+await pa.waitForSelector('#view [data-testid=preview]');
+await pa.click('#view [data-testid=preview]');
+await pa.waitForSelector('#view .profile__preview');
 txt = await pa.locator('#view').innerText();
 check('aperçu « comme un ami » fidèle (Terminés visible, pas les stats)', txt.includes('Terminés') && !txt.includes('Chiffres clés'), txt.slice(0, 600));
 await pa.screenshot({ path: `${shots}/apercu-ordi.png`, fullPage: true });
@@ -124,16 +130,16 @@ await pa.screenshot({ path: `${shots}/apercu-ordi.png`, fullPage: true });
 await rest(A, `friend_shares?owner=eq.${A.id}&friend=eq.${B.id}`, { method: 'PATCH', body: { shares: { notes: true, comments: true, activity: true } } });
 await rest(A, 'activity', { method: 'POST', body: { user_id: A.id, kind: 'finished', source: 'tvmaze', source_id: '17861', type: 'serie', title: 'Dark' } });
 await pb.goto(`${SITE}#/amis`);
-await pb.waitForSelector('.feed__row', { timeout: 8000 });
-check('fil : « a terminé Dark »', (await pb.locator('.feed').innerText()).includes('a terminé Dark'));
-await pb.locator('.feed__react').first().click();
+await pb.waitForSelector('#view .feed__row', { timeout: 8000 });
+check('fil : « a terminé Dark »', (await pb.locator('#view .feed').innerText()).includes('a terminé Dark'));
+await pb.locator('#view .feed__react').first().click();
 await pb.waitForTimeout(500);
 check('réaction enregistrée', (await rest(B, 'activity_reactions')).data.length === 1);
-await pb.locator('.feed__toggle').first().click();
+await pb.locator('#view .feed__toggle').first().click();
 await pb.fill('.feed__thread input', 'Trop bien la fin !');
-await pb.locator('.feed__thread button[type=submit]').click();
+await pb.locator('#view .feed__thread button[type=submit]').click();
 await pb.waitForTimeout(800);
-check('commentaire publié et affiché', (await pb.locator('.feed__comments').innerText()).includes('Trop bien la fin'));
+check('commentaire publié et affiché', (await pb.locator('#view .feed__comments').innerText()).includes('Trop bien la fin'));
 await pb.screenshot({ path: `${shots}/fil-iphone.png`, fullPage: true });
 
 // ---- mode clair + iPhone : pages principales sans erreur ni « null »

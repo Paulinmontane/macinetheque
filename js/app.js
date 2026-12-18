@@ -160,10 +160,11 @@ function route({ keepScroll = false } = {}) {
   const y = window.scrollY;
   if (shownHash !== null) scrollMemory.set(shownHash, y);
   shownHash = null;
-  // V7 : la page affichée est mise de côté (calque) pour la transition vers la nouvelle (js/ui/transitions.js)
-  const plan = transitions ? transitions.beforeRoute(shownNow, { redraw: keepScroll }) : null;
+  // la page quittée range d'abord ses affaires (le profil d'un ami y note sa position de défilement)…
   leaveView?.();
   leaveView = null;
+  // … puis, V7 : elle est mise de côté (calque) pour la transition vers la nouvelle (js/ui/transitions.js)
+  const plan = transitions ? transitions.beforeRoute(shownNow, { redraw: keepScroll }) : null;
   pageChanged(); // la nouvelle page dira elle-même comment elle s'actualise
 
   const hash = location.hash.startsWith('#/') ? location.hash.slice(2) : '';
@@ -179,6 +180,12 @@ function route({ keepScroll = false } = {}) {
   const settingsSection = page === 'compte' ? 'compte' : page === 'reglages' ? (parts[1] || new URLSearchParams(query).get('section')) : null;
   const profileSection = page === 'confidentialite' ? 'partage' : myProfile && PROFILE_PAGES.includes(parts[1]) ? parts[1] : null;
   const navKey = myProfile ? 'mon-profil' : page;
+  // V7 : l'onglet touché s'allume tout de suite (comme sur l'iPhone), sans attendre que sa page soit chargée
+  for (const node of document.querySelectorAll('.nav__link')) {
+    const active = node.dataset.match.split(' ').includes(navKey);
+    node.classList.toggle('is-active', active);
+    if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
+  }
 
   // page d'un groupe (Pour toi, Statistiques, Moi) : sous-onglets + zone de la page
   let root = view;
@@ -232,11 +239,6 @@ function route({ keepScroll = false } = {}) {
   const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
   const here = location.hash;
   const finish = () => {
-    for (const node of document.querySelectorAll('.nav__link')) {
-      const active = node.dataset.match.split(' ').includes(navKey);
-      node.classList.toggle('is-active', active);
-      if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
-    }
     window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
     shownHash = here;
     transitions?.afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer

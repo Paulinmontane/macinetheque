@@ -95,6 +95,27 @@ function capture() {
 const blankLayer = () => { const layer = h('div', { class: 'ghost ghost--blank', 'aria-hidden': 'true', inert: true }); document.body.append(layer); return layer; };
 const makeDim = (z, opacity = 0) => { const dim = h('div', { class: 'page-dim', 'aria-hidden': 'true' }); dim.style.zIndex = z; dim.style.opacity = opacity; document.body.append(dim); return dim; };
 
+// Page d'un calque rangé : gardée HORS du document tant qu'aucun doigt ne s'approche (sinon le document
+// contiendrait deux fois certains éléments : recherches dans la page, lecteurs d'écran, tests). Elle revient
+// dans son calque, invisible, dès qu'un doigt touche le bord gauche ou une fiche tout en haut (« is-warm »).
+const stowed = new WeakMap(); // calque rangé → sa page
+function stow(layer) {
+  const page = layer?.firstChild;
+  if (!page || !layer.classList.contains('is-parked')) return;
+  stowed.set(layer, page);
+  page.remove();
+}
+function unstow(layer) {
+  const page = layer && stowed.get(layer);
+  if (!page) return;
+  stowed.delete(layer);
+  if (!layer.firstChild) layer.append(page);
+}
+/** Prépare (invisible) la page d'avant, avant même que le doigt bouge. */
+function warmLayer(layer) { if (layer) { unstow(layer); layer.classList.add('is-warm'); } }
+/** Geste abandonné avant de commencer : la page d'avant ressort du document. */
+function coolLayer(layer) { if (layer) { layer.classList.remove('is-warm'); stow(layer); } }
+
 /** Range un calque (caché) : la page qu'on retrouvera en revenant de l'entrée `idx`. */
 function park(idx, layer) {
   if (!layer?.isConnected) return;
@@ -109,6 +130,7 @@ function park(idx, layer) {
   for (const key of [...under.keys()]) {
     if (key > idx || key <= idx - MAX_UNDER) { under.get(key)?.remove(); under.delete(key); }
   }
+  stow(layer);
 }
 /** Oublie les calques des pages au-dessus de `idx` (on est revenu en arrière, ou parti ailleurs). */
 function forgetAbove(idx, { including = false } = {}) {
@@ -123,11 +145,25 @@ const hide = (node) => { if (node) { node.style.visibility = 'hidden'; node.data
 const unhide = (node) => { if (node) { node.style.visibility = ''; delete node.dataset.mcHidden; } };
 
 /** Soulève la zone des pages au-dessus des calques (fond opaque, ombre) le temps d'une animation. */
+let fillWatch = null; // surveille la hauteur de la page soulevée (contenu arrivé pendant l'animation)
 function lift(extra = '') {
+  // sous une page courte, son fond est prolongé jusqu'en bas de l'écran, et pas plus loin : le document ne
+  // s'allonge jamais pendant l'animation (sinon on pourrait y défiler, et la page sauterait à la fin).
+  // Si la page grandit entre-temps (contenu chargé), le fond prolongé raccourcit d'autant.
+  const room = window.innerHeight - view.getBoundingClientRect().bottom; // place libre sous la page, à l'écran
+  const height0 = view.offsetHeight;
+  const fill = () => view.style.setProperty('--mc-fill', `${Math.max(0, Math.floor(room - (view.offsetHeight - height0)))}px`);
+  fill();
+  fillWatch?.disconnect();
+  fillWatch = null;
+  if (room > 0 && typeof ResizeObserver === 'function') { fillWatch = new ResizeObserver(fill); fillWatch.observe(view); }
   view.classList.add('is-lifted', ...extra.split(' ').filter(Boolean));
 }
 function unlift() {
   release(view);
+  fillWatch?.disconnect();
+  fillWatch = null;
+  view.style.removeProperty('--mc-fill');
   view.classList.remove('is-lifted', 'is-morphing', 'is-edge', 'is-pulled');
   view.style.transform = '';
   view.style.opacity = '';
@@ -432,7 +468,7 @@ function onEdgeDown(event) {
   if (event.pointerType !== 'touch' || !event.isPrimary || edge || event.clientX > EDGE) return;
   if (!edgeAllowed() || event.target.closest?.('.topbar, .nav--bottom, input, textarea, select, [data-no-swipe]')) return;
   const layer = under.get(currentIdx) || null;
-  layer?.classList.add('is-warm'); // la page d'avant se prépare (invisible) avant même que le doigt bouge
+  warmLayer(layer); // la page d'avant se prépare (invisible) avant même que le doigt bouge
   edge = { id: event.pointerId, x0: event.clientX, y0: event.clientY, x: 0, active: false, moves: tracker(), layer };
   edge.moves.add(event.clientX, event.clientY);
 }
@@ -452,7 +488,7 @@ function onEdgeMove(event) {
 }
 
 function cancelEdgeEarly() {
-  edge?.layer?.classList.remove('is-warm');
+  coolLayer(edge?.layer);
   edge = null;
 }
 
@@ -460,6 +496,7 @@ function startEdge(event) {
   edge.active = true;
   try { event.target.setPointerCapture?.(event.pointerId); } catch { /* rien */ }
   const layer = edge.layer || blankLayer();
+  unstow(layer);
   layer.classList.remove('is-parked', 'is-warm');
   layer.style.zIndex = 10;
   edge.layer = layer;
@@ -482,7 +519,7 @@ function onEdgeUp(event) {
   if (!edge || event.pointerId !== edge.id) return;
   const g = edge;
   edge = null;
-  if (!g.active) { g.layer?.classList.remove('is-warm'); return; }
+  if (!g.active) { coolLayer(g.layer); return; }
   cancelAnimationFrame(frame);
   frame = 0;
   paintEdgeFor(g);
@@ -538,7 +575,7 @@ function onPullStart(event) {
   pull = { x0: t.clientX, y0: t.clientY, d: 0, active: false, moves: tracker() };
   pull.moves.add(t.clientX, t.clientY);
   const layer = under.get(currentIdx);
-  layer?.classList.add('is-warm');
+  warmLayer(layer);
   pull.layer = layer || null;
 }
 
@@ -552,7 +589,7 @@ function onPullMove(event) {
     // doigt qui descend tout en haut de la fiche : pas de rebond de Safari pendant qu'on décide
     if (dy >= 2 && Math.abs(dx) < dy && event.cancelable) event.preventDefault();
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-    if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { pull.layer?.classList.remove('is-warm'); pull = null; return; }
+    if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { coolLayer(pull.layer); pull = null; return; }
     startPull();
   }
   if (event.cancelable) event.preventDefault(); // pas de rebond de Safari pendant le geste
@@ -563,6 +600,7 @@ function onPullMove(event) {
 function startPull() {
   pull.active = true;
   const layer = pull.layer || blankLayer();
+  unstow(layer);
   layer.classList.remove('is-parked', 'is-warm');
   layer.style.zIndex = 10;
   pull.layer = layer;
@@ -589,7 +627,7 @@ function onPullEnd(event) {
   if (!pull) return;
   const g = pull;
   pull = null;
-  if (!g.active) { g.layer?.classList.remove('is-warm'); return; }
+  if (!g.active) { coolLayer(g.layer); return; }
   cancelAnimationFrame(frame);
   frame = 0;
   const v = event.type === 'touchcancel' ? 0 : g.moves.velocity().y;
