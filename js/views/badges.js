@@ -14,6 +14,7 @@ import { pageHeader } from '../ui/cards.js';
 import { logo } from '../ui/logo.js';
 import { computeBadges, earnedLevels, levelName, goalProgress } from '../badges.js';
 import { queueOverlay } from '../ui/celebrate.js';
+import { mark as bigMark } from '../ui/confirm.js';
 import { goalsCard } from './goals.js';
 import { startGoals } from '../goals.js';
 
@@ -165,9 +166,7 @@ export function showBadges(list) {
   if (!list.length) return Promise.resolve();
   closePopup(true);
   const [first, ...others] = list;
-  const mark = svg('svg', { class: 'confirm__mark', viewBox: '0 0 52 52', 'aria-hidden': 'true' },
-    svg('circle', { class: 'confirm__ring', cx: 26, cy: 26, r: 23 }),
-    svg('path', { class: 'confirm__draw', d: 'M15 27l7.5 7.5L37.5 19' }));
+  const mark = bigMark('ok'); // coche qui se dessine (carte graphique, js/ui/confirm.js)
   const node = h('div', { class: 'badge-pop', role: 'status', 'aria-live': 'assertive' },
     h('div', { class: 'badge-pop__box' },
       h('div', { class: 'confirm__logo' }, logo(22)),

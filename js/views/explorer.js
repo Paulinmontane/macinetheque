@@ -24,7 +24,7 @@ import { upNext, loadStartedShows } from './resume.js';
 import { remember, thumbnail } from '../catalog.js';
 import { poster, typeLabel, itemUrl, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showWatchAdded, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import { onPageRefresh } from '../live.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -164,7 +164,8 @@ export function renderExplorer(root) {
         : h('button', { class: 'btn btn--small', type: 'button', onClick: async (event) => {
           const button = event.currentTarget;
           button.disabled = true;
-          try { await addToWatchlist({ ...work, credits_at: null }); showWatchAdded(work, button, { onUndone: paintActions }); paintActions(); } catch { showFailed({}); paintActions(); }
+          const started = startWatchAdded(button); // coche et affiche qui file dès le toucher (après la V7)
+          try { await addToWatchlist({ ...work, credits_at: null }); showWatchAdded(work, button, { onUndone: paintActions, started }); paintActions(); } catch { started?.cancel(); showFailed({}); paintActions(); }
         } }, icon('bookmark', 16), 'À voir');
       actions.replaceChildren(rate, later);
     };

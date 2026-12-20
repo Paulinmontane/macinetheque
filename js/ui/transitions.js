@@ -311,15 +311,33 @@ function runFade(plan) {
   animate('fondu', [play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: liteMotion() ? 120 : 170, easing: EASE_OUT })], () => layer.remove());
 }
 
-/** Affiche « volante » : une copie de l'image, posée au-dessus de tout le temps du trajet. */
-function flyer(rect, src, radius) {
-  const img = h('img', { src, alt: '', decoding: 'sync' });
-  const clip = h('div', { class: 'flyer__clip' }, img);
+/**
+ * Affiche « volante » : une copie de l'image, posée au-dessus de tout le temps du trajet.
+ * Ses coins passent de `radius` (départ) à `endRadius` (arrivée). Après la V7 : plus d'animation de
+ * border-radius (jamais confiée à la carte graphique : elle redessinait l'image à chaque image sur le
+ * processeur principal). À la place, deux copies superposées : dessous la plus arrondie, toujours visible ;
+ * dessus la moins arrondie, qui apparaît ou s'efface en fondu (corners()), joué par la carte graphique.
+ */
+function flyer(rect, src, radius, endRadius = radius) {
+  const copy = () => h('img', { src, alt: '', decoding: 'sync' });
+  const clip = h('div', { class: 'flyer__clip' }, copy());
   const node = h('div', { class: 'flyer', 'aria-hidden': 'true' }, clip);
   node.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
-  clip.style.borderRadius = `${radius}px`;
+  clip.style.borderRadius = `${Math.max(radius, endRadius)}px`;
+  if (Math.abs(radius - endRadius) >= 0.5) {
+    const top = h('div', { class: 'flyer__clip flyer__clip--top' }, copy());
+    top.style.borderRadius = `${Math.min(radius, endRadius)}px`;
+    node.append(top);
+    const from = radius < endRadius ? 1 : 0; // départ moins arrondi : la copie du dessus est visible au départ
+    node.corners = { top, from, to: 1 - from };
+  }
   document.body.append(node);
   return node;
+}
+/** Fondu des coins de l'affiche volante (voir flyer), au rythme du trajet `timing`. */
+function corners(fly, timing) {
+  const c = fly.corners;
+  return c ? play(c.top, [{ opacity: c.from }, { opacity: c.to }], timing) : Promise.resolve(null);
 }
 const radiusOf = (node) => parseFloat(getComputedStyle(node).borderTopLeftRadius) || 12;
 const loadedImg = (box) => { const img = box?.querySelector('img'); return img && img.complete && img.naturalWidth > 0 ? img : null; };
@@ -341,14 +359,13 @@ function runMorph(plan) {
   const layer = plan.ghost;
   layer.style.zIndex = 10;
   const scale = from.width / to.width;
-  const fly = flyer(to, img.currentSrc || img.src, radiusOf(target));
+  const fly = flyer(to, img.currentSrc || img.src, radiusOf(box) / scale, radiusOf(target));
   hide(box);
   lift('is-morphing');
   const s = spring({ response: 0.5, damping: 0.86 });
-  const startRadius = radiusOf(box) / scale;
   animate('agrandir', [
     play(fly, [{ transform: `translate3d(${from.left - to.left}px,${from.top - to.top}px,0) scale(${scale})` }, { transform: 'translate3d(0,0,0) scale(1)' }], s),
-    play(fly.firstChild, [{ borderRadius: `${startRadius}px` }, { borderRadius: `${radiusOf(target)}px` }], s),
+    corners(fly, s),
     play(view, [{ opacity: 0, transform: 'translate3d(0,18px,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], { duration: 300, delay: 40, easing: EASE_OUT }),
     play(layer, [{ opacity: 1 }, { opacity: 0.55 }], { duration: 300, easing: EASE_OUT }),
   ], () => { fly.remove(); unlift(); park(plan.idx, layer); });
@@ -379,7 +396,7 @@ function runMorphBack(plan) {
     return;
   }
   const scale = to.width / from.width;
-  const fly = flyer(from, img.currentSrc || img.src, radiusOf(poster));
+  const fly = flyer(from, img.currentSrc || img.src, radiusOf(poster), radiusOf(card) / scale);
   hide(poster);
   hide(card);
   layer.classList.add('ghost--above');
@@ -387,7 +404,7 @@ function runMorphBack(plan) {
   const s = spring({ response: 0.44, damping: 0.9 });
   animate('ranger', [
     play(fly, [{ transform: 'translate3d(0,0,0) scale(1)' }, { transform: `translate3d(${to.left - from.left}px,${to.top - from.top}px,0) scale(${scale})` }], s),
-    play(fly.firstChild, [{ borderRadius: `${radiusOf(poster)}px` }, { borderRadius: `${radiusOf(card) / scale}px` }], s),
+    corners(fly, s),
     play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: EASE_OUT }),
   ], () => { unhide(card); fly.remove(); layer.remove(); });
 }
@@ -657,14 +674,14 @@ function onPullEnd(event) {
   if (img && card && poster && onScreen(poster.getBoundingClientRect())) {
     const from = poster.getBoundingClientRect(); // (déjà réduite par le geste)
     const to = card.getBoundingClientRect();
-    fly = flyer(from, img.currentSrc || img.src, radiusOf(poster) * shape.scale);
+    const scale = to.width / from.width;
+    fly = flyer(from, img.currentSrc || img.src, radiusOf(poster) * shape.scale, radiusOf(card) / scale);
     hide(poster);
     hide(card);
     const s = spring({ response: 0.42, damping: 0.9 });
-    const scale = to.width / from.width;
     anims.push(
       play(fly, [{ transform: 'translate3d(0,0,0) scale(1)' }, { transform: `translate3d(${to.left - from.left}px,${to.top - from.top}px,0) scale(${scale})` }], s),
-      play(fly.firstChild, [{ borderRadius: `${radiusOf(poster) * shape.scale}px` }, { borderRadius: `${radiusOf(card) / scale}px` }], s),
+      corners(fly, s),
       play(view, [{ transform: current, opacity: 1 }, { transform: current, opacity: 0 }], { duration: 200, easing: EASE_OUT }),
     );
   } else {

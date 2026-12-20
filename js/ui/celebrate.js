@@ -31,10 +31,13 @@ const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 // ---------------------------------------------------------------------------
 let chain = Promise.resolve();
 
-/** Attend que l'écran « Note enregistrée » (js/ui/confirm.js) ait disparu. */
+/**
+ * Attend que l'écran « Note enregistrée » (js/ui/confirm.js) ait disparu, et (après la V7) que l'animation
+ * d'ajout légère soit finie (affiche qui file, « +1 ») : un badge ou une célébration n'arrive jamais par-dessus.
+ */
 async function afterConfirm() {
   await wait(120); // l'écran de confirmation s'affiche juste après l'enregistrement : on lui laisse le temps d'arriver
-  for (let i = 0; i < 60 && document.querySelector('.confirm'); i += 1) await wait(150);
+  for (let i = 0; i < 60 && document.querySelector('.confirm, .added-fly, .added-plus'); i += 1) await wait(150);
 }
 
 /**

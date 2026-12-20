@@ -13,7 +13,7 @@ import { state, findItem, isInWatchlist, addToWatchlist, removeFromWatchlist } f
 import { recall } from '../catalog.js';
 import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
 import { historyIndex } from './transitions.js';
-import { showWatchAdded } from './confirm.js';
+import { showWatchAdded, startWatchAdded } from './confirm.js';
 
 let started = false;
 export function startGestures() {
@@ -368,13 +368,15 @@ async function rate(ref, saved, known, box = null) {
 async function toggleWatch(saved, known, inList, box = null) {
   // la page affichée (À voir, collection…) se redessine sur place
   const redraw = () => { if (/^#\/(a-voir|$)/.test(location.hash || '#/')) window.dispatchEvent(new HashChangeEvent('hashchange')); };
+  let started = null;
   try {
     if (inList) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else {
+      started = startWatchAdded(box); // coche et affiche qui file dès le toucher (après la V7)
       await addToWatchlist({ ...known, credits_at: null });
-      showWatchAdded(known, box, { onUndone: redraw }); // V7 (mission 6) : coche, affiche qui file, « Annuler »
+      showWatchAdded(known, box, { onUndone: redraw, started }); // V7 (mission 6) : coche, affiche qui file, « Annuler »
     }
     redraw();
-  } catch (error) { toast(`Impossible : ${error.message}`, 'error'); }
+  } catch (error) { started?.cancel(); toast(`Impossible : ${error.message}`, 'error'); }
 }
 
 /** Menu de partage du téléphone (sinon : lien copié) pour une œuvre : { href: '#/oeuvre/…' } ; aussi utilisé par la fiche. */

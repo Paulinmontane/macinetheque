@@ -22,7 +22,8 @@ import { isAnime, isYearly, absoluteOffsets, seasonTitle } from '../anime.js';
 import * as jikan from '../api/jikan.js';
 import { datePicker } from '../ui/datepicker.js';
 import { showSaved, showFailed, levelLabel } from '../ui/confirm.js';
-import { addMode } from '../ui/added.js';
+import { addMode, startAdded } from '../ui/added.js';
+import { glide, liteMotion, EASE_OUT } from '../ui/motion.js';
 import { refinePrompt } from './ranking.js';
 import { translateToFrench, cachedTranslations, looksEnglish } from '../api/translate.js';
 import { starInput, starDisplay } from '../ui/stars.js';
@@ -49,6 +50,8 @@ export function renderItem(root, { source, id, focusRating = false }) {
   const notify = () => page.dispatchEvent(new CustomEvent('mc:rated'));
   /** Exécute `fn` à chaque changement de note, tant que ce dessin est affiché. */
   const onRated = (fn) => page.addEventListener('mc:rated', fn, { signal: drawing.signal });
+  /** Blocs de la fiche qui peuvent bouger quand une note ou la liste change (jamais un bloc et son parent : voir glide). */
+  const movable = () => page.querySelectorAll(':scope > :not(.item__top):not(#ma-note), .item__top > .item__poster, .item__info > *, #ma-note > :not(.rating), #ma-note .rating > *');
 
   // Série trouvée via Wikidata sans identifiant TVMaze : on la retrouve sur TVMaze
   // par son identifiant IMDb, puis on bascule sur sa vraie adresse
@@ -220,29 +223,41 @@ export function renderItem(root, { source, id, focusRating = false }) {
   // ------------------------------------------------------------------ liste à voir
   function watchlistButton(item) {
     const button = h('button', { class: 'btn', type: 'button' });
-    const sync = () => {
-      const saved = findItem(item.source, item.source_id);
-      const inList = isInWatchlist(saved?.id);
-      button.replaceChildren(icon(inList ? 'check' : 'plus', 18), inList ? 'Dans ma liste à voir · Retirer' : 'Ajouter à ma liste à voir');
+    // Après la V7 : le bouton garde toujours la largeur de son texte le plus long (l'autre texte, invisible,
+    // réserve la place : css « .btn__label »). Ajouter ou noter ne réorganise donc plus la rangée de boutons,
+    // et le reste de la fiche ne saute plus au milieu des animations.
+    const texts = { in: 'Dans ma liste à voir · Retirer', out: 'Ajouter à ma liste à voir' };
+    /** Dessine le bouton (dedans / pas dedans) ; rien ne change s'il montre déjà le bon état (la coche dessinée reste). */
+    const paint = (inList) => {
+      if (button.dataset.state === (inList ? 'in' : 'out')) return;
+      button.dataset.state = inList ? 'in' : 'out';
+      button.replaceChildren(icon(inList ? 'check' : 'plus', 18),
+        h('span', { class: 'btn__label', 'data-alt': inList ? texts.out : texts.in }, h('span', {}, inList ? texts.in : texts.out)));
       button.classList.toggle('btn--active', inList);
       button.setAttribute('aria-pressed', String(inList));
     };
+    const sync = () => paint(isInWatchlist(findItem(item.source, item.source_id)?.id));
     button.addEventListener('click', async () => {
       button.disabled = true;
+      let started = null;
       try {
         const saved = findItem(item.source, item.source_id);
         if (isInWatchlist(saved?.id)) { await removeFromWatchlist(saved.id); toast('Retiré de ta liste à voir'); } else {
+          // Après la V7 : le bouton passe tout de suite à « Dans ma liste », la coche s'y dessine et l'affiche
+          // file vers « Pour toi » DÈS LE TOUCHER ; le bandeau « Annuler » suit l'enregistrement.
+          paint(true);
+          started = startAdded({ from: button, poster: page.querySelector('.item__poster'), to: 'avoir' });
           await addToWatchlist(item);
           button.disabled = false;
           sync();
           // V7 (mission 6) : coche dans le bouton, affiche qui file vers « Pour toi », bandeau « Annuler »
           showSaved({
-            label: 'Ajouté à À voir', title: item.title, short: true, from: button, poster: page.querySelector('.item__poster'), to: 'avoir',
+            label: 'Ajouté à À voir', title: item.title, short: true, from: button, poster: page.querySelector('.item__poster'), to: 'avoir', started,
             onUndo: async () => { const known = findItem(item.source, item.source_id); if (known) await removeFromWatchlist(known.id); sync(); },
           });
           return;
         }
-      } catch (error) { toast(`Impossible d’enregistrer : ${error.message}`, 'error'); }
+      } catch (error) { started?.cancel(); toast(`Impossible d’enregistrer : ${error.message}`, 'error'); }
       button.disabled = false;
       sync();
     });
@@ -676,6 +691,12 @@ export function renderItem(root, { source, id, focusRating = false }) {
     let pendingDate = todayISO();
     // « Affiner mon classement » (V7, mission 6) : place de l'encadré, seulement pour l'œuvre entière
     const refineSlot = !compact && season == null && episode == null ? h('div', { class: 'refine-slot' }) : null;
+    /**
+     * Après la V7 : applique un changement de la fiche (note enregistrée, encadré qui s'ouvre, « Annuler »…)
+     * sans que rien ne saute : les étoiles restent à leur place à l'écran et les blocs déplacés glissent
+     * (glide, ui/motion.js). Seulement pour la note principale (les épisodes ne déplacent rien).
+     */
+    const steady = (change) => (refineSlot ? glide(movable(), change, { anchor: stars }) : change());
 
     /**
      * Envoie une modification. `feedback` décrit la confirmation à afficher.
@@ -688,6 +709,10 @@ export function renderItem(root, { source, id, focusRating = false }) {
       const known = findItem(item.source, item.source_id);
       const isNew = !known || !ratingsOf(known.id).length;
       const before = row ? { rating: row.rating, comment: row.comment, watched_on: row.watched_on } : null;
+      // Après la V7 : la coche (et l'affiche qui file, si l'œuvre entre) partent DÈS LE TOUCHER, sans attendre
+      // la base ; le bandeau « Annuler » suivra l'enregistrement. (Mesures : tests/fluidite/)
+      const tappedAt = performance.now();
+      const started = feedback.from ? startAdded({ from: feedback.from, ...(isNew ? { poster: page.querySelector('.item__poster'), to: 'collection' } : {}) }) : null;
       const full = {
         ...(runtime != null ? { runtime } : {}),
         ...(!row && !('watched_on' in patch) ? { watched_on: pendingDate } : {}),
@@ -698,8 +723,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       };
       try {
         const result = await saveRating(item, { season, episode }, full);
-        sync();
-        notify();
+        steady(() => { sync(); notify(); });
         const light = addMode() !== 'grand';
         // « Annuler » : remet la ligne comme avant (ou la retire), et l'œuvre dans « À voir » si la note l'en avait sortie
         const onUndo = result.offline ? null : async () => {
@@ -708,22 +732,34 @@ export function renderItem(root, { source, id, focusRating = false }) {
           if (before) await saveRating(item, { season, episode }, before);
           else if (saved) await deleteRating(saved.id, season, episode);
           pendingDate = todayISO();
-          sync();
-          notify();
-          refineSlot?.replaceChildren();
+          steady(() => { sync(); notify(); refineSlot?.replaceChildren(); });
         };
         showSaved({
           ...about, ...feedback,
           ...(isNew ? { label: 'Ajouté à ta collection', to: 'collection', poster: page.querySelector('.item__poster') } : {}),
           ...(light && result.removedFromWatchlist ? { detail: [about.detail, 'retiré de À voir'].filter(Boolean).join(' · ') } : {}),
-          onUndo,
+          onUndo, started,
         });
         if (result.removedFromWatchlist && !light) toast('Retiré de ta liste à voir.');
-        // « Affiner mon classement » : juste après une note de l'œuvre entière (fiche), si d'autres ont la même note
-        if (refineSlot && 'rating' in patch) refineSlot.replaceChildren(...[patch.rating != null ? refinePrompt(item, patch.rating) : null].filter(Boolean));
+        // « Affiner mon classement » : juste après une note de l'œuvre entière (fiche), si d'autres ont la même note.
+        // Après la V7 : l'encadré arrive une fois la coche et l'affiche passées (~0,45 s après le toucher),
+        // en glissant doucement, au lieu de pousser la page pendant les animations.
+        if (refineSlot && 'rating' in patch) {
+          const show = () => {
+            const prompt = patch.rating != null ? refinePrompt(item, patch.rating) : null;
+            if (!prompt && !refineSlot.children.length) return;
+            // la suite de la fiche glisse vers le bas pour lui faire de la place ; l'encadré apparaît en fondu
+            // un peu après, quand les blocs l'ont presque découvert (sinon les textes se croiseraient)
+            steady(() => refineSlot.replaceChildren(...[prompt].filter(Boolean)));
+            if (prompt && light && !liteMotion()) prompt.animate?.([{ opacity: 0, transform: 'translate3d(0,-6px,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], { duration: 240, delay: 110, easing: EASE_OUT, fill: 'backwards' });
+          };
+          const later = Math.max(0, 450 - (performance.now() - tappedAt));
+          if (started && later > 0 && patch.rating != null) setTimeout(show, later); else show();
+        }
         return true;
       } catch (error) {
         console.error(error);
+        started?.cancel(); // la coche dessinée au toucher est retirée : rien n'a été enregistré
         showFailed({
           message: /futur/.test(error.message) ? error.message : '',
           onRetry: () => save(patch, feedback),

@@ -14,7 +14,7 @@ import {
 } from '../reco/friends.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showWatchAdded, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import { react, reactionControl } from '../ui/reactions.js';
 import { addToListButton } from './lists.js';
 import { remember } from '../catalog.js';
@@ -108,7 +108,8 @@ export function renderFriendsLoved(root) {
     seen.addEventListener('click', () => openQuickRate(candidate, { onSaved: () => draw() }));
     later.addEventListener('click', async () => {
       later.disabled = true;
-      try { await addToWatchlist(candidate); showWatchAdded(candidate, later, { onUndone: () => draw() }); draw(); } catch { later.disabled = false; showFailed({}); }
+      const started = startWatchAdded(later); // coche et affiche qui file dès le toucher (après la V7)
+      try { await addToWatchlist(candidate); showWatchAdded(candidate, later, { onUndone: () => draw(), started }); draw(); } catch { started?.cancel(); later.disabled = false; showFailed({}); }
     });
     return node;
   }

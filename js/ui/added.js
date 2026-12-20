@@ -8,11 +8,21 @@
 //      dont l'icône fait un petit saut, avec un « +1 » qui monte ;
 //   4. un bandeau flouté en bas « Ajouté à ta collection · Annuler », qui
 //      disparaît tout seul.
-//  Chaque mouvement dure moins de 0,4 s et n'anime QUE transform et opacity
-//  (60 images par seconde, la page n'est jamais recalculée). Rien n'attend
-//  l'animation : l'ajout est déjà enregistré quand elle se joue.
+//  Chaque mouvement dure moins de 0,4 s et n'anime QUE transform et opacity.
 //  « Réduire les animations » (iPhone) ou téléphone lent : ni coche dessinée,
 //  ni affiche qui file, seulement le bandeau (simple fondu).
+//
+//  Fluidité (après la V7, retour de Paulin « c'est saccadé ») :
+//   - TOUT est joué par la carte graphique, iPhone compris (règles de Safari :
+//     voir js/ui/motion.js) : la coche se « dessine » avec une fenêtre qui
+//     glisse (deux translations opposées) au lieu d'un tracé de trait
+//     (stroke-dashoffset, jamais accéléré) ; le « +1 » n'utilise plus de
+//     courbe linear() ; la pastille de la coche s'efface vraiment (avant, elle
+//     restait figée puis disparaissait d'un coup) ;
+//   - coche et affiche qui file partent DÈS LE TOUCHER (startAdded), sans
+//     attendre la réponse de la base ; le bandeau « Annuler » arrive quand
+//     l'ajout est enregistré. Si l'enregistrement échoue, la coche est retirée
+//     (cancel) et l'écran d'échec habituel s'affiche.
 //
 //  Réglage (Réglages > Appli et animations > Après un ajout), gardé sur
 //  l'appareil : « Légère » (par défaut), « Bandeau seul » ou « Grand écran »
@@ -21,7 +31,7 @@
 // ============================================================================
 import { h, svg, icon } from '../utils.js';
 import { formatRating } from '../rating.js';
-import { liteMotion, frameMeter, spring, EASE_OUT } from './motion.js';
+import { liteMotion, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
 
 const MODE_KEY = 'macinetheque:ajout';
 export const MODES = [['leger', 'Légère'], ['bandeau', 'Bandeau seul'], ['grand', 'Grand écran']];
@@ -95,6 +105,9 @@ export function showBar({ label, title = '', rating = null, onUndo = null }) {
 // ---------------------------------------------------------------------------
 //  1. Coche qui se dessine dans le bouton, petite pulsation
 // ---------------------------------------------------------------------------
+const POP = 'cubic-bezier(0.34, 1.56, 0.64, 1)'; // petit rebond (2 étapes seulement : accepté par la carte graphique)
+const WIPE = 'cubic-bezier(0.65, 0, 0.35, 1)';
+
 /** Petite pulsation d'un élément (bouton, étoiles) : transform seulement. */
 function pulse(el) {
   if (!el?.animate) return;
@@ -103,25 +116,53 @@ function pulse(el) {
 }
 
 /**
+ * Coche « dessinée » : une fenêtre s'ouvre de gauche à droite sur la coche (la fenêtre avance, la coche recule
+ * d'autant : elle reste immobile et apparaît trait après trait). Deux translations : la carte graphique les
+ * joue seule. Sans animation possible, la coche est simplement là.
+ */
+function checkMark(size = 18) {
+  const glyph = svg('svg', { class: 'added-check__svg', viewBox: '0 0 24 24', width: size, height: size, fill: 'none', 'aria-hidden': 'true' },
+    svg('path', { d: 'M5 12.5l4.5 4.5L19 7.5', class: 'added-check__path' }));
+  const inner = h('span', { class: 'added-check__in' }, glyph);
+  const mark = h('span', { class: 'added-check', 'aria-hidden': 'true', style: { width: `${size}px`, height: `${size}px` } }, inner);
+  if (mark.animate) {
+    const timing = { duration: 300, delay: 40, easing: WIPE, fill: 'backwards' };
+    mark.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], timing);
+    inner.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], timing);
+  }
+  return mark;
+}
+
+/**
  * Coche dessinée : dans un bouton, l'icône est remplacée par une coche qui se trace
- * (le libellé est géré par la page). Sur un autre élément (étoiles), une pastille ronde
+ * (le libellé est géré par la page). Sur un autre élément (étoiles, affiche), une pastille ronde
  * avec la coche apparaît dans le coin, puis s'efface.
+ * Renvoie une fonction qui remet l'élément comme avant (enregistrement échoué).
  */
 export function drawCheck(el) {
-  if (!el?.isConnected) return;
-  const path = svg('path', { d: 'M5 12.5l4.5 4.5L19 7.5', pathLength: '1', class: 'added-check__path' });
-  const mark = svg('svg', { class: 'added-check', viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', 'aria-hidden': 'true' }, path);
+  if (!el?.isConnected) return () => {};
+  let restore;
   if (el.tagName === 'BUTTON') {
-    const old = el.querySelector('svg');
+    const old = el.querySelector(':scope > svg, :scope > .added-check');
+    const mark = checkMark(Number(old?.getAttribute?.('width')) || 18);
     if (old) old.replaceWith(mark); else el.prepend(mark);
+    restore = () => { if (mark.isConnected) { if (old) mark.replaceWith(old); else mark.remove(); } };
   } else {
-    const badge = h('span', { class: 'added-badge', 'aria-hidden': 'true' }, mark);
-    if (getComputedStyle(el).position === 'static') el.classList.add('added-host');
+    el.querySelector(':scope > .added-badge')?.remove();
+    const badge = h('span', { class: 'added-badge', 'aria-hidden': 'true' }, checkMark(16));
+    const hosted = getComputedStyle(el).position === 'static';
+    if (hosted) el.classList.add('added-host');
     el.append(badge);
-    setTimeout(() => badge.classList.add('is-leaving'), 900);
-    setTimeout(() => { badge.remove(); el.classList.remove('added-host'); }, 1200);
+    const gone = () => { badge.remove(); if (hosted && !el.querySelector(':scope > .added-badge')) el.classList.remove('added-host'); };
+    if (badge.animate) {
+      badge.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 320, easing: POP });
+      const leave = badge.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(0.6)' }], { duration: 260, delay: 900, easing: EASE_IN, fill: 'forwards' });
+      leave.finished.then(gone, gone);
+    } else setTimeout(gone, 1200);
+    restore = gone;
   }
   if (!liteMotion()) pulse(el);
+  return restore;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,27 +197,28 @@ function posterNode(el, from = null) {
   return { box, rect, img: src, same: false };
 }
 
-/** Petit saut de l'icône de l'onglet, avec un « +1 » qui monte et s'efface. */
+/** Petit saut de l'icône de l'onglet, avec un « +1 » qui monte et s'efface (carte graphique : courbes de Bézier). */
 function bumpTab(link) {
+  if (!link?.isConnected) return;
   const glyph = link.querySelector('svg') || link;
-  const { easing, duration } = spring({ response: 0.3, damping: 0.55 });
-  glyph.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3) translateY(-2px)', offset: 0.35 }, { transform: 'scale(1)' }], { duration: Math.min(380, Math.max(260, duration)), easing: 'ease-out' });
+  glyph.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.3) translateY(-2px)', offset: 0.35 }, { transform: 'scale(1)' }], { duration: 340, easing: 'ease-out' });
   const r = glyph.getBoundingClientRect();
   const plus = h('span', { class: 'added-plus', 'aria-hidden': 'true', style: { left: `${Math.round(r.right - 4)}px`, top: `${Math.round(r.top - 6)}px` } }, '+1');
   document.body.append(plus);
-  plus.animate([{ opacity: 0, transform: 'translateY(4px) scale(0.8)' }, { opacity: 1, transform: 'translateY(-6px) scale(1)', offset: 0.35 }, { opacity: 0, transform: 'translateY(-14px) scale(1)' }],
-    { duration: 620, easing }).finished.then(() => plus.remove(), () => plus.remove());
+  plus.animate([{ opacity: 0, transform: 'translateY(4px) scale(0.8)' }, { opacity: 1, transform: 'translateY(-6px) scale(1)', offset: 0.3 }, { opacity: 0, transform: 'translateY(-14px) scale(1)' }],
+    { duration: 620, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }).finished.then(() => plus.remove(), () => plus.remove());
 }
 
 /**
  * Fait filer l'affiche jusqu'à l'onglet, puis fait sauter son icône. Sans affiche visible :
- * seulement le saut de l'icône. Renvoie une promesse tenue à la fin (jamais d'erreur).
+ * seulement le saut de l'icône. Renvoie { done, cancel } : done = promesse tenue à la fin (jamais
+ * d'erreur) ; cancel() retire l'affiche en vol (enregistrement échoué), sans faire sauter l'onglet.
  */
 export function flyToTab(poster, to, origin = null) {
   const link = tabLink(to);
-  if (!link) return Promise.resolve();
+  if (!link) return { done: Promise.resolve(), cancel: () => {} };
   const from = posterNode(poster, origin);
-  if (!from) { bumpTab(link); return Promise.resolve(); }
+  if (!from) { bumpTab(link); return { done: Promise.resolve(), cancel: () => {} }; }
   const target = (link.querySelector('svg') || link).getBoundingClientRect();
   const { rect } = from;
   // calque fixe à la place de l'affiche : une copie de l'image (déjà en cache) ou de la case d'affiche
@@ -191,6 +233,7 @@ export function flyToTab(poster, to, origin = null) {
   const dy = target.top + target.height / 2 - (rect.top + rect.height / 2);
   const scale = Math.max(0.06, Math.min(0.5, 30 / rect.width)); // arrive à la taille de l'icône (~30 px)
   const meter = frameMeter('ajout');
+  let cancelled = false;
   // trajet en courbe : l'horizontale avance régulièrement, la verticale accélère (arc, comme « ajout au panier »)
   x.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${dx}px)` }], { duration: FLY_MS, easing: 'cubic-bezier(0.3, 0, 0.6, 1)', fill: 'forwards' });
   const flight = y.animate([
@@ -198,16 +241,34 @@ export function flyToTab(poster, to, origin = null) {
     { transform: `translateY(${dy * 0.25 - 24}px) scale(${(1 + scale) / 1.6})`, opacity: 1, offset: 0.35 },
     { transform: `translateY(${dy}px) scale(${scale})`, opacity: 0.35 },
   ], { duration: FLY_MS, easing: 'cubic-bezier(0.45, 0, 0.75, 0.6)', fill: 'forwards' });
-  return flight.finished.then(() => {}, () => {}).finally(() => {
+  const done = flight.finished.then(() => {}, () => {}).finally(() => {
     meter.stop();
     x.remove();
-    bumpTab(link);
+    if (!cancelled) bumpTab(link);
   });
+  return { done, cancel: () => { cancelled = true; x.remove(); } };
 }
 
 // ---------------------------------------------------------------------------
 //  Tout ensemble
 // ---------------------------------------------------------------------------
+/** Le mode choisi joue-t-il la coche et l'affiche qui file ? (« Légère », sans effets allégés) */
+const lightMode = () => addMode() === 'leger' && !liteMotion();
+
+/**
+ * Premier temps, AU TOUCHER (avant la réponse de la base) : coche + affiche qui file.
+ *   from : bouton ou étoiles touchés ; poster : affiche à faire voler ; to : 'collection' | 'avoir' | null
+ * Renvoie un « départ » à donner ensuite à playAdded / showSaved ({ started }) pour ne pas tout rejouer,
+ * avec cancel() si l'enregistrement échoue (coche retirée, affiche en vol retirée). null en mode
+ * « Bandeau seul », « Grand écran » ou effets allégés (rien n'est joué d'avance).
+ */
+export function startAdded({ from = null, poster = null, to = null } = {}) {
+  if (!lightMode()) return null;
+  const restore = from ? drawCheck(from) : () => {};
+  const fly = to ? flyToTab(poster, to, from) : null;
+  return { cancel: () => { restore(); fly?.cancel(); } };
+}
+
 /**
  * Retour d'un ajout, selon le réglage.
  *   label   : « Ajouté à ta collection », « Ajouté à À voir », « Note enregistrée »…
@@ -215,14 +276,16 @@ export function flyToTab(poster, to, origin = null) {
  *   from    : bouton ou étoiles touchés (coche) ; poster : affiche à faire voler
  *   to      : 'collection' | 'avoir' | null (pas de vol : simple modification)
  *   onUndo  : annule l'ajout (bouton « Annuler » du bandeau)
+ *   started : départ déjà joué au toucher (startAdded) : seulement le bandeau
  * Renvoie false si le mode « Grand écran » est choisi (la page affiche alors l'ancienne confirmation).
  */
-export function playAdded({ label, title = '', rating = null, from = null, poster = null, to = null, onUndo = null } = {}) {
+export function playAdded({ label, title = '', rating = null, from = null, poster = null, to = null, onUndo = null, started = null } = {}) {
   const mode = addMode();
   if (mode === 'grand') return false;
-  const light = mode === 'leger' && !liteMotion();
-  if (light && from) drawCheck(from);
-  if (light && to) flyToTab(poster, to, from);
+  if (!started && lightMode()) {
+    if (from) drawCheck(from);
+    if (to) flyToTab(poster, to, from);
+  }
   showBar({ label, title, rating, onUndo });
   return true;
 }
@@ -230,7 +293,7 @@ export function playAdded({ label, title = '', rating = null, from = null, poste
 /** Aperçu dans les Réglages : coche sur le bouton, affiche factice qui file, bandeau. */
 export function previewAdded(button, sample) {
   if (addMode() === 'grand') return false;
-  if (addMode() === 'leger' && !liteMotion()) {
+  if (lightMode()) {
     drawCheck(button);
     flyToTab(sample, 'collection');
   }

@@ -14,7 +14,7 @@ import { onPageRefresh } from '../live.js';
 import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showWatchAdded } from '../ui/confirm.js';
+import { showWatchAdded, startWatchAdded } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { friendsRatingsBlock, privacyPanel } from './friends.js';
 import { badgeFromKey } from '../badges.js';
@@ -484,7 +484,8 @@ export function renderFriendWork(root, friendId, source, id) {
     const watchBtn = h('button', { class: 'btn btn--small', type: 'button', disabled: (mineItem && isInWatchlist(mineItem.id)) || null }, ...(mineItem && isInWatchlist(mineItem.id) ? [icon('bookmark', 14), 'Dans ta liste à voir'] : ['Ajouter à ma liste à voir']));
     watchBtn.addEventListener('click', async () => {
       watchBtn.disabled = true;
-      try { await addToWatchlist(itemData); showWatchAdded(itemData, watchBtn); watchBtn.replaceChildren(icon('bookmark', 14), 'Dans ta liste à voir'); } catch (error) { toast(error.message, 'error'); watchBtn.disabled = false; }
+      const started = startWatchAdded(watchBtn); // coche et affiche qui file dès le toucher (après la V7)
+      try { await addToWatchlist(itemData); showWatchAdded(itemData, watchBtn, { started }); watchBtn.replaceChildren(icon('bookmark', 14), 'Dans ta liste à voir'); } catch (error) { started?.cancel(); toast(error.message, 'error'); watchBtn.disabled = false; }
     });
     const rateBtn = h('button', { class: 'btn btn--primary btn--small', type: 'button' }, myRating?.rating ? 'Modifier ma note' : 'Je l’ai vu → noter');
     rateBtn.addEventListener('click', () => openQuickRate(itemData, { onSaved: () => { if (alive) draw(); } }));
