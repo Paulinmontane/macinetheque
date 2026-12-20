@@ -34,9 +34,13 @@ export function poster(item, { size = 'thumb', lazy = true, defer = false } = {}
   // `loading` AVANT `src` : sinon le navigateur télécharge l'image tout de suite (même hors de l'écran)
   // defer (après la V6) : l'image n'est demandée qu'à l'appel de box.load() (voir nearLoader)
   const img = h('img', { loading: lazy ? 'lazy' : 'eager', decoding: 'async', alt: `Affiche de ${item.title}`, ...(defer ? {} : { src: url }) });
-  img.addEventListener('load', () => box.classList.add('is-loaded'));
+  // Après la V7 : une affiche déjà en cache (retour sur une page, collection redessinée) s'affiche d'un coup,
+  // sans fondu. Avant, toutes les affiches de la grille refaisaient leur fondu en même temps (60 calques
+  // d'animation créés d'un coup, pendant l'affiche qui revient à sa place) : à-coup sur iPhone.
+  let asked = performance.now();
+  img.addEventListener('load', () => { if (performance.now() - asked < 120) box.classList.add('is-instant'); box.classList.add('is-loaded'); });
   img.addEventListener('error', placeholder);
-  if (defer) box.load = () => { if (!img.getAttribute('src')) img.src = url; };
+  if (defer) box.load = () => { if (!img.getAttribute('src')) { asked = performance.now(); img.src = url; } };
   box.append(img);
   return box;
 }

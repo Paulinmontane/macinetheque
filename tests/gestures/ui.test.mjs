@@ -409,6 +409,9 @@ if (want(5) && PHONE) {
   // « À voir » : glisser vers la gauche retire
   await p.evaluate(() => { location.hash = '#/a-voir'; });
   await p.waitForSelector('#view .swipe .card', { timeout: 8000 });
+  // (petit écran : le bandeau « Pas intéressé · Annuler » d'avant, encore là 8 s, couvrirait la carte : on attend
+  //  qu'il parte, sinon le doigt touche le bandeau et rien ne glisse)
+  await p.waitForFunction(() => !document.querySelector('.undo-bar.is-visible'), null, { timeout: 12000 }).catch(() => {});
   await wait(p, 700);
   const w1 = await watchCount();
   const box = await p.evaluate(() => { const r = document.querySelector('#view .swipe .card .poster').getBoundingClientRect(); return [r.left + r.width * 0.8, r.top + r.height / 2, r.left]; });

@@ -65,12 +65,15 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   }
   check(`${tag} aucun « null / undefined / NaN » sur les pages`, (await badText(page)).length === 0, JSON.stringify(await badText(page)));
 
-  // la page d'une liste : œuvres + panneau « Liste collaborative » (amis demandés en même temps que la liste)
+  // la page d'une liste : œuvres + partage. (V7 mission 4 : l'ancien panneau « Liste collaborative » avec « Inviter »
+  // a laissé la place au bouton « Partager avec des amis », testé dans tests/mission4 ; l'ancien parcours n'est
+  // rejoué que si le panneau est encore là.)
   await page.evaluate((h) => { location.hash = h; }, `#/liste/${list.id}`);
-  await page.waitForFunction(() => /Liste collaborative/.test(document.body.innerText) && !/Chargement de tes amis/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForFunction(() => /Film de nav 000/.test(document.querySelector('#view')?.innerText || '') && /Partage/.test(document.querySelector('#view')?.innerText || '') && !/Chargement de tes amis/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   const listText = await page.locator('#view').innerText();
-  check(`${tag} page d'une liste : œuvre, partage et panneau amis chargés`, /Film de nav 000/.test(listText) && /Partage/.test(listText) && /Liste collaborative/.test(listText) && !/Chargement de tes amis/.test(listText), JSON.stringify(listText.slice(-160)));
-  if (conf.name === 'ordinateur') { // inviter un ami → il devient membre (la liste est rechargée, la liste d'amis déjà demandée sert encore)
+  const oldPanel = /Liste collaborative/.test(listText);
+  check(`${tag} page d'une liste : œuvre et partage affichés`, /Film de nav 000/.test(listText) && /Partage/.test(listText) && !/Chargement de tes amis/.test(listText), JSON.stringify(listText.slice(-160)));
+  if (conf.name === 'ordinateur' && oldPanel) { // inviter un ami → il devient membre (la liste est rechargée, la liste d'amis déjà demandée sert encore)
     check(`${tag} liste : l'ami à inviter est proposé`, await page.locator('select[aria-label="Inviter un ami"] option', { hasText: `navb_${run}` }).count() === 1);
     await page.getByRole('button', { name: 'Inviter' }).click();
     await page.waitForFunction((p) => document.querySelector('.people')?.innerText.includes(p), `navb_${run}`, { timeout: 10000 }).catch(() => {});
@@ -123,9 +126,10 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
 {
   const page = await open(b, { phone: false });
   await page.goto(`${SITE}#/l/${list.share_token}`);
-  await page.waitForFunction(() => /Ma liste de nav/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  // (V7 mission 4 : les listes ne se partagent plus par lien ; un ancien lien affiche « Lien plus valide »)
+  await page.waitForFunction(() => /Ma liste de nav|Lien plus valide/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   const text = await page.evaluate(() => document.body.innerText);
-  check('liste publique ouverte sans connexion : titre et œuvre visibles', /Ma liste de nav/.test(text) && /Film de nav 000/.test(text), JSON.stringify(text.slice(0, 120)));
+  check('ancien lien de liste ouvert sans connexion : message clair (ou liste visible)', /Lien plus valide/.test(text) || (/Ma liste de nav/.test(text) && /Film de nav 000/.test(text)), JSON.stringify(text.slice(0, 120)));
   check('liste publique : pas de formulaire de connexion par-dessus', (await page.locator('#auth-email').count()) === 0);
   check('liste publique : aucune erreur JavaScript', page.errors.length === 0, JSON.stringify(page.errors.slice(0, 3)));
   // faux jeton → message, pas de plantage

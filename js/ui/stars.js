@@ -5,6 +5,7 @@
 import { h, svg } from '../utils.js';
 import { state } from '../store.js';
 import { RATING_MIN, RATING_MAX, RATING_STEP, formatRating, ratingFromFraction, splitRating } from '../rating.js';
+import { prefersReducedMotion } from './motion.js';
 
 export const STAR_PATH = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
 
@@ -64,11 +65,13 @@ export function starInput({ value = null, onChange, label = 'Note', size = 'md',
   function choose(note) {
     current = note;
     paint(note, false);
-    // petite animation de confirmation sur l'étoile choisie
+    // petite animation de confirmation sur l'étoile choisie. Après la V7 : en Web Animations (images clés
+    // explicites, courbe de Bézier) au lieu d'une classe CSS relancée par un recalcul forcé de la page
+    // (offsetWidth) : la carte graphique la joue seule, iPhone compris. (« is-pop » reste comme repère.)
+    // « Réduire les animations » du téléphone : pas de rebond (comme l'ancienne animation CSS, coupée par la règle CSS).
     const chosen = buttons[Math.ceil(note) - 1];
-    chosen.classList.remove('is-pop');
-    void chosen.offsetWidth;
     chosen.classList.add('is-pop');
+    if (!prefersReducedMotion()) chosen.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.35)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 380, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
     onChange?.(note);
   }
 

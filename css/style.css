@@ -174,6 +174,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .btn--small { min-height: 34px; padding: 6px 12px; font-size: 0.84rem; }
 .btn--block { width: 100%; }
 .btn.is-loading { opacity: 0.7; }
+/* Texte de bouton qui change sans changer la largeur (après la V7) : l'autre texte (data-alt), invisible,
+   réserve la place. La rangée de boutons ne se réorganise plus et la page ne saute plus. */
+.btn__label { display: inline-grid; justify-items: center; }
+.btn__label > span, .btn__label::after { grid-area: 1 / 1; }
+.btn__label::after { content: attr(data-alt); visibility: hidden; }
 
 .link {
   display: inline-flex; align-items: center; gap: 6px;
@@ -300,6 +305,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 }
 .poster img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.4s var(--ease), transform 0.45s var(--ease); }
 .poster.is-loaded img { opacity: 1; }
+.poster.is-instant img { transition-property: transform; } /* déjà en cache : pas de fondu (js/ui/cards.js) */
 .poster--empty { display: grid; place-items: center; padding: 14px; text-align: center; }
 .poster__title { color: var(--faint); font-weight: 700; font-size: 0.9rem; line-height: 1.3; overflow-wrap: anywhere; }
 
@@ -383,8 +389,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .stars--input.is-preview .star.is-on { color: var(--accent-strong); }
 @media (hover: hover) { .stars--input .star:hover { transform: scale(1.18); } }
 .stars--input .star:active { transform: scale(0.92); }
-.star.is-pop { animation: pop 0.38s var(--ease); }
-@keyframes pop { 40% { transform: scale(1.35); } }
+/* (étoile choisie : petit « pop » joué en Web Animations, js/ui/stars.js) */
 
 /* ---------------------------------------------------------------- panneaux */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
@@ -596,11 +601,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 }
 .confirm.is-visible .confirm__box { transform: scale(1); }
 .confirm__logo { color: var(--logo); opacity: 0.75; margin-bottom: 4px; }
-.confirm__mark { width: 96px; height: 96px; fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 6px; }
+.confirm__mark { position: relative; display: block; width: 96px; height: 96px; fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 6px; }
+.confirm__mark svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .confirm__ring { opacity: 0.28; }
-/* la coche (ou la croix) se dessine : le trait est d'abord « rentré », puis déroulé */
-.confirm__draw { stroke-width: 3.4; stroke-dasharray: 48; stroke-dashoffset: 48; }
-.confirm.is-visible .confirm__draw { stroke-dashoffset: 0; transition: stroke-dashoffset 0.42s var(--ease) 0.14s; }
+/* la coche (ou la croix) se dessine : une fenêtre glisse sur elle de gauche à droite (js/ui/confirm.js, mark) */
+.confirm__wipe { position: absolute; inset: 0; overflow: hidden; }
+.confirm__wipe-in { display: block; width: 100%; height: 100%; }
+.confirm__draw { stroke-width: 3.4; }
 .confirm__label { color: var(--title); font-size: clamp(1.6rem, 6vw, 2.2rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; text-wrap: balance; }
 .confirm__title { color: var(--text); font-size: 1.1rem; font-weight: 600; text-wrap: balance; }
 .confirm__detail { color: var(--muted); font-size: 0.95rem; font-variant-numeric: tabular-nums; text-wrap: pretty; }
@@ -983,7 +990,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 /* Moins d'animations : la confirmation se contente d'un fondu (ni zoom, ni tracé). */
 @media (prefers-reduced-motion: reduce) {
   .confirm__box, .modal__panel { transform: none !important; }
-  .confirm__draw { stroke-dashoffset: 0 !important; }
   .confirm__star { opacity: 1 !important; transform: none !important; }
   .reco.is-entering, .reco.is-leaving { transform: none !important; }
 }

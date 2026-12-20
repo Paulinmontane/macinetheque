@@ -23,7 +23,7 @@ import {
 } from '../reco/tonight.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState } from '../ui/cards.js';
-import { showWatchAdded, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import * as watch from '../watch.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -249,12 +249,13 @@ export function renderTonight(root) {
       : h('button', { class: 'btn btn--small btn--primary tn-add', type: 'button', onClick: async (event) => {
         const button = event.currentTarget;
         button.disabled = true;
+        const started = startWatchAdded(button); // coche et affiche qui file dès le toucher (après la V7)
         try {
           await addToWatchlist({ ...work, credits_at: null });
-          showWatchAdded(work, button, { onUndone: () => draw() });
+          showWatchAdded(work, button, { onUndone: () => draw(), started });
           message = `« ${work.title} » ajouté à « À voir ».`;
           draw();
-        } catch { button.disabled = false; showFailed({}); }
+        } catch { started?.cancel(); button.disabled = false; showFailed({}); }
       } }, 'À voir');
     const no = h('button', { class: 'btn btn--small tn-no', type: 'button', onClick: () => {
       addRefusal(work);

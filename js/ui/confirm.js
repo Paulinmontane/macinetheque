@@ -12,7 +12,7 @@
 import { h, svg } from '../utils.js';
 import { logo } from './logo.js';
 import { formatRating, splitRating } from '../rating.js';
-import { playAdded } from './added.js';
+import { playAdded, startAdded } from './added.js';
 import { findItem, removeFromWatchlist } from '../store.js';
 
 const STAR_PATH = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z';
@@ -43,12 +43,25 @@ function open(node, { hold = null } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('is-visible')));
 }
 
-function mark(kind) {
-  return svg('svg', { class: `confirm__mark confirm__mark--${kind}`, viewBox: '0 0 52 52', 'aria-hidden': 'true' },
-    svg('circle', { class: 'confirm__ring', cx: 26, cy: 26, r: 23 }),
-    kind === 'ok'
-      ? svg('path', { class: 'confirm__draw', d: 'M15 27l7.5 7.5L37.5 19' })
-      : svg('path', { class: 'confirm__draw', d: 'M18 18l16 16M34 18L18 34' }));
+/**
+ * Grande coche (ou croix) dans un cercle, qui se dessine à l'apparition de l'écran. Après la V7 : le trait
+ * n'est plus « déroulé » (stroke-dashoffset, jamais confié à la carte graphique) ; une fenêtre glisse de
+ * gauche à droite sur la coche, qui recule d'autant (deux translations : la carte graphique les joue seule).
+ * Aussi utilisée par « Badge débloqué » (js/views/badges.js).
+ */
+export function mark(kind = 'ok') {
+  const ring = svg('svg', { class: 'confirm__ringsvg', viewBox: '0 0 52 52' }, svg('circle', { class: 'confirm__ring', cx: 26, cy: 26, r: 23 }));
+  const stroke = svg('svg', { class: 'confirm__strokesvg', viewBox: '0 0 52 52' },
+    svg('path', { class: 'confirm__draw', d: kind === 'error' ? 'M18 18l16 16M34 18L18 34' : 'M15 27l7.5 7.5L37.5 19' }));
+  const inner = h('span', { class: 'confirm__wipe-in' }, stroke);
+  const wipe = h('span', { class: 'confirm__wipe' }, inner);
+  if (wipe.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    // l'écran apparaît 2 images après sa création (transition CSS) : le trait part 0,14 s plus tard, comme avant
+    const timing = { duration: 420, delay: 175, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)', fill: 'backwards' };
+    wipe.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], timing);
+    inner.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], timing);
+  }
+  return h('span', { class: `confirm__mark confirm__mark--${kind}`, 'aria-hidden': 'true' }, ring, wipe);
 }
 
 /**
@@ -62,10 +75,11 @@ function mark(kind) {
  *   from   : bouton ou étoiles touchés (une coche s'y dessine)
  *   poster : affiche qui file vers l'onglet `to` ('collection' | 'avoir')
  *   onUndo : bouton « Annuler » dans le bandeau
+ *   started : coche et affiche déjà parties au toucher (startAdded, js/ui/added.js) : seulement le bandeau
  * Le grand écran ci-dessous reste au choix (Réglages > Appli et animations > Après un ajout).
  */
-export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false, from = null, poster = null, to = null, onUndo = null } = {}) {
-  if (playAdded({ label, title: [title, detail].filter(Boolean).join(' · '), rating, from, poster, to, onUndo })) return;
+export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false, from = null, poster = null, to = null, onUndo = null, started = null } = {}) {
+  if (playAdded({ label, title: [title, detail].filter(Boolean).join(' · '), rating, from, poster, to, onUndo, started })) return;
   const stars = rating
     ? h('div', { class: 'confirm__stars', role: 'img', 'aria-label': `${formatRating(rating)} sur 5` },
       [1, 2, 3, 4, 5].map((n) => {
@@ -90,15 +104,28 @@ export function showSaved({ label = 'Note enregistrée', title = '', detail = ''
   open(node, { hold: short ? HOLD_SHORT_MS : HOLD_MS });
 }
 
+/** Affiche de la carte (ou de la case) où se trouve le bouton touché. */
+const posterNear = (from) => from?.closest?.('.reco, .card, .duo__card, .tn-card, article, li')?.querySelector('.poster') || null;
+
+/**
+ * « Ajouté à À voir », premier temps (après la V7) : AU TOUCHER, avant d'attendre la base, la coche se dessine
+ * sur le bouton et l'affiche file vers l'onglet. À donner ensuite à showWatchAdded({ started }) ; en cas
+ * d'échec : started?.cancel() (la coche est retirée).
+ */
+export function startWatchAdded(from = null) {
+  return startAdded({ from, poster: posterNear(from), to: 'avoir' });
+}
+
 /**
  * « Ajouté à À voir » (V7, mission 6) : coche sur le bouton touché, affiche de la carte qui file vers
  * l'onglet « Pour toi » (où est « À voir »), bandeau « Annuler ».
  *   work : l'œuvre ajoutée ; from : bouton touché ; onUndone : redessiner la page après « Annuler »
+ *   started : coche et affiche déjà parties au toucher (startWatchAdded) : seulement le bandeau
  */
-export function showWatchAdded(work, from = null, { onUndone = null } = {}) {
-  const poster = from?.closest?.('.reco, .card, .duo__card, .tn-card, article, li')?.querySelector('.poster') || null;
+export function showWatchAdded(work, from = null, { onUndone = null, started = null } = {}) {
+  const poster = posterNear(from);
   showSaved({
-    label: 'Ajouté à À voir', title: work.title, short: true, from, poster, to: 'avoir',
+    label: 'Ajouté à À voir', title: work.title, short: true, from, poster, to: 'avoir', started,
     onUndo: async () => {
       const known = findItem(work.source, String(work.source_id));
       if (known) await removeFromWatchlist(known.id);

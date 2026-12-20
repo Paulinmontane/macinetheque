@@ -27,7 +27,7 @@ import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
-import { showWatchAdded, showFailed } from '../ui/confirm.js';
+import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
 import * as watch from '../watch.js';
@@ -369,11 +369,12 @@ export function renderForYou(root) {
     seen.addEventListener('click', () => openQuickRate(asItem(), { onSaved: () => replace(node) }));
     const addLater = async () => {
       busy(true);
+      const started = startWatchAdded(later); // coche et affiche qui file dès le toucher (après la V7)
       try {
         await addToWatchlist(asItem());
-        showWatchAdded(candidate, later);
+        showWatchAdded(candidate, later, { started });
         replace(node);
-      } catch (error) { busy(false); showFailed({ onRetry: addLater }); }
+      } catch (error) { started?.cancel(); busy(false); showFailed({ onRetry: addLater }); }
     };
     // réaction (pas intéressé, pas mon genre, plus comme ça, vu sans noter) : 8 secondes pour annuler
     const dismiss = async (picked) => {

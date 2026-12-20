@@ -53,7 +53,6 @@
 .badge-pop__box { display: grid; justify-items: center; gap: 10px; max-width: 440px; text-align: center; transform: scale(0.94); transition: transform 0.25s var(--ease); }
 .badge-pop.is-visible .badge-pop__box { transform: scale(1); }
 .badge-pop .confirm__mark { width: 72px; height: 72px; }
-.badge-pop.is-visible .confirm__draw { stroke-dashoffset: 0; transition: stroke-dashoffset 0.42s var(--ease) 0.14s; }
 .badge-pop__medal { margin: 4px 0; opacity: 0; transform: scale(0.5) rotate(-12deg); }
 .badge-pop__medal .medal { width: 84px; height: 84px; }
 .badge-pop__medal .medal__text { font-size: 1.6rem; }
@@ -202,11 +201,11 @@ html, body { overscroll-behavior-y: contain; }
   .badge-list { grid-template-columns: 1fr 1fr; }
 }
 
-/* Moins d'animations : simple fondu, sans zoom ni tracé. */
+/* Moins d'animations : simple fondu, sans zoom ni tracé (la coche n'est plus « tracée » en CSS depuis
+   la correction de fluidité : sans animation, elle est simplement affichée, voir mark() dans js/ui/confirm.js). */
 @media (prefers-reduced-motion: reduce) {
   .badge-pop__box { transform: none !important; }
   .badge-pop__medal { opacity: 1 !important; transform: none !important; }
-  .badge-pop .confirm__draw { stroke-dashoffset: 0 !important; }
   .pbar__fill { transition: none; }
   .pull.is-refreshing .logo__reel, .sync-bar::after { animation-duration: 3s; }
 }
