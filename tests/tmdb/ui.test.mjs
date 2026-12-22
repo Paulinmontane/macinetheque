@@ -116,9 +116,10 @@ if (want(1)) {
   check('« Dans tes thèmes préférés » : les œuvres des thèmes que j’aime (Thème … Test), dans la rangée ou en tête de liste', themed.some((t) => /^Thème .+ Test$/.test(t)) && new Set(themedAll).size >= 3, JSON.stringify({ rangée: themed, liste: listTitles.filter((t) => /^Thème/.test(t)) }));
   const sub = await p.locator('.reco-row[data-row="themes"] .reco-row__sub').innerText().catch(() => '');
   check('la rangée des thèmes dit lesquels (en français)', /Autour de/.test(sub) && !/time travel/.test(sub), sub);
-  await p.locator('.reco-tile').first().click();
+  await p.locator('.reco-tile').first().click(); // V8 : d'abord la feuille de la suggestion, puis « Voir la fiche »
+  await p.locator('.sugg__more').click({ timeout: 15000 });
   await p.waitForSelector('.item', { timeout: 15000 });
-  check('un clic sur une affiche ouvre la fiche de l’œuvre', /#\/oeuvre\//.test(p.url()) || (await p.locator('.item__title').count()) > 0, p.url());
+  check('un clic sur une affiche puis « Voir la fiche » ouvre la fiche de l’œuvre', /#\/oeuvre\//.test(p.url()) || (await p.locator('.item__title').count()) > 0, p.url());
   await p.goBack(); await p.waitForSelector('.reco');
 
   // ---- nombre de requêtes TMDB : les fiches ne sont pas redemandées
@@ -128,19 +129,19 @@ if (want(1)) {
 
   // ---- fiche : où regarder
   await p.goto(`${SITE}#/oeuvre/wikidata/${qid(101)}`);
-  await p.waitForSelector('.where', { timeout: 15000 });
-  await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
-  const where = await p.locator('.where').innerText();
-  check('fiche d’Inception : « Où regarder en France », Abonnement (Netflix) et Location (Apple TV)', /Où regarder en France/i.test(where) && (await p.locator('.where img[alt="Netflix"]').count()) === 1 && (await p.locator('.where img[alt="Apple TV"]').count()) === 1 && /abonnement/i.test(where) && /location/i.test(where), where);
-  check('fiche : « Données fournies par JustWatch » + « Vérifié le … » + lien TMDB', /Données fournies par JustWatch/.test(where) && /Vérifié le/.test(where) && (await p.locator('.where a[href^="https://www.themoviedb.org"]').count()) === 1, where);
+  await p.waitForSelector('#view .where', { timeout: 15000 });
+  await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 15000 });
+  const where = await p.locator('#view .where').innerText();
+  check('fiche d’Inception : « Où regarder en France », Abonnement (Netflix) et Location (Apple TV)', /Où regarder en France/i.test(where) && (await p.locator('#view .where img[alt="Netflix"]').count()) === 1 && (await p.locator('#view .where img[alt="Apple TV"]').count()) === 1 && /abonnement/i.test(where) && /location/i.test(where), where);
+  check('fiche : « Données fournies par JustWatch » + « Vérifié le … » + lien TMDB', /Données fournies par JustWatch/.test(where) && /Vérifié le/.test(where) && (await p.locator('#view .where a[href^="https://www.themoviedb.org"]').count()) === 1, where);
   await p.goto(`${SITE}#/oeuvre/wikidata/${qid(106)}`);
-  await p.waitForSelector('.where');
-  await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
-  check('film sans plateforme connue : « Disponibilité inconnue », rien d’inventé', /Disponibilité inconnue/.test(await p.locator('.where').innerText()) && (await p.locator('.where img').count()) === 0, await p.locator('.where').innerText());
+  await p.waitForSelector('#view .where');
+  await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 15000 });
+  check('film sans plateforme connue : « Disponibilité inconnue », rien d’inventé', /Disponibilité inconnue/.test(await p.locator('#view .where').innerText()) && (await p.locator('#view .where img').count()) === 0, await p.locator('#view .where').innerText());
   await p.goto(`${SITE}#/oeuvre/wikidata/${mine.lost.source_id}`);
-  await p.waitForSelector('.where');
-  await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
-  check('film inconnu de TMDB : « Disponibilité inconnue » aussi (jamais une fiche au hasard)', /Disponibilité inconnue/.test(await p.locator('.where').innerText()), await p.locator('.where').innerText());
+  await p.waitForSelector('#view .where');
+  await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 15000 });
+  check('film inconnu de TMDB : « Disponibilité inconnue » aussi (jamais une fiche au hasard)', /Disponibilité inconnue/.test(await p.locator('#view .where').innerText()), await p.locator('#view .where').innerText());
   check('aucun texte « null/undefined/NaN » ni erreur JavaScript', !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));
   void firstRound;
   await p.context().close();
@@ -203,9 +204,12 @@ if (want(3)) {
   await p.locator('.subs__item', { hasText: 'Netflix' }).click();
   await p.waitForFunction(() => /1 abonnement enregistré/.test(document.querySelector('.subs__grid')?.parentElement?.innerText || ''), null, { timeout: 8000 });
   check('un clic sur Netflix : abonnement enregistré dans mes réglages (prefs.providers)', JSON.stringify((await rest(u, 'user_settings?select=prefs')).data[0]?.prefs?.providers?.map((x) => x.name)) === '["Netflix"]', JSON.stringify((await rest(u, 'user_settings?select=prefs')).data));
-  const about = await p.locator('.about').innerText();
-  check('À propos : phrase obligatoire de TMDB, logo TMDB, mention de JustWatch', /This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB\./.test(about) && (await p.locator('.about__logo').count()) === 1 && /JustWatch/.test(about), about);
-  check('le logo TMDB s’affiche vraiment (image chargée)', await p.locator('.about__logo').evaluate((img) => img.complete && img.naturalWidth > 0));
+  await p.goto(`${SITE}#/reglages/apropos`); // V7 : « À propos » a sa page
+  await p.waitForSelector('#view .about__logo', { timeout: 20000 });
+  await p.waitForTimeout(600);
+  const about = await p.locator('#view .about').innerText();
+  check('À propos : phrase obligatoire de TMDB, logo TMDB, mention de JustWatch', /This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB\./.test(about) && (await p.locator('#view .about__logo').count()) === 1 && /JustWatch/.test(about), about);
+  check('le logo TMDB s’affiche vraiment (image chargée)', await p.locator('#view .about__logo').evaluate((img) => img.complete && img.naturalWidth > 0));
 
   await p.goto(`${SITE}#/a-voir`);
   await p.waitForSelector('.watch-grid .card', { timeout: 20000 });
@@ -241,9 +245,9 @@ if (want(4)) {
   check('panne TMDB : pas de rangées ni d’écran de départ cassés', (await p.locator('.reco-row').count()) === 0 && !(await badText(p)).length);
   check('panne TMDB : pause automatique, pas d’emballement (moins de 60 requêtes)', counts.total < 60, String(counts.total));
   await p.goto(`${SITE}#/oeuvre/wikidata/${qid(101)}`);
-  await p.waitForSelector('.where', { timeout: 15000 });
-  await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 20000 });
-  check('panne TMDB : fiche d’un film → « Disponibilité inconnue : TMDB ne répond pas pour le moment »', /TMDB ne répond pas pour le moment/.test(await p.locator('.where').innerText()), await p.locator('.where').innerText());
+  await p.waitForSelector('#view .where', { timeout: 15000 });
+  await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 20000 });
+  check('panne TMDB : fiche d’un film → « Disponibilité inconnue : TMDB ne répond pas pour le moment »', /TMDB ne répond pas pour le moment/.test(await p.locator('#view .where').innerText()), await p.locator('#view .where').innerText());
   check('panne TMDB : le reste de la fiche (titre, étoiles) est là', (await p.locator('.item__title, h1').count()) >= 1);
   await p.goto(`${SITE}#/reglages/abonnements`);
   await p.waitForSelector('.subs__grid', { timeout: 15000 });
@@ -269,7 +273,7 @@ if (want(5)) {
   await p.goto(`${SITE}#/oeuvre/wikidata/${qid(101)}`);
   await p.waitForSelector('.item__title, h1', { timeout: 15000 });
   await p.waitForTimeout(500);
-  check('sans clé : pas de bloc « Où regarder » sur la fiche', (await p.locator('.where').count()) === 0);
+  check('sans clé : pas de bloc « Où regarder » sur la fiche', (await p.locator('#view .where').count()) === 0);
   await p.goto(`${SITE}#/reglages`);
   await p.waitForSelector('.settings--home', { timeout: 15000 });
   const noSubs = (await p.locator('.rowlink[data-section="abonnements"]').count()) === 0;
@@ -310,9 +314,9 @@ if (want(6)) {
     check(`${label} : la première affiche de chaque rangée commence dans la marge de la page (pas collée au bord)`, await p.locator('.reco-row').evaluateAll((els) => els.every((el) => el.querySelector('.reco-tile').getBoundingClientRect().left >= 12)), JSON.stringify(await p.locator('.reco-row').evaluateAll((els) => els.map((el) => el.querySelector('.reco-tile').getBoundingClientRect().left))));
     if (label === 'iPhone clair') { await p.locator('.reco-row').first().scrollIntoViewIfNeeded(); await p.evaluate(() => window.scrollBy(0, -120)); await p.screenshot({ path: '/tmp/tmdb-pourtoi-iphone-clair.png' }); }
     await p.goto(`${SITE}#/oeuvre/wikidata/${qid(101)}`);
-    await p.waitForSelector('.where');
-    await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
-    check(`${label} : fiche et « Où regarder » sans débordement`, (await overflow(p)) <= 1 && (await p.locator('.where img').count()) >= 1, String(await overflow(p)));
+    await p.waitForSelector('#view .where');
+    await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 15000 });
+    check(`${label} : fiche et « Où regarder » sans débordement`, (await overflow(p)) <= 1 && (await p.locator('#view .where img').count()) >= 1, String(await overflow(p)));
     await p.goto(`${SITE}#/reglages/abonnements`);
     await p.waitForSelector('.subs__item');
     check(`${label} : Réglages (abonnements, À propos) sans débordement`, (await overflow(p)) <= 1, String(await overflow(p)));
@@ -345,9 +349,9 @@ if (want(7)) {
     check('sans la table item_tmdb : « Pour toi » marche, aucune erreur JavaScript', (await p.locator('.reco-bar').count()) === 1 && !p.errors.length, p.errors.join('|'));
     check('sans la table : ni rangées ni suggestions TMDB (thèmes coupés)', (await p.locator('.reco-row').count()) === 0 && !(await p.locator('.reco__title').allInnerTexts()).includes('Paprika Test'));
     await p.goto(`${SITE}#/oeuvre/wikidata/${qid(101)}`);
-    await p.waitForSelector('.where', { timeout: 15000 });
-    await p.waitForFunction(() => !document.querySelector('.where .spinner'), null, { timeout: 15000 });
-    check('sans la table : « Où regarder » marche quand même (il n’en a pas besoin)', (await p.locator('.where img[alt="Netflix"]').count()) === 1);
+    await p.waitForSelector('#view .where', { timeout: 15000 });
+    await p.waitForFunction(() => !document.querySelector('#view .where .spinner'), null, { timeout: 15000 });
+    check('sans la table : « Où regarder » marche quand même (il n’en a pas besoin)', (await p.locator('#view .where img[alt="Netflix"]').count()) === 1);
     check('aucun texte « null/undefined/NaN »', !(await badText(p)).length);
     await p.context().close();
   } finally {

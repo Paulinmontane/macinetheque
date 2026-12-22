@@ -95,6 +95,14 @@ const WATCH = {
   'movie:204': { link: 'https://www.themoviedb.org/movie/204/watch?locale=FR', flatrate: [P(119)] },
 };
 
+/** Bandes-annonces (V8) : 101 en français et en anglais ; 102 en anglais seulement ; 103 aucune ; le reste en français. */
+const video = (key, lang, extra = {}) => ({ site: 'YouTube', key, iso_639_1: lang, type: 'Trailer', official: true, published_at: '2020-01-01', ...extra });
+const VIDEOS = {
+  101: [video('enTrailer101', 'en'), video('frClip101xx', 'fr', { type: 'Clip' }), video('frTrailer101', 'fr')],
+  102: [video('enTrailer102', 'en')],
+  103: [video('clipOnly103', 'fr', { type: 'Featurette' })],
+};
+
 const CORS = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' };
 const json = (route, body, status = 200) => route.fulfill({ status, headers: CORS, contentType: 'application/json; charset=utf-8', body: JSON.stringify(body) });
 
@@ -111,16 +119,18 @@ export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } 
   const allMovies = new Map(WORLD.movies.map((m) => [m.id, m]));
   const allTv = new Map(WORLD.series.map((t) => [t.id, t]));
   // la clé est posée dans config.js (le vrai fichier reste vide)
-  if (mode !== 'absent') {
+  { // « absent » : clé vidée (le vrai config.js en contient une depuis la V6)
     await page.route(/\/js\/config\.js(\?.*)?$/, async (route) => {
       // on part du config.js que sert le serveur de test (Supabase local, captcha de test), et on y met la fausse clé
       const response = await route.fetch();
       // mode « jeton » : le long jeton « eyJ… » collé à la place de la clé (erreur facile) → TMDB doit rester éteint
-      const key = mode === 'jeton' ? 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmYXV4In0.faux-jeton-de-lecture' : KEY;
-      const text = (await response.text()).replace(/export const TMDB_API_KEY = '';/, `export const TMDB_API_KEY = '${key}';`);
+      const key = mode === 'absent' ? '' : mode === 'jeton' ? 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmYXV4In0.faux-jeton-de-lecture' : KEY;
+      const text = (await response.text()).replace(/export const TMDB_API_KEY = '[^']*';/, `export const TMDB_API_KEY = '${key}';`);
       await route.fulfill({ response, body: text });
     });
   }
+  // lecteur YouTube : jamais un vrai appel, et on compte (il ne doit être demandé qu'au toucher)
+  await page.route(/^https:\/\/www\.youtube-nocookie\.com\//, (route) => { counts.youtube = (counts.youtube || 0) + 1; return route.fulfill({ status: 200, contentType: 'text/html', body: '<!DOCTYPE html><p>lecteur</p>' }); });
   await page.route(/^https:\/\/image\.tmdb\.org\//, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
   await page.route(/^https:\/\/api\.tvmaze\.com\/(lookup\/shows|shows\/\d+)/, (route) => {
     const url = new URL(route.request().url());
@@ -160,6 +170,11 @@ export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } 
       if (!thing) return json(route, { status_code: 34, status_message: 'The resource you requested could not be found.' }, 404);
       const copy = JSON.parse(JSON.stringify(thing));
       if (m[1] === 'movie' && qids[id] && copy.external_ids.wikidata_id) copy.external_ids.wikidata_id = qids[id]; // l'identifiant Wikidata de MON œuvre
+      if (String(q.get('append_to_response') || '').split(',').includes('videos')) { // fiche « vivante » (V8)
+        copy.videos = { results: VIDEOS[id] || [video(`frTr${id}xyz`, 'fr')] };
+        copy.tagline = id === 101 || id >= 200 ? `Phrase officielle de ${copy.title || copy.name}.` : '';
+        copy.overview = `Première phrase de ${copy.title || copy.name}. Deuxième phrase ici. Troisième phrase cachée.`;
+      }
       return json(route, copy);
     }
     if ((m = path.match(/^\/find\/(.+)$/))) {

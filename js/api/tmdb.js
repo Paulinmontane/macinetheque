@@ -13,6 +13,7 @@
 import * as config from '../config.js';
 import { spellingSuggestions } from './wikidata.js';
 import { fetchJson, normalize, isAbort, countryName, remembered, typoClose } from '../utils.js';
+import { pickTrailer } from '../reco/pitch.js';
 
 const BASE = 'https://api.themoviedb.org/3';
 const RAW_KEY = typeof config.TMDB_API_KEY === 'string' ? config.TMDB_API_KEY.trim() : '';
@@ -152,6 +153,23 @@ export async function getDetails(type, id, { signal, credits = true } = {}) {
     wikidata_id: external.wikidata_id || null,
     tvdb_id: external.tvdb_id || null,
     original_language: data.original_language || null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Phrase officielle, résumé et bande-annonce (V8 mission 3) : une seule requête.
+// ---------------------------------------------------------------------------
+// TMDB ne renvoie que les vidéos dans la langue demandée : on demande aussi les langues courantes (et sans langue).
+const VIDEO_LANGUAGES = 'fr,en,ja,ko,es,it,de,zh,da,sv,no,pt,hi,th,tr,pl,ru,nl,null';
+
+export async function extras(type, id, { signal } = {}) {
+  const film = type !== 'serie';
+  const data = await call(`/${film ? 'movie' : 'tv'}/${encodeURIComponent(id)}`, { append_to_response: 'videos', include_video_language: VIDEO_LANGUAGES }, { signal });
+  return {
+    tagline: String(data.tagline || '').trim(),
+    overview: String(data.overview || '').trim(),
+    runtime: film ? (data.runtime || null) : (data.episode_run_time?.[0] || null),
+    trailer: pickTrailer(data.videos?.results, data.original_language || null),
   };
 }
 

@@ -13,7 +13,7 @@
 //  « Seulement sur mes plateformes » (mes abonnements choisis dans les Réglages).
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort } from '../utils.js';
-import { state, addToWatchlist } from '../store.js';
+import { state, addToWatchlist, findItem, isInWatchlist } from '../store.js';
 import {
   loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, tmdbActive,
 } from '../reco/engine.js';
@@ -28,6 +28,7 @@ import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { openQuickRate } from '../ui/quickrate.js';
 import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
+import { openSuggestion, plainClick } from './suggestion.js';
 import { addToListButton } from './lists.js';
 import { onPageRefresh } from '../live.js';
 import * as watch from '../watch.js';
@@ -224,9 +225,15 @@ export function renderForYou(root) {
   }
 
   function rowNode(row) {
-    const tiles = row.entries.map(({ candidate }) => {
+    const tiles = row.entries.map((entry) => {
+      const { candidate } = entry;
       remember(candidate);
-      return h('a', { class: 'reco-tile', href: itemUrl(candidate), dataset: { key: keyOf(candidate) } },
+      // V8 : toucher une affiche ouvre la feuille de la suggestion (Ctrl / Cmd + clic : la fiche, comme avant)
+      return h('a', { class: 'reco-tile', href: itemUrl(candidate), dataset: { key: keyOf(candidate) }, onClick: (event) => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        suggest(entry, { onDone: redraw });
+      } },
         poster(candidate),
         h('span', { class: 'reco-tile__title' }, candidate.title),
         h('span', { class: 'reco-tile__meta' }, [candidate.year, (candidate.genres || [])[0]].filter(Boolean).join(' · ')));
@@ -291,6 +298,18 @@ export function renderForYou(root) {
       h('p', { class: 'muted' }, `Calculé d'après tes ${state.ratings.length ? 'notes' : 'goûts'}${currentCenter() ? `, ta moyenne est de ${currentCenter()}★` : ''}.`));
   }
   const currentCenter = () => { const m = lastProfile?.mean; return m == null ? '' : m.toFixed(1).replace('.', ','); };
+
+  /** V8 : la feuille d'une suggestion (résumé qui donne envie, « Pourquoi pour toi », actions). */
+  function suggest(entry, { onDone }) {
+    const why = entry.discovery ? ['Une idée hors de ta zone de confort, très appréciée du public.'] : whyLine(entry);
+    openSuggestion(entry.candidate, {
+      why,
+      listed: isInWatchlist(findItem(entry.candidate.source, String(entry.candidate.source_id))?.id),
+      onSeen: onDone,
+      onLater: onDone,
+      onLaterUndone: redraw,
+    });
+  }
 
   /** Une suggestion : affiche, titre, raisons, résumé, actions. */
   function card(entry) {
@@ -360,6 +379,13 @@ export function renderForYou(root) {
         whereObserver.observe(node);
       }
     }
+
+    // -- V8 : toucher la carte (hors boutons) ouvre la feuille de la suggestion
+    node.addEventListener('click', (event) => {
+      if (!plainClick(event) || event.target.closest('button, input, select, label, [role="menu"], .reco__actions, .reco__explain')) return;
+      event.preventDefault();
+      suggest(entry, { onDone: () => replace(node) });
+    });
 
     // -- actions
     const busy = (value) => { [seen, later, ...node.querySelectorAll('.react button')].forEach((button) => { button.disabled = value; }); };

@@ -215,3 +215,28 @@
 /* Sous-onglets de « Pour toi » : 5 onglets sur téléphone, on fait défiler plutôt que d'écraser */
 @media (max-width: 480px) { .subnav { grid-auto-columns: max-content; } }
 .explore-note:empty { display: none; }
+
+/* ---- V8 mission 3 : bande-annonce et feuille d'une suggestion ---- */
+.item__actions .item__trailer { flex: 1 0 100%; }
+@media (min-width: 720px) { .item__actions .item__trailer { flex: 0 0 auto; } }
+.trailer__box { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--surface-2); }
+.trailer__frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.trailer__note { color: var(--muted); font-size: 0.84rem; }
+@media (min-width: 560px) { .trailer__hint { display: none; } .modal--trailer .modal__panel { max-width: 760px; } }
+.sugg__head { align-items: flex-start; justify-content: flex-start; }
+.sugg__poster { flex: 0 0 84px; border-radius: 10px; }
+.sugg__poster .poster { border-radius: 10px; }
+.sugg__id { display: grid; gap: 5px; flex: 1; min-width: 0; }
+.sugg__id .modal__title { overflow-wrap: anywhere; }
+.sugg__meta, .sugg__genres { color: var(--muted); font-size: 0.82rem; }
+.sugg__genres:empty { display: none; }
+.sugg__pitch { display: grid; gap: 8px; line-height: 1.5; }
+.sugg__tagline { color: var(--title); font-weight: 700; }
+.sugg__why { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); font-size: 0.88rem; line-height: 1.45; }
+.sugg__why .icon { flex: none; margin-top: 2px; }
+.sugg__whytitle { color: var(--title); font-weight: 700; }
+.sugg__why em { font-style: italic; font-weight: 600; }
+.sugg__acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sugg__acts .btn { flex: 1 1 auto; min-height: 44px; }
+.sugg__more { justify-self: center; align-self: center; font-size: 0.86rem; }
+.recos .reco, .tonight-page .tn-card, .reco-row .reco-tile { cursor: pointer; }
