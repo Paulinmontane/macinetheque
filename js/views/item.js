@@ -33,6 +33,8 @@ import { addToListButton } from './lists.js';
 import { friendsRatingsBlock } from './friends.js';
 import { rateHint } from './ratehint.js';
 import { whereBlock } from '../watch.js';
+import { mediaOf, cachedMedia, available as mediaAvailable } from '../media.js';
+import { openTrailer } from '../ui/trailer.js';
 import { share } from '../ui/gestures.js';
 
 export function renderItem(root, { source, id, focusRating = false }) {
@@ -172,7 +174,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
           h('h1', { class: 'item__title' }, item.title),
           facts.length ? h('p', { class: 'item__facts' }, facts.join(' · ')) : null,
           item.genres?.length ? h('ul', { class: 'chips' }, item.genres.map((g) => h('li', { class: 'chip' }, g))) : null,
-          h('div', { class: 'item__actions' }, watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : []), shareButton(item)),
+          h('div', { class: 'item__actions' }, trailerButton(item), watchlistButton(item), refreshButton(item), ...(state.v4 ? [addToListButton(item)] : []), shareButton(item)),
           whereBlock(item, { signal: drawing.signal }), // « Où regarder en France » (rien sans clé TMDB)
           h('section', { class: 'item__summary' },
             h('h2', { class: 'sr-only' }, 'Résumé'),
@@ -218,6 +220,26 @@ export function renderItem(root, { source, id, focusRating = false }) {
     return h('p', { class: 'muted' }, item.partial
       ? 'Le résumé n’a pas pu être chargé pour le moment (Wikipédia ne répond pas). Il apparaîtra à une prochaine visite.'
       : 'Aucun résumé disponible pour cette œuvre.');
+  }
+
+  // ------------------------------------------------------------------ bande-annonce (V8, TMDB)
+  /** Bouton plein, en premier : caché tant qu'aucune vidéo n'est connue (pas de vidéo = pas de bouton). */
+  function trailerButton(item) {
+    if (!mediaAvailable()) return null;
+    const button = h('button', { class: 'btn btn--primary item__trailer', type: 'button', hidden: true }, icon('play', 18), 'Bande-annonce');
+    let trailer = null;
+    button.addEventListener('click', () => { if (trailer) openTrailer(trailer, item.title); });
+    const known = cachedMedia(item);
+    if (known) { trailer = known.trailer; button.hidden = !trailer; }
+    else {
+      mediaOf(item).then((media) => {
+        trailer = media?.trailer || null;
+        if (!trailer || signal.aborted || !button.isConnected) return;
+        // le bouton arrive sans à-coup : le reste de la fiche glisse à sa nouvelle place
+        glide(page.querySelectorAll('.item__actions > :not(.item__trailer), .item__actions ~ *, :scope > :not(.item__top)'), () => { button.hidden = false; });
+      }).catch(() => {});
+    }
+    return button;
   }
 
   // ------------------------------------------------------------------ liste à voir

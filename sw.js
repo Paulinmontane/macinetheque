@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v27'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v28'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -43,7 +43,7 @@ const SHELL = [
   // V6 mission 2 : police Manrope hébergée sur le site (plus de Google Fonts)
   'css/fonts.css', 'fonts/manrope-latin.woff2', 'fonts/manrope-latin-ext.woff2',
   // V6 mission 3 : TMDB (thèmes, où regarder, écran « Choisis 5 films », abonnements, À propos)
-  'js/api/tmdb.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
+  'js/api/tmdb.js', 'js/media.js', 'js/ui/trailer.js', 'js/views/suggestion.js', 'js/reco/pitch.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
   // V6 idées bonus : Ce soir, Explorer (week-end, la suite, pépites, rattrapage), carte des goûts, soirée à deux
   'js/reco/bonus.js', 'js/views/explorer.js', 'js/views/tastemap.js', 'js/views/duo.js',
   // après la V6 : copie des données sur l'appareil (ouverture instantanée)

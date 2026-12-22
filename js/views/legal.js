@@ -93,6 +93,7 @@ function privacy() {
         'GitHub (hébergement des pages du site) : États-Unis.',
         'Cloudflare Turnstile (captcha anti-robots, à la connexion et à l’inscription) : États-Unis.',
         'Les sources de films (TMDB, Wikidata et Wikipédia, TVMaze, iTunes, Jikan, MyMemory) : ton navigateur les interroge directement quand tu cherches ou ouvres une fiche. Elles reçoivent ta recherche et ton adresse IP, comme n’importe quel site, mais rien de ton compte.',
+        'Les bandes-annonces : le lecteur YouTube (Google, États-Unis), en mode sans cookie, chargé seulement quand tu touches « Bande-annonce ». Google reçoit alors ton adresse IP et la vidéo demandée.',
         'Les notifications passent par le service de ton appareil (Apple, Google ou Mozilla).',
       ]),
       p('Les transferts hors de l’Union européenne sont encadrés par les garanties prévues par le RGPD (cadre « Data Privacy Framework » ou clauses contractuelles types de la Commission européenne).')),

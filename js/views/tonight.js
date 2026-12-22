@@ -24,6 +24,7 @@ import {
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState } from '../ui/cards.js';
 import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
+import { openSuggestion, plainClick } from './suggestion.js';
 import * as watch from '../watch.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -264,13 +265,27 @@ export function renderTonight(root) {
       draw();
     } }, 'Pas ce soir');
     const names = friends.filter((f) => session.present.has(f.id)).map((f) => f.pseudo);
-    return h('article', { class: 'tn-card', dataset: { key: pick.key } },
+    const reason = whyText(pick, { mood: moods.find((m) => m.key === session.mood), group: session.mates && group ? group : null, names });
+    const node = h('article', { class: 'tn-card', dataset: { key: pick.key } },
       h('a', { class: 'tn-card__poster', href: itemUrl(work), tabindex: '-1', 'aria-hidden': 'true' }, poster(work)),
       h('div', { class: 'tn-card__body' },
         h('h3', { class: 'tn-card__title' }, h('a', { href: itemUrl(work) }, work.title)),
         h('p', { class: 'tn-card__meta' }, meta),
-        h('p', { class: 'tn-card__why' }, whyText(pick, { mood: moods.find((m) => m.key === session.mood), group: session.mates && group ? group : null, names })),
+        h('p', { class: 'tn-card__why' }, reason),
         h('div', { class: 'tn-card__acts' }, add, no)));
+    // V8 : toucher la carte (hors boutons) ouvre la feuille de la suggestion
+    node.addEventListener('click', (event) => {
+      if (!plainClick(event) || event.target.closest('button')) return;
+      event.preventDefault();
+      openSuggestion(work, {
+        why: [reason],
+        listed,
+        onSeen: () => { entries = entries.filter((e) => keyOf(e.candidate) !== pick.key); if (surprised?.key === pick.key) surprised = null; draw(); },
+        onLater: () => { message = `« ${work.title} » ajouté à « À voir ».`; draw(); },
+        onLaterUndone: () => draw(),
+      });
+    });
+    return node;
   }
 
   function draw() {
