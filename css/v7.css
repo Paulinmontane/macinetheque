@@ -1,9 +1,9 @@
 /* ============================================================================
    MaCinéthèque — V7 mission 1 : design sobre et mobile d'abord.
    Chargée en dernier : elle affine les autres feuilles sans les réécrire.
-   - noir, blanc, gris (thème « Noir et blanc » de js/theme.js), aucune couleur
-     d'accent ; toutes les couleurs restent des variables du thème, donc les
-     anciennes apparences (choisies dans Réglages) gardent leur couleur ;
+   - noir, blanc, gris (thème « Noir et blanc » de js/theme.js) ; toutes les
+     couleurs sont des variables du thème, donc la couleur choisie dans
+     Réglages > Apparence (V8) s'applique partout ;
    - icônes fines au trait (js/utils.js) à la place des emojis ;
    - beaucoup d'air sur téléphone (iPhone d'abord), cibles tactiles ≥ 44 px ;
    - flou réservé aux barres (haut et bas) : rien de flouté dans les listes.
