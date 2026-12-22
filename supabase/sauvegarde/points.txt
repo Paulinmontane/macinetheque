@@ -1,0 +1,2 @@
+# Points de sauvegarde du site : nom, puis identifiant du commit sur main.
+avant-v8 cf0219d6a06c0b00a76972ea9de675b57b498a0f
