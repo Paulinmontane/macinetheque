@@ -11,7 +11,10 @@
 //     visible, la connexion bonne et le mode « économie de données » coupé ;
 //   - temps réel (Supabase Realtime) pour les demandes d'amis ;
 //   - « tirer pour actualiser », le bouton ⟳ et Ctrl+R / F5 forcent une
-//     actualisation complète (et installent une nouvelle version du site).
+//     actualisation complète (et installent une nouvelle version du site) ;
+//   - nouvelle version (V8) : cherchée à chaque retour sur le site (l'iPhone
+//     garde sinon l'ancienne des jours en mémoire), puis appliquée toute seule
+//     dès que ça ne dérange pas (au retour, en arrière-plan ou au changement de page).
 //  Réglage « Actualisation automatique » (activé par défaut) dans Réglages.
 // ============================================================================
 import { sb } from './supabase.js';
@@ -163,9 +166,43 @@ async function applyUpdate() {
     }
   } catch { /* pas de service worker (navigation privée…) */ }
   if (!updateReady) return false;
-  try { sessionStorage.setItem('macinetheque:mis-a-jour', JSON.stringify({ y: window.scrollY, hash: location.hash })); } catch { /* indisponible */ }
-  location.reload();
+  reloadKeepingPlace();
   return true;
+}
+
+/** Recharge la page (nouvelle version) en retenant où on en était. */
+function reloadKeepingPlace({ top = false } = {}) {
+  try { sessionStorage.setItem('macinetheque:mis-a-jour', JSON.stringify({ y: top ? 0 : window.scrollY, hash: location.hash, at: Date.now() })); } catch { /* indisponible */ }
+  location.reload();
+}
+
+const CHECK_EVERY = 60 * 1000; // au plus une recherche de nouvelle version par minute
+const APPLY_WINDOW = 20 * 1000; // « au retour » : les 20 secondes après être revenu sur le site
+let lastCheck = 0;
+let returnedAt = 0;
+let reloadedAt = 0; // dernière mise à jour appliquée (jamais deux rechargements de suite)
+
+/** Retour sur le site : on demande au navigateur s'il y a une nouvelle version. */
+function checkForUpdate() {
+  if (document.visibilityState !== 'visible') { applyIfQuiet(); return; } // en arrière-plan : recharger ne se voit pas
+  if (Date.now() - returnedAt > 1000) returnedAt = Date.now();
+  if (navigator.onLine && Date.now() - lastCheck >= CHECK_EVERY) {
+    lastCheck = Date.now();
+    navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
+  }
+  applyIfQuiet();
+}
+
+/**
+ * Applique la nouvelle version si elle est prête et que ça ne dérange pas : jamais
+ * pendant une saisie ou une fenêtre ouverte ; à l'écran, seulement juste après un
+ * retour ou en changeant de page (pas au milieu d'une lecture).
+ */
+function applyIfQuiet({ navigating = false } = {}) {
+  if (!updateReady || busy() || !navigator.onLine || Date.now() - reloadedAt < 30000) return;
+  const hidden = document.visibilityState === 'hidden';
+  if (!hidden && !navigating && Date.now() - returnedAt > APPLY_WINDOW) return;
+  reloadKeepingPlace({ top: navigating });
 }
 
 /** Après le rechargement d'une mise à jour : « Site mis à jour », à la même position. */
@@ -173,6 +210,7 @@ function afterUpdate() {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('macinetheque:mis-a-jour') || 'null'); sessionStorage.removeItem('macinetheque:mis-a-jour'); } catch { saved = null; }
   if (!saved) return;
+  reloadedAt = saved.at || Date.now();
   setTimeout(() => { if (location.hash === saved.hash) window.scrollTo(0, saved.y || 0); toast('Site mis à jour'); }, 600);
 }
 
@@ -185,8 +223,9 @@ function startRealtime() {
   channel = sb.channel('macinetheque-amis')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, (payload) => {
       const row = payload.new || {};
-      if (payload.eventType === 'INSERT' && row.addressee === me && row.status === 'pending') toast('Nouvelle demande d’ami');
-      if (payload.eventType === 'UPDATE' && row.requester === me && row.status === 'accepted') toast('Ta demande d’ami a été acceptée');
+      // (avec le centre de notifications, la bulle de la notification s'en charge)
+      if (!state.social && payload.eventType === 'INSERT' && row.addressee === me && row.status === 'pending') toast('Nouvelle demande d’ami');
+      if (!state.social && payload.eventType === 'UPDATE' && row.requester === me && row.status === 'accepted') toast('Ta demande d’ami a été acceptée');
       window.dispatchEvent(new CustomEvent('mc:friends'));
       if (/^#\/amis?(\/|$|\?)/.test(location.hash) && !busy()) rerender();
     });
@@ -234,6 +273,10 @@ export function startLive(redraw) {
   });
   // (au tout premier lancement, le service worker prend la main sans que ce soit une mise à jour)
   const hadController = !!navigator.serviceWorker?.controller;
-  navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadController) updateReady = true; });
+  navigator.serviceWorker?.addEventListener('controllerchange', () => { if (hadController) { updateReady = true; applyIfQuiet(); } });
+  document.addEventListener('visibilitychange', checkForUpdate);
+  window.addEventListener('focus', checkForUpdate);
+  window.addEventListener('pageshow', checkForUpdate);
+  window.addEventListener('hashchange', () => applyIfQuiet({ navigating: true }));
   afterUpdate();
 }

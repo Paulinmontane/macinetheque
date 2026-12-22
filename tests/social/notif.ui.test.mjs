@@ -73,7 +73,7 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   await page.waitForSelector('.nset .nset__type');
   await page.waitForSelector('.nset__device:not(:empty)');
   const section = page.locator('.nset');
-  check(`${tag} réglages : 6 types, Tout couper, heures calmes, résumé`, await page.locator('.nset__type').count() === 6 && await page.locator('.nset__alloff').count() === 1 && await page.locator('#notify-quiet-start').count() === 1 && await page.locator('#notify-hour').count() === 1);
+  check(`${tag} réglages : 9 types, Tout couper, heures calmes, résumé`, await page.locator('.nset__type').count() === 9 && await page.locator('.nset__alloff').count() === 1 && await page.locator('#notify-quiet-start').count() === 1 && await page.locator('#notify-hour').count() === 1);
   check(`${tag} réglages : aucun null/undefined affiché`, (await bad(page, '.nset')).length === 0);
   const deviceText = await page.locator('.nset__device').innerText();
   if (conf.phone) {
@@ -94,11 +94,13 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   // pas de débordement horizontal
   check(`${tag} pas de défilement horizontal`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
-  // changer le canal Amis → « Seulement dans l'appli »
+  // changer le canal Amis → « Seulement dans l'appli » (V8 : toucher le nom ouvre les détails)
   const friends = page.locator('.nset__type[data-kind=friends]');
+  await friends.locator('.nset__name').click();
   await friends.getByRole('button', { name: 'Seulement dans l’appli' }).click();
   await wait(1200);
   check(`${tag} canal « Seulement dans l’appli » enregistré`, (await prefsOf(u))?.types?.friends?.channel === 'app');
+  await page.locator('.nset__type[data-kind=recaps] .nset__name').click();
   await page.locator('.nset__type[data-kind=recaps]').getByRole('button', { name: 'Résumé du jour' }).click();
   await wait(1200);
   check(`${tag} fréquence « Résumé du jour » enregistrée`, (await prefsOf(u))?.types?.recaps?.freq === 'daily');
@@ -120,7 +122,7 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   await page.locator('.nset__alloff').click();
   await page.waitForSelector('.nexplain.is-visible', { timeout: 5000 }).catch(() => {});
   const ex = await page.locator('.nexplain').innerText().catch(() => '');
-  check(`${tag} activer une notification → écran explicatif d’abord`, conf.phone ? /écran d’accueil/.test(ex) : /Recevoir des notifications/.test(ex) && /3 par jour/.test(ex), ex);
+  check(`${tag} activer une notification → écran explicatif d’abord`, conf.phone ? /écran d’accueil/.test(ex) : /Recevoir des notifications/.test(ex) && /10 par jour/.test(ex), ex);
   if (!conf.phone) {
     await page.screenshot({ path: `${SHOTS}notif-explain-${conf.name.replace(/ /g, '-')}.png` });
     await page.getByRole('button', { name: 'Plus tard' }).click();

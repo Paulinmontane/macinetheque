@@ -1,6 +1,7 @@
-// Tests des notifications (V5) contre la pile Supabase LOCALE de test (jamais les vraies données) :
-// regroupement, heures calmes, limite de 3 par jour, doublons, types coupés, « Tout couper »,
-// canal « app », résumé quotidien, hebdomadaire, test par type, aucune notification pour ses propres actions.
+// Tests des notifications (V8) contre la pile Supabase LOCALE de test (jamais les vraies données) :
+// une raison par notification, 1 h entre deux, 10 par jour et limite par type, péremption, urgence,
+// fuseau du téléphone, heures calmes, doublons, types coupés, « Tout couper », canal « app », résumé
+// quotidien, hebdomadaire, série de jours, rappels de retour, test par type, rien pour ses propres actions.
 //
 // Lancer (pile locale démarrée, voir stack/up.sh) :
 //   KEYS_FILE=<dossier de la pile>/keys.env node tests/unit/notifications.test.mjs
@@ -46,10 +47,12 @@ async function mkUser(name) {
 // « Téléphone » : reçoit les envois, les déchiffre (RFC 8291) avec la clé privée de l'abonnement.
 const received = new Map(); // user_id → [message]
 const failing = new Map(); // user_id → code HTTP à renvoyer (500, 410…)
+const headersOf = new Map(); // user_id → en-têtes du dernier envoi
 const phone = http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const uid = req.url.slice(1);
   if (failing.has(uid)) { res.writeHead(failing.get(uid)); return res.end(); }
+  headersOf.set(uid, req.headers);
   try { (received.get(uid) || received.set(uid, []).get(uid)).push(await decrypt(uid, new Uint8Array(Buffer.concat(chunks)))); } catch (error) { console.log('déchiffrement impossible', error.message); }
   res.writeHead(201); res.end();
 }).listen(0);
@@ -66,12 +69,12 @@ globalThis.fetch = (url, init) => {
 };
 
 const keysOf = new Map(); // user_id → { pair, ua, auth }
-async function subscribe(u) {
+async function subscribe(u, tz = null) {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const ua = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const auth = crypto.getRandomValues(new Uint8Array(16));
   keysOf.set(u.id, { pair, ua, auth });
-  const r = await rest('service', 'push_subscriptions', { method: 'POST', body: { endpoint: `https://localhost:${PORT}/${u.id}`, user_id: u.id, p256dh: bytesToB64u(ua), auth: bytesToB64u(auth) } });
+  const r = await rest('service', 'push_subscriptions', { method: 'POST', body: { endpoint: `https://localhost:${PORT}/${u.id}`, user_id: u.id, p256dh: bytesToB64u(ua), auth: bytesToB64u(auth), ...(tz ? { tz } : {}) } });
   if (r.status !== 201) throw new Error(`abonnement : ${JSON.stringify(r.data)}`);
 }
 async function hkdf(salt, ikm, info, length) {
@@ -114,27 +117,40 @@ const DAY = '2026-12-03'; // jeudi
 const NEXT = '2026-12-04';
 
 // ---------------------------------------------------------------------------
-//  1. 5 événements → UN seul envoi
+//  1. Une raison par notification, au moins 1 h entre deux
 // ---------------------------------------------------------------------------
 {
-  const u = await mkUser('grp'); await subscribe(u);
-  for (let i = 1; i <= 5; i++) await notif(u, 'friends', `ami-${i}`, `Ami ${i} a noté un film`, at(DAY, 10, 0), `#/profil/x${i}`);
-  const s = await cron(at(DAY, 10, 17), [u]);
-  ok(inbox(u).length === 1, '5 nouveautés d’amis → un seul envoi', inbox(u));
-  ok(inbox(u)[0]?.title === '5 nouveautés de tes amis', 'titre « 5 nouveautés de tes amis »', inbox(u)[0]?.title);
-  ok(inbox(u)[0]?.url === '#/amis', 'l’envoi groupé ouvre l’écran Amis', inbox(u)[0]?.url);
-  ok((await rows(u, '&pushed_at=is.null')).length === 0 && (await logs(u))[0]?.items === 5, 'les 5 sont marquées envoyées, push_log = 1 envoi de 5', s);
+  const u = await mkUser('une'); await subscribe(u);
+  for (let i = 1; i <= 3; i++) await notif(u, 'friends', `ami-${i}`, `Ami ${i} a noté un film`, at(DAY, 10, 0), `#/profil/x${i}`);
+  await cron(at(DAY, 10, 17), [u]);
+  ok(inbox(u).length === 1 && inbox(u)[0].title === 'Ami 1 a noté un film' && inbox(u)[0].url === '#/profil/x1', 'une seule raison : la plus ancienne, avec son titre et son écran', inbox(u));
+  ok(headersOf.get(u.id)?.urgency === 'high' && Number(headersOf.get(u.id)?.ttl) > 3600, 'en-têtes « Urgency: high » et durée de vie', headersOf.get(u.id));
+  await cron(at(DAY, 10, 32), [u]);
+  await cron(at(DAY, 11, 2), [u]);
+  ok(inbox(u).length === 1, 'moins d’une heure après : rien', inbox(u));
+  const s = await cron(at(DAY, 11, 17), [u]);
+  ok(inbox(u).length === 2 && inbox(u)[1].title === 'Ami 2 a noté un film', 'une heure après : la suivante', s);
+  ok((await rows(u, '&pushed_at=is.null')).length === 1 && (await logs(u)).every((l) => l.items === 1 && l.kind === 'friends'), 'push_log garde le type de chaque envoi', await logs(u));
 
-  const m = await mkUser('mix'); await subscribe(m);
-  const kinds = ['friends', 'friends', 'series', 'releases', 'recaps'];
-  for (const [i, k] of kinds.entries()) await notif(m, k, `mix-${i}`, `Événement ${i}`, at(DAY, 10, 0));
-  await cron(at(DAY, 10, 17), [m]);
-  ok(inbox(m).length === 1 && inbox(m)[0].title === '5 nouveautés' && inbox(m)[0].url === '#/notifications', 'types mélangés → « 5 nouveautés », ouvre le centre de notifications', inbox(m));
+  const p = await mkUser('priorite'); await subscribe(p);
+  await notif(p, 'recaps', 'month:2026-11', 'Récap', at(DAY, 9, 0));
+  await notif(p, 'series', 'tvmaze:1:S01E02', 'Nouvel épisode · Dark', at(DAY, 9, 30), '#/oeuvre/tvmaze/1');
+  await notif(p, 'friends', 'x', 'Demande d’ami', at(DAY, 10, 0));
+  await cron(at(DAY, 10, 2), [p]);
+  ok(inbox(p)[0]?.title === 'Demande d’ami', 'les amis passent d’abord', inbox(p));
 
-  const one = await mkUser('one'); await subscribe(one);
-  await notif(one, 'series', 'tvmaze:1:S01E02', 'Nouvel épisode · Dark', at(DAY, 10, 0), '#/oeuvre/tvmaze/1');
-  await cron(at(DAY, 10, 17), [one]);
-  ok(inbox(one)[0]?.title === 'Nouvel épisode · Dark' && inbox(one)[0]?.url === '#/oeuvre/tvmaze/1', 'une seule notification : son titre et son écran (la fiche de la série)', inbox(one));
+  const q = await mkUser('urgent'); await subscribe(q);
+  await notif(q, 'friends', 'x', 'Demande', at(DAY, 10, 0));
+  await cron(at(DAY, 10, 2), [q]);
+  await notif(q, 'system', 'sante:site:rouge:1', 'Le site ne répond plus', at(DAY, 10, 10), '#/admin?onglet=sante');
+  await notif(q, 'friends', 'y', 'Autre', at(DAY, 10, 10));
+  await cron(at(DAY, 10, 17), [q]);
+  ok(inbox(q).length === 2 && inbox(q)[1].title === 'Le site ne répond plus', 'urgence (site en panne) : passe sans attendre une heure, seule', inbox(q));
+
+  const d = await mkUser('vieux'); await subscribe(d);
+  await notif(d, 'releases', 'film:Q1', 'Sortie ancienne', at('2026-11-30', 10, 0));
+  await cron(at(DAY, 10, 2), [d]);
+  ok(inbox(d).length === 0 && (await rows(d)).length === 1, 'périmée (sortie de 3 jours) : reste dans la cloche, pas envoyée', inbox(d));
 }
 
 // ---------------------------------------------------------------------------
@@ -161,22 +177,36 @@ const NEXT = '2026-12-04';
 }
 
 // ---------------------------------------------------------------------------
-//  3. Au plus 3 envois par jour ; le 3e reprend ce qui devait partir aujourd'hui
+//  3. 10 envois par jour au plus, et une limite par type
 // ---------------------------------------------------------------------------
 {
   const u = await mkUser('limite'); await subscribe(u);
-  await prefs(u, { types: { series: { freq: 'daily' } } });
-  for (const h of [9, 10, 11, 12, 13]) {
-    await notif(u, 'friends', `l${h}`, `Ami ${h}`, at(DAY, h, 0));
-    if (h === 10) await notif(u, 'series', 'tvmaze:9:S01E01', 'Nouvel épisode', at(DAY, 10, 30)); // résumé de 18 h
-    await cron(at(DAY, h, 2), [u]);
-  }
-  ok(inbox(u).length === 3 && (await logs(u)).length === 3, 'au plus 3 envois dans la journée', inbox(u).map((m) => m.title));
-  ok(inbox(u)[2]?.title === '2 nouveautés', 'le 3e envoi reprend aussi le résumé du jour (série en « regroupé du jour »)', inbox(u)[2]);
-  await cron(at(DAY, 18, 2), [u]);
-  ok(inbox(u).length === 3, 'limite atteinte : plus rien même à l’heure du résumé');
+  const add = async (kind, n) => { for (let i = 0; i < n; i++) await notif(u, kind, `${kind}-${i}`, `${kind} ${i}`, at(DAY, 7, 0)); };
+  await add('friends', 7); await add('series', 6); await add('releases', 3);
+  for (let h = 8; h <= 21; h++) await cron(at(DAY, h, 2), [u]);
+  const kinds = inbox(u).map((m) => m.title.split(' ')[0]);
+  ok(inbox(u).length === 10 && (await logs(u)).length === 10, 'au plus 10 envois dans la journée', inbox(u).length);
+  ok(kinds.filter((k) => k === 'friends').length === 5 && kinds.filter((k) => k === 'series').length === 2, 'au plus 5 « amis » par jour, puis les autres types', kinds);
   await cron(at(NEXT, 8, 2), [u]);
-  ok(inbox(u).length === 4 && inbox(u)[3].title === '2 nouveautés de tes amis', 'le lendemain matin : ce qui attendait part en un envoi', inbox(u)[3]);
+  ok(inbox(u).length === 11, 'le lendemain, ça reprend', inbox(u).length);
+}
+
+// ---------------------------------------------------------------------------
+//  3 bis. Fuseau du téléphone
+// ---------------------------------------------------------------------------
+{
+  const u = await mkUser('tokyo'); await subscribe(u, 'Asia/Tokyo'); // UTC+9, soit Paris + 8 h en décembre
+  await notif(u, 'friends', 'x', 'Demande', at(DAY, 14, 0));
+  await cron(at(DAY, 15, 2), [u]); // 23 h à Tokyo
+  ok(inbox(u).length === 0, 'fuseau du téléphone : 15 h à Paris = 23 h à Tokyo, rien');
+  await cron(at(DAY, 23, 59), [u]); // 7 h 59 à Tokyo (heures calmes), 23 h 59 à Paris
+  ok(inbox(u).length === 0, '7 h 59 à Tokyo : toujours rien');
+  await cron(at(NEXT, 0, 2), [u]); // 8 h 02 à Tokyo, minuit à Paris
+  ok(inbox(u).length === 1, '8 h à Tokyo : envoyée (alors qu’il est minuit à Paris)', inbox(u));
+  const faux = await mkUser('fuseau-faux'); await subscribe(faux, 'Nulle/Part');
+  await notif(faux, 'friends', 'x', 'Demande', at(DAY, 14, 0));
+  await cron(at(DAY, 15, 2), [faux]);
+  ok(inbox(faux).length === 1, 'fuseau inconnu : heure de Paris');
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +289,7 @@ const NEXT = '2026-12-04';
   const expected = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/reglages' };
   for (const kind of Object.keys(expected)) await call(u, { test: true, kind });
   ok(inbox(u).length === 6 && inbox(u).every((m, i) => m.url === Object.values(expected)[i]), 'test de chaque type reçu tout de suite (même à 23 h 30), chacun vers son écran', inbox(u).map((m) => m.url));
-  ok((await logs(u)).length === 0, 'les tests ne comptent pas dans la limite de 3 par jour');
+  ok((await logs(u)).length === 0, 'les tests ne comptent pas dans la limite de 10 par jour');
   await prefs(u, { types: { goals: { channel: 'app' } } });
   const t = await call(u, { test: true, kind: 'goals' });
   ok(t.inApp && inbox(u).length === 6 && (await rows(u, '&kind=eq.goals')).length === 1, 'test d’un type « Seulement dans l’appli » : arrive dans le centre, pas sur le téléphone', t);
@@ -346,8 +376,83 @@ const NEXT = '2026-12-04';
   ok(inbox(f).length === 1, '… et repart au passage suivant');
   failing.set(f.id, 410);
   await notif(f, 'friends', 'y', 'Autre', at(DAY, 11, 0));
-  await cron(at(DAY, 11, 2), [f]);
+  await cron(at(DAY, 11, 32), [f]); // plus d'une heure après le précédent
   ok((await rest('service', `push_subscriptions?user_id=eq.${f.id}`)).data.length === 0, 'abonnement expiré (410) supprimé');
+}
+
+// ---------------------------------------------------------------------------
+//  10. Soir : la série de jours va s'éteindre
+// ---------------------------------------------------------------------------
+{
+  const film = async (u, days) => {
+    const item = (await rest(u, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'tvmaze', source_id: `S${run}${u.id.slice(0, 4)}`, type: 'serie', title: 'Une série' } })).data[0];
+    for (const [i, d] of days.entries()) {
+      const r = await rest(u, 'ratings', { method: 'POST', body: { item_id: item.id, season: 1, episode: i + 1, watched_on: d } });
+      if (r.status !== 201) throw new Error(`note : ${JSON.stringify(r.data)}`);
+    }
+  };
+  const u = await mkUser('flamme'); await subscribe(u);
+  await film(u, ['2026-11-30', '2026-12-01', '2026-12-02']); // 3 jours d'affilée jusqu'à la veille de DAY
+  await cron(at(DAY, 17, 47), [u]);
+  ok((await rows(u, '&kind=eq.streak')).length === 0, 'avant 18 h : pas de rappel de série');
+  await cron(at(DAY, 18, 2), [u]);
+  const n = await rows(u, '&kind=eq.streak');
+  ok(n.length === 1 && n[0].ref === `serie:${DAY}` && /3 jours/.test(`${n[0].title} ${n[0].body}`), 'série de 3 jours sans rien aujourd’hui : rappel le soir', n);
+  await rest('service', `notifications?user_id=eq.${u.id}`, { method: 'PATCH', body: { created_at: at(DAY, 18, 2).toISOString(), pushed_at: null } });
+  await cron(at(DAY, 19, 17), [u]);
+  await cron(at(DAY, 20, 2), [u]);
+  const streaks = () => inbox(u).filter((m) => m.url === '#/ce-soir');
+  ok(streaks().length === 1 && (await rows(u, '&kind=eq.streak')).length === 1, 'envoyé une seule fois, ouvre « Ce soir »', inbox(u));
+
+  const v = await mkUser('tenue'); await subscribe(v);
+  await film(v, ['2026-11-30', '2026-12-01', '2026-12-02', DAY]); // déjà un aujourd'hui
+  await cron(at(DAY, 18, 2), [v]);
+  ok((await rows(v, '&kind=eq.streak')).length === 0, 'déjà vu quelque chose aujourd’hui : pas de rappel');
+
+  const w = await mkUser('rattrapee'); await subscribe(w);
+  await film(w, ['2026-11-30', '2026-12-01', '2026-12-02']);
+  await notif(w, 'streak', `serie:${DAY}`, 'Série', at(DAY, 18, 2));
+  await film2(w, DAY);
+  await cron(at(DAY, 18, 32), [w]);
+  ok(inbox(w).every((m) => m.title !== 'Série') && (await rows(w, '&kind=eq.streak'))[0].read_at, 'noté entre-temps : le rappel est annulé', inbox(w));
+
+  async function film2(u, d) {
+    const item = (await rest(u, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'wikidata', source_id: `T${run}${u.id.slice(0, 4)}`, type: 'film', title: 'Un autre' } })).data[0];
+    const r = await rest(u, 'ratings', { method: 'POST', body: { item_id: item.id, rating: 4, watched_on: d } });
+    if (r.status !== 201) throw new Error(`note : ${JSON.stringify(r.data)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  11. Rappels de retour (24 / 48 / 72 h après la dernière visite)
+// ---------------------------------------------------------------------------
+{
+  const visit = (u, day) => rest('service', 'daily_visits', { method: 'POST', body: { user_id: u.id, day } });
+  const u = await mkUser('retour'); await subscribe(u);
+  await visit(u, '2026-12-02'); // la veille de DAY
+  const bodies = [];
+  for (const [day, expected] of [[DAY, 1], [NEXT, 2], ['2026-12-05', 3], ['2026-12-06', 3]]) {
+    await cron(at(day, 18, 2), [u]);
+    const n = await rows(u, '&kind=eq.comeback');
+    ok(n.length === expected, `${day} : ${expected} rappel(s) de retour au total`, n.map((x) => x.ref));
+    if (n.length) bodies.push(n.at(-1).body);
+    // datés à la date simulée, pour que la suite les voie anciens
+    await rest('service', `notifications?user_id=eq.${u.id}&ref=eq.${encodeURIComponent(n.at(-1).ref)}`, { method: 'PATCH', body: { created_at: at(day, 18, 2).toISOString() } });
+  }
+  ok(new Set(bodies.slice(0, 3)).size === 3, 'trois textes différents', bodies);
+
+  const v = await mkUser('revenu'); await subscribe(v);
+  await visit(v, '2026-12-02');
+  await notif(v, 'comeback', 'retour:2026-12-02:1', 'Envie ?', at(DAY, 18, 2));
+  await visit(v, DAY); // la personne est revenue
+  await cron(at(DAY, 18, 32), [v]);
+  ok(inbox(v).length === 0 && (await rows(v, '&kind=eq.comeback'))[0].read_at, 'revenu entre-temps : rappel annulé');
+
+  const c = await mkUser('pasrappel'); await subscribe(c);
+  await visit(c, '2026-12-02');
+  await prefs(c, { types: { comeback: { on: false }, streak: { on: false } } });
+  await cron(at(DAY, 18, 2), [c]);
+  ok((await rows(c)).length === 0, 'rappels coupés dans les Réglages : rien n’est même créé');
 }
 
 phone.close();

@@ -2,6 +2,10 @@
 //  Notifications (côté site) : réglages, permission, abonnement de l'appareil
 //  (table push_subscriptions), notification test.
 //
+//  V8 (migration_v8_notifications.sql collée, state.notifV8) : deux types de plus
+//  (série de jours, rappels de retour) et le fuseau du téléphone enregistré avec
+//  l'abonnement (« rien la nuit » à l'heure de la personne).
+//
 //  V5 (migration_v5_social.sql collée, state.social) : réglages dans la table
 //  notification_prefs — « Tout couper », heures calmes, heure du résumé et, pour
 //  chaque type (séries, sorties, amis, récaps, objectifs, système) : activé,
@@ -33,7 +37,7 @@ export async function loadVapidKey() {
 // ---------------------------------------------------------------------------
 //  Types, fréquences, canaux (V5)
 // ---------------------------------------------------------------------------
-/** Les 6 types de notifications. `v4` : nom de l'ancien réglage équivalent. */
+/** Les types de notifications. `v4` : nom de l'ancien réglage équivalent ; `v8` : seulement avec la migration V8. */
 export const KINDS = [
   { id: 'series', v4: 'episodes', label: 'Séries', text: 'Nouvel épisode ou nouvelle saison d’une série que tu suis (avec sa date de sortie).' },
   { id: 'releases', v4: 'cinema', label: 'Sorties', text: 'Un film de ta liste « à voir » sort au cinéma.' },
@@ -41,7 +45,16 @@ export const KINDS = [
   { id: 'recaps', v4: 'recap', label: 'Récaps', text: 'Ton récap du mois ou de l’année est prêt.' },
   { id: 'platforms', label: 'Plateformes', text: 'Une œuvre de ta liste « À voir » arrive sur une de tes plateformes (Réglages › Abonnements). Vérifié une fois par jour ; au-delà de 3 par jour, tout est regroupé.' },
   { id: 'goals', label: 'Objectifs', text: 'Objectif atteint, ou presque (3 jours avant la fin du mois ou de l’année).' },
+  { id: 'streak', v8: true, label: 'Série de jours', text: 'Le soir, quand ta série de jours d’affilée s’arrêterait à minuit (à partir de 3 jours).' },
+  { id: 'comeback', v8: true, label: 'Rappels de retour', text: 'Si tu n’es pas revenu : un rappel au bout de 24, 48 et 72 h, puis plus rien.' },
   { id: 'system', label: 'Système', text: 'Site mis à jour, problème de connexion important. Rare.' },
+];
+/** Réglages rangés par thème (choix V8 de Paulin). */
+export const KIND_GROUPS = [
+  ['Cinéma', ['series', 'releases', 'platforms']],
+  ['Amis', ['friends']],
+  ['Mes rappels', ['recaps', 'goals', 'streak', 'comeback']],
+  ['MaCinéthèque', ['system']],
 ];
 export const FREQS = [['immediate', 'Immédiat'], ['daily', 'Résumé du jour'], ['weekly', 'Hebdo']];
 export const CHANNELS = [['push', 'Téléphone'], ['app', 'Seulement dans l’appli']];
@@ -59,8 +72,13 @@ export const DEFAULT_NOTIFY = { episodes: false, cinema: false, recap: false, ho
 /** Réglages de notifications V4 actuels (valeurs par défaut comprises). */
 export const notifyPrefs = () => ({ ...DEFAULT_NOTIFY, ...(state.prefs?.notify || {}) });
 
-/** Types disponibles : les 6 avec la migration, sinon les 3 anciens. */
-export const availableKinds = () => (state.social ? KINDS : KINDS.filter((k) => k.v4));
+/** Types disponibles : tous avec les migrations, sinon les 3 anciens. */
+export const availableKinds = () => (state.social ? KINDS.filter((k) => !k.v8 || state.notifV8) : KINDS.filter((k) => k.v4));
+
+/** Fuseau horaire du téléphone (« Europe/Paris »…), ou '' si le navigateur ne le dit pas. */
+export function deviceZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+}
 
 /**
  * Réglages complets (valeurs par défaut comprises), dans le format V5,
@@ -182,9 +200,27 @@ export async function enablePush() {
   const json = sub.toJSON();
   const p256dh = json.keys?.p256dh || toBase64Url(sub.getKey('p256dh'));
   const auth = json.keys?.auth || toBase64Url(sub.getKey('auth'));
-  const { error } = await sb.from('push_subscriptions').insert({ endpoint: sub.endpoint, user_id: state.user.id, p256dh, auth });
+  const tz = state.notifV8 ? deviceZone() : '';
+  const { error } = await sb.from('push_subscriptions').insert({ endpoint: sub.endpoint, user_id: state.user.id, p256dh, auth, ...(tz ? { tz } : {}) });
   if (error) { await sub.unsubscribe().catch(() => {}); throw new Error(`Abonnement non enregistré : ${error.message}`); }
   return sub;
+}
+
+/**
+ * Au démarrage : le fuseau de cet appareil abonné a-t-il changé (voyage, ou abonnement
+ * fait avant la V8) ? On le met à jour, sans rien demander à personne. Jamais d'erreur.
+ */
+export async function syncTimeZone() {
+  if (!state.notifV8 || !state.user || !pushSupport().api || Notification.permission !== 'granted') return;
+  const tz = deviceZone();
+  if (!tz) return;
+  const sub = await currentSubscription();
+  if (!sub) return;
+  const key = 'macinetheque:fuseau';
+  const value = `${state.user.id} ${tz} ${sub.endpoint.slice(-40)}`;
+  try { if (localStorage.getItem(key) === value) return; } catch { /* stockage indisponible */ }
+  const { error } = await sb.from('push_subscriptions').update({ tz }).eq('endpoint', sub.endpoint);
+  if (!error) try { localStorage.setItem(key, value); } catch { /* indisponible */ }
 }
 
 /** Désactive les notifications sur cet appareil. */
@@ -197,7 +233,7 @@ export async function disablePush() {
 
 /**
  * Envoie une notification test d'un type précis à cet utilisateur (Edge Function,
- * avec sa connexion) : tout de suite, sans compter dans la limite de 3 par jour.
+ * avec sa connexion) : tout de suite, sans compter dans la limite du jour.
  */
 export async function sendTest(kind = 'system') {
   const { data, error } = await sb.functions.invoke('send-notifications', { body: { test: true, kind } });

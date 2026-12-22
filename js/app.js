@@ -401,6 +401,7 @@ function startBackground() {
   import('./refresh.js').then((m) => m.refreshStale()).catch(() => {}); // fiches pas vérifiées depuis 30 jours : mises à jour en arrière-plan
   import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
   import('./alerts.js').then((m) => m.startPlatformAlerts()).catch(() => {}); // alertes de plateforme : une vérification par jour (V7)
+  import('./push.js').then((m) => m.syncTimeZone()).catch(() => {}); // fuseau du téléphone, pour « rien la nuit » (V8)
 }
 
 /**
