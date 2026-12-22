@@ -880,6 +880,8 @@ revoke all on function public.friend_view(uuid) from public, anon;
 grant execute on function public.friend_view(uuid) to authenticated;
 
 /** « Tes amis l'ont noté » : notes des amis qui partagent leurs notes, pour une œuvre. */
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_ratings(text, text);
 create or replace function public.friends_ratings(work_source text, work_id text) returns table (pseudo text, rating smallint, comment text, watched_on date)
   language sql stable security definer set search_path = '' as $$
   select p.pseudo, r.rating, case when p.share_comments then r.comment end, r.watched_on
@@ -893,6 +895,8 @@ revoke all on function public.friends_ratings(text, text) from public, anon;
 grant execute on function public.friends_ratings(text, text) to authenticated;
 
 /** Fil « Activité de mes amis » : 40 dernières notes partagées (30 jours). */
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_activity();
 create or replace function public.friends_activity() returns table (pseudo text, title text, type text, source text, source_id text, poster_url text, rating smallint, season integer, updated_at timestamptz)
   language sql stable security definer set search_path = '' as $$
   select p.pseudo, i.title, i.type, i.source, i.source_id, i.poster_url, r.rating, r.season, r.updated_at
@@ -1186,6 +1190,8 @@ grant execute on function public.my_admin_status() to authenticated;
 
 /** Tous les comptes, pour la page Admin (rien si on n'est pas admin). Peu précis : pas d'œuvres.
     (redéfinie plus bas, version 5 : motif de bannissement) */
+drop function if exists public.admin_users();
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
 drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table (
   id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
@@ -1809,6 +1815,8 @@ create policy "commentaires : effacer" on public.activity_comments for delete to
  * Fil des amis (et des personnes suivies) : 30 derniers jours, 60 au plus,
  * avec réactions et nombre de commentaires.
  */
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_feed(timestamptz);
 create or replace function public.friends_feed(before timestamptz default null)
 returns table (id bigint, user_id uuid, pseudo text, kind text, source text, source_id text, type text, title text,
                poster_url text, season integer, rating smallint, detail text, created_at timestamptz,
@@ -2198,6 +2206,8 @@ grant execute on function public.friend_view(uuid) to authenticated;
 --   Œuvres notées 4 ou 5★ par mes amis (qui partagent leurs notes avec moi),
 --   que je n'ai pas vues. Compatibilité = 100 − 25 × écart moyen de nos notes
 --   sur les œuvres notées en commun (60 % s'il n'y en a pas).
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_loved();
 create or replace function public.friends_loved()
 returns table (source text, source_id text, type text, title text, year integer, poster_url text, genres text[], fans jsonb, score numeric)
   language sql stable security definer set search_path = '' as $$
@@ -2670,6 +2680,8 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 3. Admin : liste des comptes, avec le motif de bannissement
 -- ----------------------------------------------------------------------------
+drop function if exists public.admin_users();
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
 drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table (
   id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
@@ -3196,6 +3208,8 @@ notify pgrst, 'reload schema';
 -- 1. Admin : liste des comptes, avec le nombre d'ajouts aux caches partagés
 -- ----------------------------------------------------------------------------
 drop function if exists public.admin_users();
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table (
   id uuid, email text, pseudo text, inscrit_le date, derniere_visite date, visites_30_jours bigint,
   notes bigint, oeuvres bigint, admin boolean, permanent boolean, banni boolean, confirme boolean,
@@ -3298,6 +3312,8 @@ alter table public.dismissed_suggestions add constraint dismissed_kind_ok check 
 --   (0 œuvre en commun → 60 % ; 1 seule → près de 60 % ; plus on a de films en commun, plus on se fie à l'écart observé).
 --   « cons » : notes de 1 ou 2★ d'un ami compatible (au moins 50 %) : « Romain n'a pas aimé ».
 --   Même œuvre reconnue par source + numéro, ou par identifiant Wikidata (film iTunes / Wikidata).
+drop function if exists public.friends_loved();
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
 drop function if exists public.friends_loved();
 create or replace function public.friends_loved()
 returns table (source text, source_id text, type text, title text, year integer, poster_url text, genres text[], fans jsonb, cons jsonb, score numeric)
@@ -3622,6 +3638,8 @@ drop function if exists public.friends_feed(timestamptz);
 drop function if exists public.friends_ratings(text, text);
 drop function if exists public.friends_activity();
 
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_ratings(text, text);
 create or replace function public.friends_ratings(work_source text, work_id text) returns table (pseudo text, rating numeric(2,1), comment text, watched_on date)
   language sql stable security definer set search_path = '' as $$
   select p.pseudo, r.rating, case when public.can_see(i.user_id, auth.uid(), 'comments') then r.comment end, r.watched_on
@@ -3635,6 +3653,8 @@ $$;
 revoke all on function public.friends_ratings(text, text) from public, anon;
 grant execute on function public.friends_ratings(text, text) to authenticated;
 
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_activity();
 create or replace function public.friends_activity() returns table (pseudo text, title text, type text, source text, source_id text, poster_url text, rating numeric(2,1), season integer, updated_at timestamptz)
   language sql stable security definer set search_path = '' as $$
   select p.pseudo, i.title, i.type, i.source, i.source_id, i.poster_url, r.rating, r.season, r.updated_at
@@ -3653,6 +3673,8 @@ grant execute on function public.friends_activity() to authenticated;
  * Fil des amis (et des personnes suivies) : 30 derniers jours, 60 au plus,
  * avec réactions et nombre de commentaires.
  */
+-- rejouable : ce type de retour change ailleurs dans ce fichier, on repart de zéro
+drop function if exists public.friends_feed(timestamptz);
 create or replace function public.friends_feed(before timestamptz default null)
 returns table (id bigint, user_id uuid, pseudo text, kind text, source text, source_id text, type text, title text,
                poster_url text, season integer, rating numeric(2,1), detail text, created_at timestamptz,
