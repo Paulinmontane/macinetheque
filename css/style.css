@@ -1111,9 +1111,16 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .health__name { font-weight: 700; color: var(--text); }
 .health__status { color: var(--muted); font-size: 0.85rem; }
 .health__msg { grid-column: 2 / -1; color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
-.health__history { grid-column: 2 / -1; display: flex; gap: 3px; }
+.health__week { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(28, minmax(0, 1fr)); gap: 2px; max-width: 420px; }
+.health__slot { height: 10px; border-radius: 2px; background: var(--surface-2); }
+.health__slot--ok { background: var(--success); }
+.health__slot--warn { background: var(--warning); }
+.health__slot--error { background: var(--danger); }
+.health__advice { grid-column: 2 / -1; margin: 2px 0 0; font-size: 0.85rem; line-height: 1.4; color: var(--text); text-wrap: pretty; }
+.health__actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.health__legend { margin: 10px 0 0; font-size: 0.8rem; }
 .health__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
-.health__history .health__dot { width: 7px; height: 7px; }
+
 .health__dot--ok { background: var(--success); }
 .health__dot--warn { background: var(--warning); }
 .admin__table-wrap { overflow-x: auto; }

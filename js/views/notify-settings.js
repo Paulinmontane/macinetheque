@@ -1,8 +1,10 @@
 // ============================================================================
-//  Réglages → Notifications (V5).
+//  Réglages → Notifications (V5, rangé par thème en V8).
 //    - « Tout couper » en haut ;
-//    - pour chaque type : interrupteur, fréquence (immédiat / résumé du jour /
-//      hebdo), canal (téléphone / seulement dans l'appli) et bouton « Tester » ;
+//    - les types rangés par thème (Cinéma, Amis, Mes rappels, MaCinéthèque),
+//      un interrupteur chacun ; toucher le NOM ouvre les détails : fréquence
+//      (immédiat / résumé du jour / hebdo), canal (téléphone / seulement dans
+//      l'appli) et bouton « Tester » ;
 //    - heures calmes et heure du résumé quotidien ;
 //    - état de CET appareil (reçoit ou non), avec les explications iPhone.
 //  L'autorisation n'est demandée que quand on active une notification (ou
@@ -14,7 +16,7 @@
 import { h, icon, toast } from '../utils.js';
 import { state } from '../store.js';
 import {
-  FREQS, CHANNELS, availableKinds, getNotifyPrefs, saveNotifyPrefs, pushesTo, anyPush,
+  FREQS, CHANNELS, KIND_GROUPS, availableKinds, getNotifyPrefs, saveNotifyPrefs, pushesTo, anyPush,
   pushSupport, currentSubscription, enablePush, disablePush, sendTest, loadVapidKey,
 } from '../push.js';
 import { bellIcon } from './notifications.js';
@@ -63,7 +65,7 @@ export function explainPush(mode = 'ask') {
       ask: [
         h('h2', { class: 'nexplain__title', id: 'nexplain-title' }, 'Recevoir des notifications ?'),
         h('ul', { class: 'nexplain__points' },
-          [['clock', 'Peu mais utile : 3 par jour au maximum, regroupées.'],
+          [['clock', state.notifV8 ? 'Une à la fois, au moins 1 h entre deux, 10 par jour au maximum.' : 'Peu mais utile : 3 par jour au maximum, regroupées.'],
             ['eye-off', 'Jamais pendant tes heures calmes (22 h – 8 h par défaut).'],
             ['gear', 'Tu choisis chaque type, ou tu coupes tout en un geste.'],
             ['user', 'Rien pour tes propres actions (noter, ajouter à une liste…).']]
@@ -96,9 +98,15 @@ export function explainPush(mode = 'ask') {
 // ---------------------------------------------------------------------------
 //  Section des Réglages
 // ---------------------------------------------------------------------------
+/** « 3 par jour, regroupées » avant la V8 ; « une à la fois » après. */
+const promise = () => (state.notifV8
+  ? 'Une raison par notification, au moins 1 h entre deux, 10 par jour au plus, jamais pendant tes heures calmes.'
+  : 'Peu mais utile : au plus 3 par jour, regroupées, jamais pendant tes heures calmes.');
+
 export function notifySettingsSection() {
   const social = state.social;
   let prefs = getNotifyPrefs();
+  const opened = new Set(); // types dont les détails sont dépliés
   const status = h('p', { class: 'muted notify__status', 'aria-live': 'polite' });
   const device = h('div', { class: 'nset__device' });
   const say = (text) => { status.textContent = text; };
@@ -175,17 +183,27 @@ export function notifySettingsSection() {
   });
 
   // ---- types
-  const typeList = h('ul', { class: 'nset__types' });
+  const typeList = h('div', { class: 'nset__types' });
   const segmented = (options, value, label, onPick, key) => h('div', { class: 'segmented segmented--small', role: 'group', 'aria-label': label },
     options.map(([id, text]) => h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(id === value), dataset: { focus: `${key}:${id}` }, onClick: () => onPick(id) }, text)));
 
   function typeRow(kind) {
     const pref = prefs.types[kind.id];
-    const toggle = h('input', { type: 'checkbox', class: 'switch__input', checked: pref.on !== false || null, 'aria-describedby': `nset-${kind.id}-text`, dataset: { focus: `${kind.id}:on` } });
+    const open = opened.has(kind.id);
+    const toggle = h('input', { type: 'checkbox', class: 'switch__input', checked: pref.on !== false || null, 'aria-label': `Notifications : ${kind.label}`, dataset: { focus: `${kind.id}:on` } });
     toggle.addEventListener('change', async () => {
       setType(kind.id, { on: toggle.checked });
       await save({ now: true });
       if (toggle.checked && pushesTo(prefs, kind.id)) maybeAsk();
+    });
+    const details = h('div', { class: 'nset__details', id: `nset-${kind.id}`, hidden: !open || null });
+    const name = h('button', { class: 'nset__name', type: 'button', 'aria-expanded': String(open), 'aria-controls': `nset-${kind.id}`, dataset: { focus: `${kind.id}:name` } },
+      h('span', {}, kind.label), icon('chevron', 16));
+    name.addEventListener('click', () => {
+      const now = details.hidden;
+      details.hidden = !now;
+      name.setAttribute('aria-expanded', String(now));
+      if (now) opened.add(kind.id); else opened.delete(kind.id);
     });
     const test = h('button', { class: 'btn btn--small', type: 'button', disabled: (!state.v4 || pref.on === false) || null, dataset: { focus: `${kind.id}:test` } }, icon('share', 14), 'Tester');
     test.addEventListener('click', () => runTest(kind, test));
@@ -194,12 +212,11 @@ export function notifySettingsSection() {
         segmented(FREQS, pref.freq, `Fréquence : ${kind.label}`, (freq) => { setType(kind.id, { freq }); save(); }, `${kind.id}:freq`)),
       h('div', { class: 'nset__opt' }, h('span', { class: 'nset__opt-label' }, 'Canal'),
         segmented(CHANNELS, pref.channel, `Canal : ${kind.label}`, async (channel) => { setType(kind.id, { channel }); await save({ now: true }); if (channel === 'push') maybeAsk(); }, `${kind.id}:channel`)))] : [];
+    details.append(h('p', { class: 'muted nset__text' }, kind.text), ...options, h('div', { class: 'nset__test' }, test));
     return h('li', { class: `nset__type${pref.on === false ? ' is-off' : ''}`, dataset: { kind: kind.id } },
-      h('label', { class: 'switch nset__switch' },
-        h('span', { class: 'switch__label nset__label' }, h('strong', {}, kind.label), h('span', { class: 'muted', id: `nset-${kind.id}-text` }, kind.text)),
-        toggle, h('span', { class: 'switch__track', 'aria-hidden': 'true' })),
-      ...options,
-      h('div', { class: 'nset__test' }, test));
+      h('div', { class: 'nset__head' }, name,
+        h('label', { class: 'switch nset__switch' }, toggle, h('span', { class: 'switch__track', 'aria-hidden': 'true' }))),
+      details);
   }
   function setType(id, patch) {
     prefs = { ...prefs, types: { ...prefs.types, [id]: { ...prefs.types[id], ...patch } } };
@@ -209,7 +226,11 @@ export function notifySettingsSection() {
     // la liste est redessinée : on garde le focus du clavier sur le même bouton
     const focused = typeList.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
     typeList.classList.toggle('is-muted', !!prefs.all_off);
-    typeList.replaceChildren(...availableKinds().map(typeRow));
+    const kinds = new Map(availableKinds().map((k) => [k.id, k]));
+    typeList.replaceChildren(...KIND_GROUPS.flatMap(([title, ids]) => {
+      const rows = ids.map((id) => kinds.get(id)).filter(Boolean);
+      return rows.length ? [h('section', { class: 'nset__group' }, h('h3', { class: 'nset__group-title' }, title), h('ul', { class: 'nset__list' }, rows.map(typeRow)))] : [];
+    }));
     if (focused) typeList.querySelector(`[data-focus="${focused}"]`)?.focus();
   }
 
@@ -241,7 +262,7 @@ export function notifySettingsSection() {
   paintDevice();
   return h('section', { class: 'panel notify nset', id: 'notifications' },
     h('h2', { class: 'panel__title' }, 'Notifications'),
-    h('p', { class: 'panel__sub' }, 'Peu mais utile : au plus 3 par jour, regroupées, jamais pendant tes heures calmes. Rien n’est demandé à ton téléphone avant que tu actives une notification.'),
+    h('p', { class: 'panel__sub' }, `${promise()} Rien n’est demandé à ton téléphone avant que tu actives une notification. Touche un nom pour les détails.`),
     device,
     h('label', { class: 'switch nset__alloff' },
       h('span', { class: 'switch__label nset__label' }, h('strong', {}, 'Tout couper'), h('span', { class: 'muted' }, 'Plus aucune notification sur le téléphone (elles restent dans la cloche).')),

@@ -1,5 +1,5 @@
 // ============================================================================
-//  Centre de notifications (V5) :
+//  Centre de notifications (V5, bulles en V8) :
 //    - notificationBell() : cloche pour l'en-tête, avec le nombre de
 //      notifications non lues, mis à jour en temps réel (Supabase Realtime sur
 //      la table notifications), sinon à chaque retour sur le site et toutes
@@ -7,6 +7,8 @@
 //    - renderNotifications(root) : page #/notifications — les 30 derniers
 //      jours, regroupés par jour ; toucher une notification la marque lue et
 //      ouvre l'écran concerné ; bouton « Tout marquer comme lu ».
+//    - bulle : quand une notification arrive alors que le site est ouvert, un
+//      petit bandeau la montre quelques secondes ; la toucher ouvre son écran ;
 //  Sans la migration V5 « social » (state.social faux) : cloche cachée et
 //  page qui explique quoi faire.
 // ============================================================================
@@ -32,6 +34,7 @@ export function bellIcon(size = 20) {
 const KIND_INFO = {
   series: ['replay', 'Séries'], releases: ['calendar', 'Sorties'], friends: ['friends', 'Amis'],
   recaps: ['sparkles', 'Récaps'], platforms: ['tv', 'Plateformes'], goals: ['chart', 'Objectifs'], system: ['gear', 'MaCinéthèque'],
+  streak: ['flame', 'Série de jours'], comeback: ['popcorn', 'Rappels'],
 };
 const since = () => new Date(Date.now() - DAYS_KEPT * 86400000).toISOString();
 const changed = () => window.dispatchEvent(new CustomEvent(CHANGED));
@@ -75,6 +78,47 @@ function paintBell() {
   bell.title = bell.getAttribute('aria-label');
 }
 
+// ---------------------------------------------------------------------------
+//  Bulle : une notification arrive pendant que le site est ouvert (V8)
+// ---------------------------------------------------------------------------
+let bubbleBox = null;
+let bubbleTimer = 0;
+function hideBubble() {
+  clearTimeout(bubbleTimer);
+  bubbleBox?.classList.remove('is-visible');
+}
+/** Montre la bulle d'une notification (ligne de la table notifications). */
+export function showBubble(row) {
+  // (les rappels « reviens » et « série » n'ont pas de sens quand on est déjà là)
+  if (!row || row.read_at || row.kind === 'comeback' || row.kind === 'streak' || document.visibilityState !== 'visible') return;
+  if (location.hash.startsWith('#/notifications')) return;
+  if (!bubbleBox) {
+    bubbleBox = h('div', { class: 'nbubble-zone', role: 'status', 'aria-live': 'polite' });
+    document.body.append(bubbleBox);
+  }
+  const [iconName] = KIND_INFO[row.kind] || KIND_INFO.system;
+  const url = /^#\//.test(row.url || '') ? row.url : '#/notifications';
+  const open = h('button', { class: 'nbubble', type: 'button' },
+    h('span', { class: 'nbubble__icon' }, icon(iconName, 18)),
+    h('span', { class: 'nbubble__main' }, h('strong', {}, row.title), ...(row.body ? [h('span', {}, row.body)] : [])));
+  open.addEventListener('click', () => {
+    hideBubble();
+    if (row.id) sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', row.id).is('read_at', null).then(changed, () => {});
+    if (location.hash !== url) location.hash = url;
+  });
+  bubbleBox.replaceChildren(open);
+  requestAnimationFrame(() => requestAnimationFrame(() => bubbleBox.classList.add('is-visible')));
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(hideBubble, 6000);
+}
+
+/** Revenu sur le site : les rappels « reviens » en attente sont annulés (V8). */
+async function cancelReturnReminders() {
+  if (!state.notifV8 || !state.user) return;
+  const { error } = await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('kind', 'comeback').is('read_at', null);
+  if (!error) changed();
+}
+
 /** Temps réel : une notification ajoutée, lue ou effacée met tout à jour. */
 function startRealtime() {
   if (!state.social || !state.user || !sb?.channel) return;
@@ -84,6 +128,7 @@ function startRealtime() {
   realtimeOk = false;
   channel = sb.channel('macinetheque-notifications')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${state.user.id}` }, changed)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${state.user.id}` }, (payload) => showBubble(payload.new))
     .subscribe((status) => { realtimeOk = status === 'SUBSCRIBED'; });
 }
 
@@ -94,11 +139,12 @@ export function notificationBell() {
   paintBell();
   startRealtime();
   refreshBell();
+  cancelReturnReminders().catch(() => {});
   if (!started) {
     started = true;
     window.addEventListener(CHANGED, () => refreshBell());
     // repli sans temps réel : au retour sur le site, et toutes les 60 s quand la page est visible
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { startRealtime(); refreshBell(); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { startRealtime(); refreshBell(); cancelReturnReminders().catch(() => {}); } });
     setInterval(() => { if (document.visibilityState === 'visible' && !realtimeOk && navigator.onLine) refreshBell(); }, 60000);
   }
   return bell;

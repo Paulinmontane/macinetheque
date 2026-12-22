@@ -15,7 +15,7 @@ import * as config from '../config.js';
 import { backLink } from '../ui/cards.js';
 
 /** Date de la dernière mise à jour des textes. */
-export const LEGAL_UPDATED = '18 décembre 2026';
+export const LEGAL_UPDATED = '22 décembre 2026';
 export const LEGAL_PAGES = [['conditions', 'Conditions d’utilisation'], ['vie-privee', 'Vie privée'], ['mentions-legales', 'Mentions légales']];
 
 const ext = (href, text) => h('a', { class: 'link', href, target: '_blank', rel: 'noopener noreferrer' }, text);
@@ -70,7 +70,7 @@ function privacy() {
         'Ton profil : pseudo et ce que tu choisis d’y montrer.',
         'Ce que tu enregistres : films et séries, notes, dates de visionnage, commentaires, listes, objectifs, badges, réglages.',
         'Tes amis : demandes, amitiés, blocages, et les notifications liées.',
-        'Les notifications : si tu les actives, l’adresse technique de ton téléphone ou de ton ordinateur pour les recevoir.',
+        'Les notifications : si tu les actives, l’adresse technique de ton téléphone ou de ton ordinateur pour les recevoir, et son fuseau horaire (pour ne rien t’envoyer la nuit).',
         'Des sauvegardes automatiques de tes données (les 8 dernières), pour pouvoir les restaurer.',
         'Des compteurs : nombre de visites par jour et par compte, et des totaux du site (visites, connexions, notes ajoutées).',
         'Des erreurs techniques ANONYMES (page, message d’erreur, navigateur), sans lien avec ton compte.',

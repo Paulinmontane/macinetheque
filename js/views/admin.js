@@ -21,13 +21,9 @@ import { captchaBox } from '../ui/captcha.js';
 import { barChart } from '../ui/charts.js';
 import { backLink } from '../ui/cards.js';
 import { todayPage, notificationsPanel, errorsSummary, canaryPanel } from './admin-today.js';
+import { CHECK_NAMES, STATUS, adviceFor, weekSlots, claudeReport } from '../health.js';
+import { state } from '../store.js';
 
-const CHECK_NAMES = {
-  site: 'Site en ligne', database: 'Base de données', tvmaze: 'TVMaze (séries)', itunes: 'iTunes (films)',
-  wikidata: 'Wikidata (films)', mymemory: 'MyMemory (traduction)', search: 'Recherche test', translation: 'Traduction test',
-  db_size: 'Taille de la base', errors: 'Erreurs récentes',
-};
-const STATUS = { ok: ['OK', 'ok'], warning: ['Attention', 'warn'], error: ['Erreur', 'error'] };
 const ACTIONS = {
   donner_admin: 'a donné l’accès admin à', retirer_admin: 'a retiré l’accès admin de', bannir: 'a banni',
   debannir: 'a débanni', deconnecter: 'a déconnecté partout', supprimer: 'a supprimé le compte de',
@@ -48,7 +44,9 @@ const since = (iso) => { const d = daysAgo(iso); return d == null ? 'jamais' : d
  *   onLeave : bouton « Retour au site » (page autonome)
  */
 export function renderAdmin(root, { standalone = false } = {}) {
-  const view = { tab: 'jour', filter: 'tous', search: '', sort: 'derniere_visite', desc: true, open: null };
+  // « #/admin?onglet=sante » : la notification d'une panne ouvre directement l'onglet Santé
+  const wanted = new URLSearchParams(location.hash.split('?')[1] || '').get('onglet');
+  const view = { tab: TABS.some(([id]) => id === wanted) ? wanted : 'jour', filter: 'tous', search: '', sort: 'derniere_visite', desc: true, open: null };
   let data = null;
   let me = { admin: false, permanent: false };
   let timer = 0;
@@ -123,7 +121,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       sb.rpc('admin_daily_data'),
       sb.rpc('admin_users'),
       sb.rpc('admin_health_data'),
-      sb.from('health_checks').select('at, check_name, status').order('at', { ascending: false }).limit(300),
+      sb.from('health_checks').select('at, check_name, status, message').gte('at', new Date(Date.now() - 7 * 86400000).toISOString()).order('at', { ascending: false }).limit(1000),
       sb.rpc('admin_errors_data'),
       sb.from('admin_log').select('*').order('at', { ascending: false }).limit(200),
     ]);
@@ -273,32 +271,66 @@ export function renderAdmin(root, { standalone = false } = {}) {
       ...(!me.permanent && !u.permanent ? [h('p', { class: 'muted' }, 'Seul le propriétaire peut donner ou retirer l’accès admin.')] : []));
   }
 
+  /** Lance les tests (tous, ou un seul) puis relit la page. */
+  async function runHealth(button, only = null) {
+    button.disabled = true;
+    button.classList.add('is-loading');
+    const { error } = await sb.functions.invoke('health-check', { body: { source: 'admin', ...(only ? { only } : {}) } });
+    button.disabled = false;
+    button.classList.remove('is-loading');
+    if (error) { toast('Vérification impossible : la fonction « health-check » est-elle déployée ? (README)', 'error'); return; }
+    toast('Vérification terminée');
+    refresh();
+  }
+
+  async function copyReport(check) {
+    const text = claudeReport(check, data.history);
+    try { await navigator.clipboard.writeText(text); } catch { // presse-papiers refusé : on passe par une zone de texte
+      const area = h('textarea', { class: 'sr-only', readonly: true });
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      if (!ok) { toast('Copie impossible sur cet appareil', 'error'); return; }
+    }
+    toast('Copié : colle-le à Claude');
+  }
+
+  function healthRow(c) {
+    const [statusLabel, tone] = STATUS[c.statut] || [c.statut, 'error'];
+    const slots = weekSlots(data.history, c.test);
+    const bad = slots.filter((st) => st && st !== 'ok').length;
+    const name = CHECK_NAMES[c.test] || c.test;
+    const actions = c.statut === 'ok' ? [] : [
+      h('p', { class: 'health__advice' }, h('strong', {}, 'Que faire : '), adviceFor(c.test)),
+      h('div', { class: 'health__actions' },
+        h('button', { class: 'btn btn--small', type: 'button', onClick: (e) => runHealth(e.currentTarget, c.test) }, icon('refresh', 14), 'Relancer le test'),
+        h('button', { class: 'btn btn--small', type: 'button', onClick: () => copyReport(c) }, icon('share', 14), 'Copier pour Claude'))];
+    return h('li', { class: `health__row${c.statut === 'ok' ? '' : ' is-bad'}`, dataset: { test: c.test } },
+      h('span', { class: `health__dot health__dot--${tone}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'health__name' }, name),
+      h('span', { class: 'health__status' }, `${statusLabel}${c.temps_ms != null ? ` · ${c.temps_ms} ms` : ''}`),
+      h('span', { class: 'health__msg' }, c.message || ''),
+      h('span', { class: 'health__week', role: 'img', 'aria-label': `${name} : 7 derniers jours, ${bad ? `${bad} tranche${bad > 1 ? 's' : ''} de 6 h à problème` : 'aucun problème'}` },
+        slots.map((st) => h('i', { class: `health__slot${st ? ` health__slot--${STATUS[st]?.[1] || 'error'}` : ''}` }))),
+      ...actions);
+  }
+
   function healthPage() {
     const runNow = h('button', { class: 'btn btn--primary btn--small', type: 'button' }, icon('refresh', 15), 'Lancer une vérification maintenant');
-    runNow.addEventListener('click', async () => {
-      runNow.disabled = true;
-      runNow.classList.add('is-loading');
-      const { error } = await sb.functions.invoke('health-check', { body: { source: 'admin' } });
-      runNow.disabled = false;
-      runNow.classList.remove('is-loading');
-      if (error) { toast('Vérification impossible : la fonction « health-check » est-elle déployée ? (README)', 'error'); return; }
-      toast('Vérification terminée');
-      refresh();
-    });
-    const history = new Map();
-    for (const row of [...data.history].reverse()) { if (!history.has(row.check_name)) history.set(row.check_name, []); history.get(row.check_name).push(row.status); }
+    runNow.addEventListener('click', () => runHealth(runNow));
     const lastAt = data.health.reduce((max, c) => (c.verifie_le > max ? c.verifie_le : max), '');
+    const rhythm = state.notifV8 ? 'automatique : l’essentiel toutes les 3 h, le reste toutes les 6 h' : 'automatique toutes les 6 heures';
+    const rank = { error: 0, warning: 1, ok: 2 };
+    const rows = [...data.health].sort((a, b) => (rank[a.statut] ?? 0) - (rank[b.statut] ?? 0) || (CHECK_NAMES[a.test] || a.test).localeCompare(CHECK_NAMES[b.test] || b.test));
     return [h('section', { class: 'panel' },
       h('div', { class: 'panel__head' }, h('h2', { class: 'panel__title' }, 'Santé du site'), runNow),
-      h('p', { class: 'panel__sub' }, lastAt ? `Dernière vérification : ${new Date(lastAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })} · automatique toutes les 6 heures` : 'Pas encore vérifié.'),
+      h('p', { class: 'panel__sub' }, lastAt ? `Dernière vérification : ${new Date(lastAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })} · ${rhythm}` : 'Pas encore vérifié.'),
       data.health.length
-        ? h('ul', { class: 'health' }, [...data.health].sort((a, b) => a.test.localeCompare(b.test)).map((c) => h('li', { class: 'health__row' },
-          h('span', { class: `health__dot health__dot--${STATUS[c.statut]?.[1] || 'error'}`, 'aria-hidden': 'true' }),
-          h('span', { class: 'health__name' }, CHECK_NAMES[c.test] || c.test),
-          h('span', { class: 'health__status' }, `${STATUS[c.statut]?.[0] || c.statut}${c.temps_ms != null ? ` · ${c.temps_ms} ms` : ''}`),
-          h('span', { class: 'health__msg' }, c.message || ''),
-          h('span', { class: 'health__history', 'aria-label': 'Historique récent' }, (history.get(c.test) || []).slice(-28).map((st) => h('i', { class: `health__dot health__dot--${STATUS[st]?.[1] || 'error'}` }))))))
-        : h('p', { class: 'muted' }, 'Aucune vérification pour l’instant. Déploie la fonction « health-check » (README), puis lance une vérification.')),
+        ? h('ul', { class: 'health' }, rows.map(healthRow))
+        : h('p', { class: 'muted' }, 'Aucune vérification pour l’instant. Déploie la fonction « health-check » (README), puis lance une vérification.'),
+      ...(data.health.length ? [h('p', { class: 'muted health__legend' }, 'Sous chaque test : les 7 derniers jours, une case par tranche de 6 heures (la dernière = maintenant).')] : [])),
     notificationsPanel(data.t)];
   }
 

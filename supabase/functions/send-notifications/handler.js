@@ -1,5 +1,5 @@
 // ============================================================================
-//  Notifications de MaCinéthèque (Edge Function « send-notifications »), V5.
+//  Notifications de MaCinéthèque (Edge Function « send-notifications »), V8.
 //
 //  Lancée toutes les 15 minutes par pg_cron (secret x-cron-secret = CRON_SECRET),
 //  ou par un utilisateur connecté pour une notification TEST (body { test: true,
@@ -16,13 +16,19 @@
 //     (user_id, kind, ref). Les notifications « amis » sont créées par la base
 //     elle-même (déclencheurs), jamais pour ses propres actions.
 //
-//  2. Livraison (à chaque passage), pour chaque utilisateur qui a un téléphone abonné :
-//       - rien si « Tout couper » ; rien pendant les heures calmes (défaut 22 h – 8 h) ;
-//       - au plus 3 envois par jour (heure de Paris, table push_log) ;
-//       - « immédiat » : dès que possible ; « regroupé du jour » : à l'heure du
-//         résumé (digest_hour) ; « hebdomadaire » : le dimanche à cette heure ;
-//       - tout ce qui est prêt part en UN seul envoi (« 4 nouveautés de tes amis ») ;
-//       - le 3e envoi du jour reprend aussi tout ce qui devait partir aujourd'hui ;
+//  1 bis. Le soir (à partir de 18 h chez la personne) : « ta série de jours va
+//       s'éteindre » (streak) et les rappels de retour 24 / 48 / 72 h (comeback).
+//
+//  2. Livraison (à chaque passage), pour chaque utilisateur qui a un téléphone abonné.
+//     Règles V8 (réglages dans RULES ci-dessous) :
+//       - rien si « Tout couper » ; rien pendant les heures calmes (défaut 22 h – 8 h,
+//         heure DU TÉLÉPHONE : push_subscriptions.tz, sinon Paris) ;
+//       - UNE raison par notification ; au moins 1 h entre deux (sauf urgence : alerte
+//         copie ou site en panne) ; au plus 10 par jour, et une limite par type ;
+//       - « immédiat » : dès que possible ; « résumé du jour » / « hebdo » (choix de
+//         la personne) : les nouveautés de CE type sont alors regroupées ;
+//       - périmé (trop vieux pour son type) : reste dans la cloche, n'est plus poussé ;
+//       - en-tête « Urgency: high » (le téléphone n'attend pas pour l'afficher) ;
 //       - canal « app » : seulement dans le centre de notifications, jamais poussé ;
 //       - déjà lue dans l'appli : pas poussée ; envoi raté : pas marqué (réessai
 //         au passage suivant) ; abonnements expirés (404 / 410) supprimés.
@@ -35,17 +41,28 @@ import { db, json, CORS } from '../_shared/rest.js';
 import { withDbSecrets } from '../_shared/rest.js';
 import { sendPush, generateVapidKeys, pushHostAllowed } from '../_shared/webpush.js';
 
-export const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms']; // platforms : créées par le site (V7)
-const MAX_PER_DAY = 3; // envois sur le téléphone par jour (heure de Paris)
+export const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback']; // platforms : créées par le site (V7) ; streak, comeback : V8
+
+/** Les réglages des envois, au même endroit. */
+export const RULES = {
+  perDay: 10, // envois par jour et par personne (jour du fuseau du téléphone)
+  gapMinutes: 58, // au moins 1 h entre deux (la tâche passe toutes les 15 min : 58 évite de sauter un passage)
+  kindPerDay: { series: 4, releases: 3, platforms: 3, friends: 5, recaps: 1, goals: 2, streak: 1, comeback: 1, system: 3 },
+  // péremption en heures : plus vieux, reste dans la cloche mais n'est plus poussé
+  expiryHours: { series: 72, releases: 48, platforms: 72, friends: 72, recaps: 240, goals: 72, streak: 6, comeback: 20, system: 168 },
+  priority: ['system', 'friends', 'releases', 'series', 'platforms', 'streak', 'goals', 'recaps', 'comeback'], // qui part d'abord
+  eveningHour: 18, // série de jours et rappels de retour : à partir de cette heure
+  streakMinDays: 3, // « ta série s'éteint » à partir de 3 jours d'affilée
+  comebackDays: [1, 2, 3], // rappels de retour : 24, 48 et 72 h après la dernière visite
+};
 const SCAN_HOUR = 7; // recherche quotidienne des événements à partir de 7 h
-const PUSH_MAX_AGE_DAYS = 8; // plus vieux : reste dans le centre, n'est plus poussé
 const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé
 const MAX_SERIES = 60; // séries vérifiées par utilisateur et par jour
 const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_hour: 18, types: {} };
 const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
 
 /** Écran ouvert par un envoi qui regroupe plusieurs notifications d'un même type. */
-const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications', platforms: '#/a-voir' };
+const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications', platforms: '#/a-voir', streak: '#/ce-soir', comeback: '#/a-voir' };
 /** « 4 nouveautés de tes amis » */
 const GROUP_LABEL = {
   series: 'nouveautés de tes séries', releases: 'sorties de ta liste à voir', friends: 'nouveautés de tes amis',
@@ -53,26 +70,39 @@ const GROUP_LABEL = {
 };
 
 // ---------------------------------------------------------------------------
-//  Dates (heure de Paris)
+//  Dates : heure de Paris, ou fuseau du téléphone (V8)
 // ---------------------------------------------------------------------------
-const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-const parisParts = (at) => Object.fromEntries(PARIS.formatToParts(at).map((p) => [p.type, p.value]));
+const PARIS = 'Europe/Paris';
+const formats = new Map(); // fuseau → Intl.DateTimeFormat (coûteux à créer)
+function formatOf(tz) {
+  if (!formats.has(tz)) formats.set(tz, new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }));
+  return formats.get(tz);
+}
+const partsIn = (tz, at) => Object.fromEntries(formatOf(tz).formatToParts(at).map((p) => [p.type, p.value]));
 
-/** { date: 'AAAA-MM-JJ', hour: 0-23, weekday: 0 (dimanche) - 6 } à Paris. */
-export function parisNow(now = new Date()) {
-  const p = parisParts(now);
+/** Le fuseau du téléphone s'il est connu et valide, sinon Paris. */
+export function safeZone(tz) {
+  if (typeof tz !== 'string' || !tz) return PARIS;
+  try { formatOf(tz); return tz; } catch { return PARIS; }
+}
+
+/** { date: 'AAAA-MM-JJ', hour: 0-23, weekday: 0 (dimanche) - 6 } dans un fuseau. */
+export function zonedNow(now = new Date(), tz = PARIS) {
+  const p = partsIn(tz, now);
   const date = `${p.year}-${p.month}-${p.day}`;
   return { date, hour: Number(p.hour), weekday: new Date(`${date}T00:00:00Z`).getUTCDay() };
 }
-/** L'instant où il est `hour` h 00 à Paris le jour `dateKey` (heure d'été comprise). */
-export function parisTime(dateKey, hour = 0) {
+export const parisNow = (now = new Date()) => zonedNow(now, PARIS);
+/** L'instant où il est `hour` h 00 dans le fuseau `tz` le jour `dateKey` (heure d'été comprise). */
+export function zonedTime(dateKey, hour = 0, tz = PARIS) {
   const [y, m, d] = dateKey.split('-').map(Number);
   const guess = Date.UTC(y, m - 1, d, hour);
-  const offset = (at) => { const p = parisParts(new Date(at)); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(at / 1000) * 1000; };
+  const offset = (at) => { const p = partsIn(tz, new Date(at)); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(at / 1000) * 1000; };
   let t = guess - offset(guess);
   t = guess - offset(t);
   return new Date(t);
 }
+export const parisTime = (dateKey, hour = 0) => zonedTime(dateKey, hour, PARIS);
 const addDays = (key, days) => { const [y, m, d] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10); };
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -99,20 +129,57 @@ export function typePref(prefs, kind) {
  * « day » → aujourd'hui à digestHour (ou hier si l'heure n'est pas encore passée) ;
  * « week » → le dernier dimanche à digestHour.
  */
-function lastSlot(freq, at, digestHour) {
-  const { date, hour, weekday } = parisNow(at);
+function lastSlot(freq, at, digestHour, tz) {
+  const { date, hour, weekday } = zonedNow(at, tz);
   if (freq === 'week') {
     let sunday = addDays(date, -weekday);
     if (weekday === 0 && hour < digestHour) sunday = addDays(sunday, -7);
-    return parisTime(sunday, digestHour);
+    return zonedTime(sunday, digestHour, tz);
   }
-  return parisTime(hour >= digestHour ? date : addDays(date, -1), digestHour);
+  return zonedTime(hour >= digestHour ? date : addDays(date, -1), digestHour, tz);
 }
+/** « immediate », « daily » ou « weekly » */
+const freqOf = (pref) => (pref.freq === 'daily' || pref.freq === 'weekly' ? pref.freq : 'immediate');
 /** Une notification est-elle prête à partir à l'instant `at` ? */
-export function isDue(n, pref, at, digestHour) {
-  const freq = pref.freq === 'daily' || pref.freq === 'weekly' ? pref.freq : 'immediate';
+export function isDue(n, pref, at, digestHour, tz = PARIS) {
+  const freq = freqOf(pref);
   if (freq === 'immediate') return true;
-  return new Date(n.created_at) < lastSlot(freq === 'weekly' ? 'week' : 'day', at, digestHour);
+  return new Date(n.created_at) < lastSlot(freq === 'weekly' ? 'week' : 'day', at, digestHour, tz);
+}
+
+/** Alerte copie ou site en panne : passe sans attendre l'heure entre deux (jamais la nuit). */
+export const isUrgent = (n) => n.kind === 'system' && /^(copie:|sante:[a-z_]+:rouge)/.test(String(n.ref || ''));
+
+/** Durée de vie en heures (un type en « résumé » ou « hebdo » attend son créneau sans périmer). */
+export const lifeHours = (kind, pref = {}) => (RULES.expiryHours[kind] || 72) + ({ daily: 24, weekly: 168 }[freqOf(pref)] || 0);
+
+/** Trop vieille pour son type ? (la série de jours : au plus tard le soir même) */
+export function isExpired(n, at, tz = PARIS, pref = {}) {
+  const created = new Date(n.created_at);
+  if (at - created > lifeHours(n.kind, pref) * 3600000) return true;
+  return n.kind === 'streak' && zonedNow(created, tz).date !== zonedNow(at, tz).date;
+}
+
+/**
+ * Ce qui part maintenant : la notification la plus importante (une seule raison),
+ * ou le regroupement d'un type que la personne a mis en « résumé » ou « hebdo ».
+ *   candidates : prêtes, non périmées, limite par type pas atteinte
+ *   gapOk      : faux si un envoi date de moins d'une heure (seules les urgentes passent)
+ */
+export function pickBatch(candidates, prefs, gapOk) {
+  const rank = (n) => (isUrgent(n) ? -1 : RULES.priority.indexOf(n.kind) >= 0 ? RULES.priority.indexOf(n.kind) : 99);
+  const list = candidates.filter((n) => gapOk || isUrgent(n))
+    .sort((a, b) => rank(a) - rank(b) || String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
+  const first = list[0];
+  if (!first) return [];
+  if (freqOf(typePref(prefs, first.kind)) === 'immediate' || isUrgent(first)) return [first];
+  return list.filter((n) => n.kind === first.kind && !isUrgent(n));
+}
+
+/** La phrase la moins récemment utilisée (jamais deux fois la même d'affilée). `used` : de la plus récente à la plus ancienne. */
+export function freshVariant(variants, used) {
+  const age = (v) => { const i = used.indexOf(v.body); return i < 0 ? Infinity : i; };
+  return variants.reduce((best, v) => (age(v) > age(best) ? v : best), variants[0]);
 }
 
 /** Un seul message pour une ou plusieurs notifications (« 5 nouveautés »). */
@@ -364,13 +431,14 @@ async function scanUser(base, uid, prefs, { today, cache, summary }) {
 //  2. Livraison
 // ---------------------------------------------------------------------------
 /** Envoie un message à tous les appareils d'un utilisateur ; renvoie le nombre d'appareils atteints. */
-async function pushTo(base, subs, message, vapid, summary) {
+async function pushTo(base, subs, message, vapid, summary, { kind = 'test', ttl = 86400 } = {}) {
   const payload = JSON.stringify(message);
   let delivered = 0;
   for (const sub of subs) {
     if (sub.gone) continue;
     try {
-      const result = await sendPush({ subscription: sub, payload, vapid });
+      const result = await sendPush({ subscription: sub, payload, vapid, ttl, urgency: 'high' });
+      console.log(`notification envoyée (${kind}) : ${result.status}`); // journal de la fonction : de quoi comprendre un envoi qui n'arrive pas
       if (result.ok) delivered += 1;
       else if (result.gone) { sub.gone = true; summary.removed += 1; await base.remove(`push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`).catch(() => {}); } else summary.errors.push(`push : HTTP ${result.status}`);
     } catch (error) { summary.errors.push(`push : ${error.message}`); }
@@ -378,36 +446,149 @@ async function pushTo(base, subs, message, vapid, summary) {
   return delivered;
 }
 
+/** Une raison d'envoyer n'a plus lieu d'être : la personne a regardé quelque chose, ou elle est revenue. */
+async function stillNeeded(base, uid, n, { today }) {
+  if (n.kind === 'streak') return !(await base.select(`ratings?select=id&user_id=eq.${uid}&watched_on=eq.${today}&limit=1`)).length;
+  if (n.kind === 'comeback') {
+    const last = String(n.ref || '').split(':')[1]; // « retour:<dernière visite>:<jours> »
+    return !/^\d{4}-\d{2}-\d{2}$/.test(last) || !(await base.select(`daily_visits?select=day&user_id=eq.${uid}&day=gt.${last}&limit=1`)).length;
+  }
+  return true;
+}
+
+/** Envois récents (25 h) : la colonne « kind » n'existe qu'après la migration V8. */
+async function recentPushes(base, uid, now) {
+  const since = encodeURIComponent(new Date(now.getTime() - 25 * 3600000).toISOString());
+  const until = encodeURIComponent(now.toISOString());
+  const path = (cols) => `push_log?select=${cols}&user_id=eq.${uid}&sent_at=gte.${since}&sent_at=lte.${until}`;
+  try { return await base.select(path('id,sent_at,kind')); } catch { return base.select(path('id,sent_at')); }
+}
+
 async function deliver(base, vapid, uid, prefs, subs, { now, summary }) {
   if (prefs.all_off) { summary.allOff += 1; return; }
-  const { date: today, hour } = parisNow(now);
+  const tz = safeZone(subs.find((sub) => sub.tz)?.tz); // le plus récent des appareils qui a dit son fuseau
+  const { date: today, hour } = zonedNow(now, tz);
   if (inQuietHours(hour, prefs.quiet_start, prefs.quiet_end)) { summary.quiet += 1; return; }
-  const sentToday = (await base.select(`push_log?select=id&user_id=eq.${uid}&sent_at=gte.${encodeURIComponent(parisTime(today, 0).toISOString())}&sent_at=lte.${encodeURIComponent(now.toISOString())}`)).length;
-  if (sentToday >= MAX_PER_DAY) { summary.limited += 1; return; }
+  const logs = await recentPushes(base, uid, now);
+  const midnight = zonedTime(today, 0, tz);
+  const sentToday = logs.filter((l) => new Date(l.sent_at) >= midnight);
+  if (sentToday.length >= RULES.perDay) { summary.limited += 1; return; }
+  const gapOk = !logs.some((l) => now - new Date(l.sent_at) < RULES.gapMinutes * 60000);
+  const perKind = {};
+  for (const l of sentToday) if (l.kind) perKind[l.kind] = (perKind[l.kind] || 0) + 1;
 
-  const cutoff = new Date(now.getTime() - PUSH_MAX_AGE_DAYS * 86400000).toISOString();
+  const oldest = Math.max(...Object.values(RULES.expiryHours)) + 168; // + l'attente d'un résumé hebdomadaire
+  const cutoff = new Date(now.getTime() - oldest * 3600000).toISOString();
   const pending = await base.select(`notifications?select=id,kind,ref,title,body,url,created_at&user_id=eq.${uid}&pushed_at=is.null&read_at=is.null&created_at=gte.${encodeURIComponent(cutoff)}&order=created_at.asc&limit=200`);
-  // canal « app » (seulement dans le centre) et types coupés : jamais poussés
-  const pushable = pending.filter((n) => { const p = typePref(prefs, n.kind); return p.on !== false && p.channel !== 'app'; });
-  const ready = pushable.filter((n) => isDue(n, typePref(prefs, n.kind), now, prefs.digest_hour));
-  if (!ready.length) return;
-  // dernier envoi permis aujourd'hui : il reprend aussi ce qui devait partir plus tard dans la journée
-  const endOfDay = new Date(parisTime(addDays(today, 1), 0).getTime() - 1);
-  const batch = sentToday === MAX_PER_DAY - 1 ? pushable.filter((n) => isDue(n, typePref(prefs, n.kind), endOfDay, prefs.digest_hour)) : ready;
+  let candidates = pending.filter((n) => {
+    const p = typePref(prefs, n.kind);
+    // canal « app » (seulement dans le centre), types coupés, périmées, type déjà au maximum : pas maintenant
+    return p.on !== false && p.channel !== 'app' && !isExpired(n, now, tz, p)
+      && (perKind[n.kind] || 0) < (RULES.kindPerDay[n.kind] || RULES.perDay)
+      && isDue(n, p, now, prefs.digest_hour, tz);
+  });
+  let batch = pickBatch(candidates, prefs, gapOk);
+  // série ou rappel devenus inutiles : on les retire (lus), puis on rechoisit
+  while (batch.length && !(await stillNeeded(base, uid, batch[0], { today }))) {
+    const drop = new Set(batch.map((n) => n.id));
+    await base.update(`notifications?id=${inList([...drop])}`, { read_at: now.toISOString() }).catch(() => {});
+    candidates = candidates.filter((n) => !drop.has(n.id));
+    batch = pickBatch(candidates, prefs, gapOk);
+  }
+  if (!batch.length) { if (candidates.length) summary.waiting += 1; return; }
 
   // on réserve d'abord (pushed_at) : deux passages en même temps n'enverront pas deux fois la même chose
   const claimed = await base.update(`notifications?id=${inList(batch.map((n) => n.id))}&pushed_at=is.null&read_at=is.null`, { pushed_at: now.toISOString() });
   if (!claimed.length) return;
   claimed.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
   const message = compose(claimed);
-  const delivered = await pushTo(base, subs, message, vapid, summary);
+  const kind = claimed[0].kind;
+  const left = Math.round((lifeHours(kind, typePref(prefs, kind)) * 3600000 - (now - new Date(claimed[0].created_at))) / 1000);
+  const delivered = await pushTo(base, subs, message, vapid, summary, { kind, ttl: Math.min(172800, Math.max(60, left || 86400)) });
   if (!delivered) { // rien reçu : on rend les notifications au prochain passage
     await base.update(`notifications?id=${inList(claimed.map((n) => n.id))}`, { pushed_at: null }).catch(() => {});
     return;
   }
-  await base.insert('push_log', [{ user_id: uid, sent_at: now.toISOString(), title: message.title, items: claimed.length }]);
+  const line = { user_id: uid, sent_at: now.toISOString(), title: message.title, items: claimed.length };
+  try { await base.insert('push_log', [{ ...line, kind }]); } catch { await base.insert('push_log', [line]); } // sans la migration V8 : pas de colonne « kind »
   summary.sent += 1;
   summary.items += claimed.length;
+}
+
+// ---------------------------------------------------------------------------
+//  1 bis. Le soir : série de jours qui va s'éteindre, rappels de retour
+// ---------------------------------------------------------------------------
+/** Nombre de jours d'affilée avec un visionnage, jusqu'à la veille de `today` (0 si déjà un aujourd'hui). */
+export function streakBefore(days, today) {
+  const set = new Set(days);
+  if (set.has(today)) return 0;
+  let n = 0;
+  for (let day = addDays(today, -1); set.has(day); day = addDays(day, -1)) n += 1;
+  return n;
+}
+
+export const STREAK_TEXTS = (n) => [
+  { title: 'Ta série s’éteint ce soir', body: `${n} jours d’affilée avec un film ou un épisode : un de plus avant minuit et ça continue.` },
+  { title: `${n} jours d’affilée`, body: 'Ne casse pas ta série maintenant : un épisode ce soir suffit.' },
+  { title: 'Encore quelques heures', body: `Ta série de ${n} jours tient à un visionnage d’ici minuit.` },
+  { title: `Ta série de ${n} jours`, body: 'Elle s’arrête à minuit si tu ne notes rien aujourd’hui.' },
+];
+/** `n` : nombre d'œuvres dans « À voir ». Un texte par jour d'absence, de plus en plus insistant. */
+export const COMEBACK_TEXTS = (days, n) => {
+  const list = n > 0 ? `${plural(n, 'œuvre t’attend', 'œuvres t’attendent')} dans « À voir ».` : 'Un tour dans « Pour toi » pour trouver quoi regarder ?';
+  if (days === 1) return [
+    { title: 'Envie d’un film ce soir ?', body: list },
+    { title: 'Ce soir, on regarde quoi ?', body: n > 0 ? 'Ta liste « À voir » a des idées pour toi.' : 'Pour toi a des idées, si tu veux.' },
+    { title: 'La séance est ouverte', body: n > 0 ? 'Choisis dans ta liste « À voir » : le plus dur est de commencer.' : 'Note le dernier film vu, les idées suivront.' },
+  ];
+  if (days === 2) return [
+    { title: 'Ta cinémathèque t’attend', body: list },
+    { title: 'Deux soirs sans rien', body: 'Tu as vu quelque chose ? Note-le avant d’oublier.' },
+    { title: 'Et le dernier film ?', body: 'Ta note manque encore à MaCinéthèque.' },
+  ];
+  return [
+    { title: 'Ça fait trois jours', body: list },
+    { title: 'On reprend ?', body: 'Ta liste, tes notes et tes amis sont toujours là.' },
+    { title: 'Dernier rappel', body: 'On ne t’embêtera plus : reviens quand tu veux.' },
+  ];
+};
+
+/** Les rappels du soir d'un utilisateur (jamais à quelqu'un qui n'est pas abonné : voir l'appelant). */
+async function eveningUser(base, uid, prefs, { today, summary }) {
+  const make = async (kind, ref, variants, url) => {
+    const used = (await base.select(`notifications?select=body&user_id=eq.${uid}&kind=eq.${kind}&order=created_at.desc&limit=8`)).map((r) => r.body);
+    const text = freshVariant(variants, used);
+    if (await base.rpc('notify', { uid, kind, ref, title: text.title, body: text.body, url })) summary.created += 1;
+  };
+  if (typePref(prefs, 'streak').on !== false) {
+    const rows = await base.select(`ratings?select=watched_on&user_id=eq.${uid}&watched_on=gte.${addDays(today, -120)}&watched_on=lte.${today}&limit=5000`);
+    const n = streakBefore(rows.map((r) => r.watched_on), today);
+    if (n >= RULES.streakMinDays) await make('streak', `serie:${today}`, STREAK_TEXTS(n), KIND_URL.streak);
+  }
+  if (typePref(prefs, 'comeback').on !== false) {
+    const [visit] = await base.select(`daily_visits?select=day&user_id=eq.${uid}&order=day.desc&limit=1`);
+    const away = visit ? daysBetween(visit.day, today) : 0;
+    if (RULES.comebackDays.includes(away)) {
+      const wanted = (await base.select(`watchlist?select=item_id&user_id=eq.${uid}&limit=500`)).length;
+      await make('comeback', `retour:${visit.day}:${away}`, COMEBACK_TEXTS(away, wanted), wanted ? '#/a-voir' : '#/pour-toi');
+    }
+  }
+}
+
+/** Une fois par soir et par personne (l'état est gardé dans app_secrets : NOTIF_SOIR). */
+async function eveningScan(base, subsOf, prefsOf, { now, summary }) {
+  let done = {};
+  try { done = JSON.parse((await base.select('app_secrets?select=value&name=eq.NOTIF_SOIR'))[0]?.value || '{}') || {}; } catch { done = {}; }
+  const fresh = {}; // on ne garde que les comptes encore abonnés
+  for (const [uid, subs] of subsOf) {
+    const prefs = prefsOf(uid);
+    const tz = safeZone(subs.find((sub) => sub.tz)?.tz);
+    const { date: today, hour } = zonedNow(now, tz);
+    fresh[uid] = done[uid] || '';
+    if (prefs.all_off || hour < RULES.eveningHour || inQuietHours(hour, prefs.quiet_start, prefs.quiet_end) || done[uid] === today) continue;
+    try { await eveningUser(base, uid, prefs, { today, summary }); fresh[uid] = today; } catch (error) { summary.errors.push(`soir ${uid.slice(0, 8)} : ${error.message}`); }
+  }
+  if (JSON.stringify(fresh) !== JSON.stringify(done)) await base.upsert('app_secrets', [{ name: 'NOTIF_SOIR', value: JSON.stringify(fresh) }]).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +602,8 @@ const TEST_MESSAGES = {
   goals: { title: 'Objectif presque atteint', body: 'Notification test : plus que 3 jours pour ton objectif.', url: '#/objectifs' },
   system: { title: 'MaCinéthèque', body: 'Notification test : tout fonctionne !', url: '#/reglages' },
   platforms: { title: 'Ton film', body: 'Notification test : vient d’arriver sur ta plateforme. Il est dans ta liste « À voir ».', url: '#/a-voir' },
+  streak: { title: 'Ta série s’éteint ce soir', body: 'Notification test : un épisode avant minuit et elle continue.', url: '#/ce-soir' },
+  comeback: { title: 'Envie d’un film ce soir ?', body: 'Notification test : ta liste « À voir » t’attend.', url: '#/a-voir' },
 };
 
 async function sendTest(base, env, vapid, uid, kind, now) {
@@ -472,7 +655,7 @@ export default async function handler(req, env, { now = new Date(), users = null
   }
 
   const { date: today, hour } = parisNow(now);
-  const summary = { ok: true, mode: 'cron', scanned: 0, created: 0, users: 0, sent: 0, items: 0, quiet: 0, limited: 0, allOff: 0, removed: 0, noDevice: 0, errors: [] };
+  const summary = { ok: true, mode: 'cron', scanned: 0, created: 0, users: 0, sent: 0, items: 0, quiet: 0, limited: 0, waiting: 0, allOff: 0, removed: 0, noDevice: 0, errors: [] };
   const only = Array.isArray(users) ? new Set(users) : null;
   const keep = (uid) => !only || only.has(uid);
 
@@ -483,7 +666,9 @@ export default async function handler(req, env, { now = new Date(), users = null
   const prefsOf = new Map(prefRows.map((row) => [row.user_id, { ...DEFAULT_PREFS, ...row }]));
   const prefs = (uid) => prefsOf.get(uid) || DEFAULT_PREFS;
   const subsOf = new Map();
-  for (const sub of await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth&limit=10000')) {
+  let subRows; // le plus récent d'abord : son fuseau fait foi (la colonne « tz » arrive avec la migration V8)
+  try { subRows = await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth,tz&order=created_at.desc&limit=10000'); } catch { subRows = await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth&order=created_at.desc&limit=10000'); }
+  for (const sub of subRows) {
     if (!pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS) || !keep(sub.user_id)) continue; // seulement les vrais services de notification
     subsOf.set(sub.user_id, [...(subsOf.get(sub.user_id) || []), sub]);
   }
@@ -506,11 +691,15 @@ export default async function handler(req, env, { now = new Date(), users = null
     }
   }
 
+  // 1 bis. série de jours et rappels de retour, en soirée
+  await eveningScan(base, subsOf, prefs, { now, summary });
+
   // 2. livraison : seulement ceux qui ont un téléphone (ou un ordinateur) abonné
   for (const [uid, subs] of subsOf) {
     summary.users += 1;
     try { await deliver(base, vapid, uid, prefs(uid), subs, { now, summary }); } catch (error) { summary.errors.push(`${uid.slice(0, 8)} : ${error.message}`); }
   }
   summary.noDevice = [...prefsOf.keys()].filter((uid) => keep(uid) && !subsOf.has(uid)).length;
+  console.log(`passage : ${summary.created} créées, ${summary.sent} envoyées, ${summary.removed} appareils retirés, ${summary.errors.length} erreurs`);
   return json(summary);
 }
