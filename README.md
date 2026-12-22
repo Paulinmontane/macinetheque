@@ -510,6 +510,12 @@ Aucun SQL, aucun réglage : tout est en ligne. Ce qui change quand tu notes ou a
 - **Plus rien ne saute** : les étoiles restent à leur place, le bouton « À voir » garde sa largeur (la rangée de boutons ne se réorganise plus), et l'encadré « Tu as préféré lequel ? » s'ouvre en faisant glisser la suite de la fiche.
 - **Le mode économie d'énergie de l'iPhone** (30 images/s) ne fait plus passer le site en « effets allégés » par erreur.
 
+### 7.9 Sauvegarde avant la V8 (rien à coller pour l'instant)
+
+La marche à suivre pour sauvegarder et revenir en arrière est dans [`supabase/sauvegarde/RETOUR.md`](supabase/sauvegarde/RETOUR.md). La copie de la base se fait juste avant le premier SQL de la V8. Tests (pile locale) : `node tests/sauvegarde/db.test.mjs`, `bash tests/sauvegarde/code.test.sh`, `node tests/sauvegarde/site.test.mjs`.
+
+---
+
 ## Utilisation
 
 | Action | Comment |
