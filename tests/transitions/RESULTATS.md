@@ -42,7 +42,7 @@ l'objectif » (corrigé après ce passage : la case se vide aussitôt).
 (la machine de test, chargée par 5 robots, est plus lente qu'un téléphone).
 
 **Safari (WebKit), clair et sombre** : mêmes passages complets, 337 et 340 appuis. Les seuls écarts (fin de transition
-pas encore jouée après 0,9 s, une image sautée) disparaissent quand la machine est moins chargée : revérifiés page par page.
+pas encore jouée après 0,9 s, une image sautée) disparaissent quand la machine est moins chargée : revérifiés sur les pages concernées.
 
 **Test permanent** (`tests/transitions/ui.test.mjs`, 43 contrôles) : 23 échouaient sur l'ancien site, 0 sur le nouveau.
 Verts sur iPhone 17 Pro (WebKit clair et sombre, Chromium), iPhone SE, Galaxy S24, Galaxy A55, Pixel 9 et ordinateur.
@@ -63,6 +63,11 @@ Verts sur iPhone 17 Pro (WebKit clair et sombre, Chromium), iPhone SE, Galaxy S2
 9. **Statistiques** : changer de période garde les chiffres d'avant (pâlis) pendant le calcul, au lieu de vider la page.
 10. **Animations légères / Réduire les animations** : partout de simples fondus, y compris fenêtres, gestes, étoiles,
     récap et célébrations.
+11. **Petits va-et-vient** trouvés par le passage en « Animations légères » (sans glissement, ils se voient mieux) :
+    ligne d'attente des Stats, note de Pour toi pendant « Rafraîchir », lignes des Récaps qui grandissaient.
+
+**Coût** : relever la page avant chaque appui prend 4 à 7 ms sur un processeur ralenti 4 fois, avec 900 œuvres
+(9 ms au pire) : moins qu'une image.
 
 ## Ce qu'on ne peut pas mesurer ici
 

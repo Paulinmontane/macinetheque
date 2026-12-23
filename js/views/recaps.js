@@ -84,8 +84,10 @@ export function renderRecaps(root, { open = null } = {}) {
       for (const recap of recaps) {
         if (controller.signal.aborted) return;
         const data = await getRecap(recap, cast, { fetchCached: readRecap });
-        if (data) loaded.set(`${recap.kind}:${recap.key}`, data);
-        paint();
+        if (!data) continue;
+        const key = `${recap.kind}:${recap.key}`;
+        loaded.set(key, data);
+        [...grid.children].find((el) => el.dataset.recap === key)?.replaceWith(card(recap)); // (seulement cette ligne : les autres affiches ne se rechargent pas)
       }
       if (open && !controller.signal.aborted) {
         const target = recaps.find((r) => `${r.kind}:${r.key}` === open);

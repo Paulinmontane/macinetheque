@@ -433,14 +433,18 @@ export function renderStats(root) {
   // ------------------------------------------------------------------ chargement
   draw();
   if (state.user && state.tmdb == null) loadTmdbRows().then(() => { if (view.tab === 'notes') draw(); }).catch(() => {});
-  ensureStatsData(controller.signal, (text) => { progress.replaceChildren(h('span', { class: 'spinner' }), text); })
+  // (la ligne d'attente pousse la page : seulement si le calcul dure, sinon tout descendrait puis remonterait)
+  let wait = '';
+  const late = setTimeout(() => { if (wait) progress.replaceChildren(h('span', { class: 'spinner' }), wait); wait = null; }, 600);
+  const ready = () => { clearTimeout(late); wait = ''; progress.replaceChildren(); };
+  ensureStatsData(controller.signal, (text) => { if (wait === null) progress.replaceChildren(h('span', { class: 'spinner' }), text); else wait = text; })
     .then((found) => {
       cast = found;
-      progress.replaceChildren();
+      ready();
       if (view.tab === 'gouts' || state.rev !== dessine) draw(); // les acteurs ne sont que dans « Goûts » ; ailleurs, seulement si une durée a changé
     })
-    .catch((error) => { if (!isAbort(error)) { progress.replaceChildren(); console.warn(error); } });
-  return () => controller.abort();
+    .catch((error) => { ready(); if (!isAbort(error)) console.warn(error); });
+  return () => { clearTimeout(late); controller.abort(); };
 }
 
 /** Photo ronde d'un acteur, ou ses initiales s'il n'y en a pas. */

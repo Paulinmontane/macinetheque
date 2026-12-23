@@ -127,7 +127,10 @@ export function renderForYou(root) {
     cold, startBox, fresh, note, rowsBox, list, more);
 
   // ------------------------------------------------------------------ affichage
-  const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
+  const setNote = (text, busy = false) => {
+    note.style.minHeight = busy ? `${note.offsetHeight}px` : ''; // (« Recherche… » tient sur une ligne : sans ça, la liste remonte puis redescend)
+    note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
+  };
 
   let classement = null; // dernier classement reçu (js/moteur.js)
   let tour = 0; // seul le dernier affichage demandé compte
