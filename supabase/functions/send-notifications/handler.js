@@ -258,21 +258,22 @@ export function followInfo(rows, inWatchlist) {
 /** Nouveaux épisodes des séries suivies : une notification par série (ref = les épisodes annoncés). */
 async function newEpisodes(base, uid, today, cache) {
   let series;
-  try { series = await base.select(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze&status=is.null`); } catch { // colonne « status » absente (migration pas collée)
-    series = await base.select(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze`);
+  try { series = await base.selectAll(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze&status=is.null`); } catch { // colonne « status » absente (migration pas collée)
+    series = await base.selectAll(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze`);
   }
   if (!series.length) return [];
   const rowsOf = new Map();
   const wanted = new Set();
   for (const part of chunk(series.map((s) => s.id), 100)) {
-    for (const r of await base.select(`ratings?select=item_id,season,episode&user_id=eq.${uid}&item_id=${inList(part)}&limit=20000`)) {
-      rowsOf.set(r.item_id, [...(rowsOf.get(r.item_id) || []), r]);
+    for (const r of await base.selectAll(`ratings?select=item_id,season,episode&user_id=eq.${uid}&item_id=${inList(part)}`)) {
+      if (!rowsOf.has(r.item_id)) rowsOf.set(r.item_id, []);
+      rowsOf.get(r.item_id).push(r);
     }
     for (const w of await base.select(`watchlist?select=item_id&user_id=eq.${uid}&item_id=${inList(part)}`)) wanted.add(w.item_id);
   }
   // épisodes déjà annoncés (ref « tvmaze:<id>:S01E02,S01E03 », aussi le format de la V4)
   const known = new Set();
-  for (const n of await base.select(`notifications?select=ref&user_id=eq.${uid}&kind=eq.series&ref=like.tvmaze:*`)) {
+  for (const n of await base.selectAll(`notifications?select=ref&user_id=eq.${uid}&kind=eq.series&ref=like.tvmaze:*`)) {
     const [, id, labels = ''] = n.ref.split(':');
     for (const label of labels.split(',')) known.add(`${id}:${label}`);
   }
@@ -390,7 +391,7 @@ export function sinceMonth(addedAt, today) {
 
 /** Films de la liste « à voir » qui sortent au cinéma aujourd'hui (ou il y a 2 jours au plus). */
 async function cinemaReleases(base, uid, today, env, cache) {
-  const wl = await base.select(`watchlist?select=item_id,added_at&user_id=eq.${uid}`);
+  const wl = await base.selectAll(`watchlist?select=item_id,added_at&user_id=eq.${uid}`, 'item_id');
   if (!wl.length) return [];
   const year = Number(today.slice(0, 4));
   const films = [];
@@ -627,7 +628,7 @@ async function eveningUser(base, uid, prefs, { today, summary }) {
     if (await base.rpc('notify', { uid, kind, ref, title: text.title, body: text.body, url })) summary.created += 1;
   };
   if (typePref(prefs, 'streak').on !== false) {
-    const rows = await base.select(`ratings?select=watched_on&user_id=eq.${uid}&watched_on=gte.${addDays(today, -120)}&watched_on=lte.${today}&limit=5000`);
+    const rows = await base.selectAll(`ratings?select=watched_on&user_id=eq.${uid}&watched_on=gte.${addDays(today, -120)}&watched_on=lte.${today}`);
     const n = streakBefore(rows.map((r) => r.watched_on), today);
     if (n >= RULES.streakMinDays) await make('streak', `serie:${today}`, STREAK_TEXTS(n), KIND_URL.streak);
   }
@@ -728,14 +729,14 @@ export default async function handler(req, env, { now = new Date(), users = null
   const keep = (uid) => !only || only.has(uid);
 
   let prefRows;
-  try { prefRows = await base.select('notification_prefs?select=*&limit=10000'); } catch {
+  try { prefRows = await base.selectAll('notification_prefs?select=*', 'user_id'); } catch {
     return json({ ...summary, ok: false, error: 'Table notification_prefs absente : colle d’abord supabase/migration_v5_social.sql dans Supabase.' }, 503);
   }
   const prefsOf = new Map(prefRows.map((row) => [row.user_id, { ...DEFAULT_PREFS, ...row }]));
   const prefs = (uid) => prefsOf.get(uid) || DEFAULT_PREFS;
   const subsOf = new Map();
   let subRows; // le plus récent d'abord : son fuseau fait foi (la colonne « tz » arrive avec la migration V8)
-  try { subRows = await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth,tz&order=created_at.desc&limit=10000'); } catch { subRows = await base.select('push_subscriptions?select=user_id,endpoint,p256dh,auth&order=created_at.desc&limit=10000'); }
+  try { subRows = await base.selectAll('push_subscriptions?select=user_id,endpoint,p256dh,auth,tz', 'created_at.desc,endpoint'); } catch { subRows = await base.selectAll('push_subscriptions?select=user_id,endpoint,p256dh,auth', 'created_at.desc,endpoint'); }
   for (const sub of subRows) {
     if (!pushHostAllowed(sub.endpoint, env.PUSH_EXTRA_HOSTS) || !keep(sub.user_id)) continue; // seulement les vrais services de notification
     subsOf.set(sub.user_id, [...(subsOf.get(sub.user_id) || []), sub]);

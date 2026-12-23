@@ -256,7 +256,7 @@ let loadGeneration = 0; // augmente à chaque déconnexion : une lecture lancée
 function snapshot() {
   return {
     items: [...state.items.values()],
-    ratings: state.ratings,
+    ratings: savedRatings(), // (les notes en attente ont leur propre file, voir OUTBOX)
     watchlist: [...state.watchlist.entries()],
     dismissed: [...state.dismissed.values()],
     recaps: [...state.recaps.values()],
@@ -366,9 +366,10 @@ const total = (values) => values.reduce((sum, value) => sum + (Number(value) || 
 export function localVersion() {
   const items = [...state.items.values()];
   const watch = [...state.watchlist.entries()];
+  const ratings = savedRatings();
   return {
     items: [items.length, latest(items, 'updated_at')],
-    ratings: [state.ratings.length, latest(state.ratings, 'updated_at'), total(state.ratings.map((row) => row.id))],
+    ratings: [ratings.length, latest(ratings, 'updated_at'), total(ratings.map((row) => row.id))],
     watchlist: [watch.length, watch.reduce((max, [, at]) => (stampKey(at) > max ? stampKey(at) : max), ''), total(watch.map(([id]) => id))],
   };
 }
@@ -432,7 +433,7 @@ async function readDelta(server) {
   const local = localVersion();
   const [items, ratings, watchlist] = await Promise.all([
     syncTable('items', [...state.items.values()], server.items, itemsVersion),
-    syncTable('ratings', state.ratings, server.ratings, ratingsVersion),
+    syncTable('ratings', savedRatings(), server.ratings, ratingsVersion),
     // liste à voir : petite, et ses lignes ne sont jamais modifiées (ajout / retrait) : relue entière si elle a changé
     sameTable(local.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at'),
   ]);
@@ -821,7 +822,11 @@ function afterFinish(item, before) {
  * n'efface aucun épisode, et inversement.
  */
 export const saveRating = serial(async (itemData, target, patch) => {
-  try { return await saveRatingNow(itemData, target, patch); } catch (error) {
+  try {
+    const done = await saveRatingNow(itemData, target, patch);
+    dropPending(done.item.id, target); // la note en attente (déjà comprise dans celle-ci) ne doit pas repasser par-dessus
+    return done;
+  } catch (error) {
     if (!isNetworkError(error)) throw error;
     // pas de réseau : une œuvre déjà dans ma collection se note quand même, la note part au retour du réseau
     const known = itemData.id ? state.items.get(itemData.id) : findItem(itemData.source, itemData.source_id);
@@ -893,26 +898,48 @@ function writeOutbox(list, uid = state.user?.id) {
 /** Nombre de notes données hors ligne, pas encore envoyées. */
 export const pendingCount = () => readOutbox().length;
 
-/** La ligne affichée pour une note en attente (par-dessus la note enregistrée, s'il y en a une). */
-function pendingRow(entry, current) {
+/**
+ * La ligne affichée pour une note en attente, par-dessus la note enregistrée s'il y en a une. Celle-ci est
+ * gardée telle quelle dans `base` (V8) : c'est d'elle qu'on repart à l'envoi, sinon son commentaire, sa date
+ * et ses autres détails seraient remplacés par du vide.
+ */
+function pendingRow(entry, base) {
   return {
-    ...(current || {}), id: current?.id ?? `attente:${entry.key}`, user_id: state.user?.id, item_id: entry.itemId,
+    ...(base || {}), id: base?.id ?? `attente:${entry.key}`, user_id: state.user?.id, item_id: entry.itemId,
     season: entry.season, episode: entry.episode,
-    rating: current?.rating ?? null, comment: current?.comment ?? null, watched_on: current?.watched_on ?? null, runtime: current?.runtime ?? null,
-    ...entry.patch, pending: true,
+    rating: base?.rating ?? null, comment: base?.comment ?? null, watched_on: base?.watched_on ?? null, runtime: base?.runtime ?? null,
+    ...entry.patch, pending: true, base: base || null,
   };
 }
+
+/** La note enregistrée sous une ligne affichée : elle-même, celle que recouvre une note en attente, ou null. */
+function savedRow(row) {
+  if (!row?.pending) return row || null;
+  if (row.base) return row.base;
+  if (typeof row.id !== 'number') return null; // jamais envoyée : la base ne la connaît pas
+  const { pending, base, ...saved } = row; // (copie de l'appareil faite avant la V8 mission 7 : pas de `base`)
+  return saved;
+}
+/** Mes notes telles que la base les connaît (sans celles qui attendent sur l'appareil). */
+const savedRatings = () => (state.ratings.some((row) => row.pending) ? state.ratings.map(savedRow).filter(Boolean) : state.ratings);
 
 /** Remet les notes en attente dans state.ratings (après une relecture des données). */
 function overlayPending() {
   const list = readOutbox();
   if (!list.length) return;
-  const byKey = new Map(state.ratings.map((row) => [targetKey(row.item_id, row.season, row.episode), row]));
+  const byKey = new Map(savedRatings().map((row) => [targetKey(row.item_id, row.season, row.episode), row]));
   for (const entry of list) {
     if (!state.items.has(entry.itemId)) continue;
-    byKey.set(entry.key, pendingRow(entry, byKey.get(entry.key)?.pending ? null : byKey.get(entry.key)));
+    byKey.set(entry.key, pendingRow(entry, byKey.get(entry.key)));
   }
   state.ratings = [...byKey.values()];
+}
+
+/** Retire de la file la note en attente de cette cible (envoyée autrement, ou supprimée). */
+function dropPending(itemId, target) {
+  const list = readOutbox();
+  const key = targetKey(itemId, target?.season ?? null, target?.episode ?? null);
+  if (list.some((entry) => entry.key === key)) writeOutbox(list.filter((entry) => entry.key !== key));
 }
 
 /** Note donnée sans réseau : gardée sur l'appareil et affichée tout de suite. */
@@ -928,7 +955,7 @@ function queueRating(item, target, patch) {
   if (merged.rating != null) merged.rating = state.v7 ? roundHalf(merged.rating) : Math.min(5, Math.max(1, Math.round(merged.rating)));
   const entry = { key, itemId: item.id, season, episode, patch: merged, at: new Date().toISOString() };
   writeOutbox([...list.filter((e) => e.key !== key), entry]);
-  const row = pendingRow(entry, current?.pending ? null : current);
+  const row = pendingRow(entry, savedRow(current));
   state.ratings = state.ratings.filter((r) => r !== current).concat(row);
   emit();
   return { item, rating: row, removedFromWatchlist: false, offline: true };
@@ -946,16 +973,19 @@ export const flushPending = serial(async () => {
   for (const entry of list) {
     const item = state.items.get(entry.itemId);
     if (item) {
-      // la ligne en attente est retirée : saveRatingNow repart de la vraie note enregistrée (s'il y en a une)
+      // la ligne en attente s'efface : saveRatingNow repart de la vraie note enregistrée (s'il y en a une)
       const shown = getRating(entry.itemId, entry.season, entry.episode);
-      if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== shown);
+      const base = shown?.pending ? savedRow(shown) : null;
+      if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== shown).concat(base || []);
       try {
         await saveRatingNow(item, { season: entry.season, episode: entry.episode }, entry.patch);
         sent += 1;
       } catch (error) {
-        if (shown?.pending) state.ratings = state.ratings.concat(shown);
-        if (isNetworkError(error)) break; // toujours pas de réseau : on réessaiera
-        console.warn('[Hors ligne] note refusée :', error.message); // refusée par la base : on ne la garde pas
+        if (isNetworkError(error)) { // toujours pas de réseau : on réessaiera
+          if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== base).concat(shown);
+          break;
+        }
+        console.warn('[Hors ligne] note refusée :', error.message); // refusée par la base : la note d'avant reste
       }
     }
     rest = rest.filter((e) => e.key !== entry.key);
@@ -969,8 +999,10 @@ export const flushPending = serial(async () => {
 export const deleteRating = serial(async (itemId, season = null, episode = null) => {
   const current = getRating(itemId, season, episode);
   if (!current) return;
-  check(await sb.from('ratings').delete().eq('id', current.id));
-  state.ratings = state.ratings.filter((row) => row.id !== current.id);
+  const saved = savedRow(current); // (null : note donnée hors ligne, la base ne la connaît pas encore)
+  if (saved) check(await sb.from('ratings').delete().eq('id', saved.id));
+  dropPending(itemId, { season, episode }); // sinon elle reviendrait au retour du réseau
+  state.ratings = state.ratings.filter((row) => row !== current);
   await cleanupItem(itemId);
   emit();
 });

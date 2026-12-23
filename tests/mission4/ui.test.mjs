@@ -265,6 +265,43 @@ const saved = (await rest(A, `ratings?item_id=eq.${wanted.id}`)).data || [];
 check('… et la note (4) est dans la base', saved.length === 1 && Number(saved[0].rating) === 4, JSON.stringify(saved));
 await p.waitForTimeout(3500);
 check('le bandeau disparaît ensuite', !(await p.locator('.offbar').isVisible()));
+// V8 mission 7 : re-noter sans réseau une œuvre déjà notée ne change QUE la note (commentaire, date et saison gardés) ;
+// supprimer une note en attente la retire vraiment
+const again = await item(A, { source_id: `Q4666${run}`, title: 'Déjà Noté' });
+await rate(A, again, 3, '2024-05-06', { comment: 'Mon vieux commentaire' });
+const blank = await item(A, { source_id: `Q4667${run}`, title: 'Pas Encore Noté' });
+await rest(A, 'watchlist', { method: 'POST', body: { item_id: blank.id } });
+await p.reload();
+await p.waitForSelector('.topbar', { timeout: 20000 });
+await p.waitForTimeout(2500);
+const offlineState = () => p.evaluate(async (ids) => { const { state } = await import('./js/store.js'); return ids.map((id) => state.ratings.filter((r) => r.item_id === id).map((r) => [Number(r.rating), r.comment, r.watched_on])); }, [again.id, blank.id]);
+await p.ctx.setOffline(true);
+await p.waitForTimeout(300);
+await p.evaluate(async (ids) => {
+  const { state, saveRating } = await import('./js/store.js');
+  await saveRating(state.items.get(ids[0]), {}, { rating: 4 });
+  await saveRating(state.items.get(ids[0]), {}, { rating: 4.5 }); // (deux fois de suite)
+  await saveRating(state.items.get(ids[1]), {}, { rating: 2 });
+}, [again.id, blank.id]);
+check('re-noter sans réseau : à l’écran, commentaire et date restent', JSON.stringify((await offlineState())[0]) === JSON.stringify([[4.5, 'Mon vieux commentaire', '2024-05-06']]), JSON.stringify(await offlineState()));
+await p.evaluate(async (id) => { const { deleteRating } = await import('./js/store.js'); await deleteRating(id).catch((e) => e); }, blank.id);
+check('supprimer une note en attente : retirée de l’écran et de la file', (await offlineState())[1].length === 0 && /1 note en attente/.test(await p.innerText('.offbar')), await p.innerText('.offbar'));
+await p.ctx.setOffline(false);
+await p.waitForFunction(() => /envoyée/.test(document.querySelector('.offbar')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});
+const kept = (await rest(A, `ratings?item_id=eq.${again.id}`)).data || [];
+check('… et dans la base : la note change (4,5), le commentaire et la date restent', kept.length === 1 && Number(kept[0].rating) === 4.5 && kept[0].comment === 'Mon vieux commentaire' && kept[0].watched_on === '2024-05-06', JSON.stringify(kept));
+check('… la note supprimée hors ligne ne revient pas', ((await rest(A, `ratings?item_id=eq.${blank.id}`)).data || []).length === 0);
+// re-notée hors ligne puis appli fermée : à la réouverture (copie de l'appareil), rien ne se perd non plus
+await p.ctx.setOffline(true);
+await p.evaluate(async (id) => { const { state, saveRating } = await import('./js/store.js'); await saveRating(state.items.get(id), {}, { rating: 1.5 }); }, again.id);
+await p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pagehide')); });
+await p.waitForTimeout(600);
+await p.ctx.setOffline(false);
+await p.reload();
+let reopened = [];
+for (let i = 0; i < 30; i++) { reopened = (await rest(A, `ratings?item_id=eq.${again.id}`)).data || []; if (Number(reopened[0]?.rating) === 1.5) break; await p.waitForTimeout(500); }
+p.errors = p.errors.filter((e) => !/due to access control checks/.test(e)); // (WebKit : une requête coupée par le mode hors ligne)
+check('appli fermée puis rouverte : note envoyée (1,5), commentaire et date gardés', reopened.length === 1 && Number(reopened[0].rating) === 1.5 && reopened[0].comment === 'Mon vieux commentaire' && reopened[0].watched_on === '2024-05-06', JSON.stringify(reopened));
 // une note restée en attente d'une visite précédente (appli fermée sans réseau) part toute seule à la réouverture
 const left = await item(A, { source_id: `Q4777${run}`, title: 'Laissé Hors Ligne' });
 await p.evaluate(([uid, id]) => localStorage.setItem(`macinetheque:attente:${uid}`, JSON.stringify([{ key: `${id}||`, itemId: id, season: null, episode: null, patch: { rating: 3, watched_on: '2026-12-01' }, at: new Date().toISOString() }])), [A.id, left.id]);

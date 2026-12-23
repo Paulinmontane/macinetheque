@@ -9,6 +9,18 @@ export function db(env) {
       if (!r.ok) throw new Error(`${path} : HTTP ${r.status}`);
       return r.json();
     },
+    /**
+     * Toutes les lignes, même très nombreuses : la base n'en renvoie jamais plus de 1 000 à la fois
+     * (quel que soit `limit`), on lit donc page par page. `order` : une colonne sans doublon.
+     */
+    async selectAll(path, order = 'id', size = 1000) {
+      const rows = [];
+      for (;;) {
+        const part = await this.select(`${path}&order=${order}&limit=${size}&offset=${rows.length}`);
+        rows.push(...part);
+        if (part.length < size) return rows;
+      }
+    },
     async insert(table, rows) {
       const r = await fetch(`${base}/${table}`, { method: 'POST', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify(rows) });
       if (!r.ok) throw new Error(`${table} : HTTP ${r.status} ${await r.text()}`);

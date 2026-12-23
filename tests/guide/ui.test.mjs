@@ -444,6 +444,39 @@ if (part(6)) {
   await w.close2();
 }
 
+// ============================================================================
+if (part(7)) {
+  console.log('— 7. deux comptes l’un après l’autre sur le même téléphone (V8 mission 7)');
+  const pal = await mk('copain'); const first = await mk('premier', { prefs: { guide: guide(4) } });
+  await rpc(first, 'friend_request', { target_pseudo: pal.pseudo }); await rpc(pal, 'friend_accept', { other: first.id });
+  await rest(first, 'friend_shares', { method: 'POST', body: { owner: first.id, friend: pal.id, shares: null } });
+  const it = await addItem(first, film(0)); await rate(first, it, 4);
+  const p = await open(first);
+  await p.go(`#/oeuvre/wikidata/${it.source_id}`, '#ma-note .ww__toggle');
+  await p.locator('#ma-note .ww__toggle').first().click();
+  await p.waitForFunction((name) => document.querySelector('.ww')?.innerText.includes(name), pal.pseudo, { timeout: 10000 });
+  await p.go('#/reglages/compte', '.btn--danger');
+  await p.locator('.btn--danger', { hasText: 'Se déconnecter' }).click();
+  await p.waitForSelector('#auth-email', { timeout: 15000 });
+  const second = await mk('second', { pseudo: false });
+  const mine = await addItem(second, film(1)); // (déjà une œuvre dans « À voir », pour ouvrir une fiche)
+  await rest(second, 'watchlist', { method: 'POST', body: { item_id: mine.id } });
+  await p.fill('#auth-email', second.email);
+  await p.fill('#auth-password', 'motdepasse123');
+  await p.click('button[type=submit]');
+  await p.waitForSelector('.topbar', { timeout: 20000 });
+  check('le 2e compte a aussi sa visite de départ', await p.waitForSelector('.visit.is-visible', { timeout: 20000 }).then(() => true, () => false));
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(800);
+  await p.go(`#/oeuvre/wikidata/${mine.source_id}`, '#ma-note .star');
+  await p.locator('#ma-note .star').nth(3).click();
+  await p.waitForSelector('#ma-note .ww__toggle', { timeout: 10000 });
+  await p.locator('#ma-note .ww__toggle').first().click();
+  await p.waitForTimeout(1500);
+  check('… et ne voit pas les amis du 1er dans « Avec qui »', !(await p.text('.ww')).includes(pal.pseudo), await p.text('.ww'));
+  await p.close2();
+}
+
 check('aucune erreur JavaScript', errors.length === 0, [...new Set(errors)].slice(0, 6).join('\n'));
 await b.close();
 done();
