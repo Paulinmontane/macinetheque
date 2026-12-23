@@ -8,7 +8,7 @@
 //  pour le total, mais compte comme le plus ancien : si c'est lui qui débloque
 //  le badge, la date est inconnue (null) et le jour de la détection sert de date.
 // ============================================================================
-import { buildViewings, inPeriod, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
+import { viewingsOf, inPeriod, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
 import { isAnime } from './anime.js';
 
 // ---------------------------------------------------------------------------
@@ -66,9 +66,12 @@ function reachedDates(dates, levels) {
   return { value: sorted.length, dates: levels.map((target) => (sorted.length >= target ? sorted[target - 1] : null)) };
 }
 
+/** Visionnages du plus ancien au plus récent (dates inconnues d'abord). Comparaison directe : bien plus rapide que localeCompare. */
+const parDate = (viewings) => [...viewings].sort((a, b) => { const x = a.date || ''; const y = b.date || ''; return x < y ? -1 : x > y ? 1 : 0; });
+
 /** Choses DIFFÉRENTES (genres, pays…) : jour où la N-ième nouvelle chose est vue. */
 function distinctDates(viewings, keysOf, levels) {
-  const ordered = [...viewings].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const ordered = parDate(viewings);
   const seen = new Set();
   const firsts = [];
   for (const v of ordered) {
@@ -94,7 +97,7 @@ function firstPerWork(viewings) {
 
 /** Heures de visionnage : jour où le total dépasse chaque seuil (en heures). */
 function hoursDates(viewings, levels) {
-  const ordered = [...viewings].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const ordered = parDate(viewings);
   let minutes = 0;
   const dates = levels.map(() => null);
   for (const v of ordered) {
@@ -151,13 +154,14 @@ const countNow = (count, levels) => ({ value: count ?? 0, dates: levels.map((tar
 
 /**
  * Calcule l'état des 16 badges.
- *   extra : { friends, sharedLists, goals, today } (amis, listes partagées : null = pas encore connus)
+ *   extra : { friends, sharedLists, goals, today, rev } (amis, listes partagées : null = pas encore connus ;
+ *           rev : version des données, pour ne pas refaire un calcul déjà fait)
  * Renvoie [{ ...définition, value, level, next, dates }] :
  *   level : niveau obtenu (0 = aucun) ; next : seuil suivant (null = tout obtenu)
  *   dates : pour chaque niveau, 'AAAA-MM-JJ', '' (obtenu, date inconnue) ou null (pas obtenu)
  */
 export function computeBadges(items, ratings, extra = {}) {
-  const data = buildViewings(items, ratings);
+  const data = viewingsOf(items, ratings, extra.rev);
   const today = extra.today || new Date().toISOString().slice(0, 10);
   const views = data.viewings;
   const films = views.filter((v) => v.kind === 'film');
@@ -211,11 +215,11 @@ const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400
  *   expected  : où l'on devrait en être à cette date (au prorata des jours)
  *   perMonth  : films par mois à voir pour y arriver (mois restants, mois en cours compris)
  */
-export function goalProgress(prefs, items, ratings, today) {
+export function goalProgress(prefs, items, ratings, today, rev = null) {
   const target = Math.floor(Number(prefs?.goal?.films));
   if (!Number.isFinite(target) || target < 1) return null;
   const year = today.slice(0, 4);
-  const data = buildViewings(items, ratings);
+  const data = viewingsOf(items, ratings, rev);
   const done = data.viewings.filter((v) => v.kind === 'film' && inPeriod(v.date, { kind: 'year', key: year })).length;
   const dayOfYear = daysBetween(`${year}-01-01`, today) + 1;
   const daysInYear = daysBetween(`${year}-01-01`, `${Number(year) + 1}-01-01`);

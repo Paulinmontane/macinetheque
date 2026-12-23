@@ -207,7 +207,7 @@ if (want(3)) {
   await post('dismissed_suggestions', Array.from({ length: 1050 }, (_, i) => ({ source: 'wikidata', source_id: `Q88${i}`, type: 'film', title: `Refus ${i}` })));
   const listId = crypto.randomUUID();
   await rest(u, 'lists', { method: 'POST', body: { id: listId, user_id: u.id, name: 'Énorme liste' } });
-  await post('list_items', Array.from({ length: 1020 }, (_, i) => ({ list_id: listId, source: 'wikidata', source_id: `Q99${i}`, type: 'film', title: `Liste ${i}`, position: i + 1 })));
+  await post('list_items', Array.from({ length: 1020 }, (_, i) => ({ list_id: listId, source: 'wikidata', source_id: `Q99${i}`, type: 'film', title: `Liste ${i}`, position: i + 1, poster_url: i > 2 ? `https://affiches.example/${i}.jpg` : null })));
   const p = await open(b, { phone: true });
   await cutOthers(p);
   await login(p, u);
@@ -215,9 +215,11 @@ if (want(3)) {
   const got = await p.evaluate(async ([id, list]) => {
     const { state, changeNumbering } = await import('./js/store.js');
     const { buildExport } = await import('./js/backup.js');
-    const { fetchList } = await import('./js/lists.js');
+    const { fetchList, fetchLists } = await import('./js/lists.js');
     const out = { refus: state.dismissed.size, notes: state.ratings.length };
     out.liste = (await fetchList(list)).items.length;
+    const [card] = await fetchLists();
+    out.apercu = [card.count, card.covers.map((c) => c.match(/\d+/)[0]).join()];
     out.export = (await buildExport()).listes[0].items.length;
     const serie = state.items.get(id);
     const rows = state.ratings.map(({ season, episode, rating, comment, watched_on, runtime }) => ({ season, episode, rating, comment, watched_on, runtime }));
@@ -227,6 +229,7 @@ if (want(3)) {
   }, [show.id, listId]);
   check('1 050 idées écartées : toutes connues (les plus récentes aussi)', got.refus === 1050, JSON.stringify(got));
   check('liste de 1 020 œuvres : complète à l’écran et dans l’export', got.liste === 1020 && got.export === 1020, JSON.stringify(got));
+  check('page Mes listes : le bon nombre, et seulement les 4 premières affiches', JSON.stringify(got.apercu) === JSON.stringify([1020, '3,4,5,6']), JSON.stringify(got));
   check('série de 1 100 épisodes : changer de numérotation les garde tous à l’écran', got.notes === 1100 && got.apres === 1100, JSON.stringify(got));
   check('aucune erreur JavaScript (gros compte)', !p.errors.length, p.errors.join('|'));
   await p.context().close();

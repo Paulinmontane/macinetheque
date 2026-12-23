@@ -154,3 +154,19 @@ Même banc, compte plein (1 560 œuvres, 10 946 notes, 12 amis). **Les sources d
 *Prêt* : comme plus haut (contenu affiché, plus aucun rond visible) ; pour l'import, toutes les œuvres cherchées. Les mesures sur iPhone varient d'environ ±0,4 s d'une fois à l'autre (Prochainement 2e ouverture : 0,35 à 0,6 s ; 7 h plus tard : 1,4 à 2,1 s). Plus de requêtes pour Prochainement en 1re ouverture : 3 programmes web plus petits (mondial, États-Unis, Royaume-Uni) au lieu d'un gros par jour, demandés 6 à la fois.
 
 **Vérifié avec les vraies sources** (pile locale, compte de test, iPhone 13 en mode clair) : Prochainement avec le vrai TVMaze en 2,5 s (56 programmes, aucune erreur ; premières et prochain épisode des *Simpson* affichés), 7 h plus tard en 0,3 s (une seule requête `updates/shows?since=day`) ; recherche « the office » + Entrée : une seule requête TVMaze (reprise de la barre), 8 affiches demandées sur 9 cartes. Wikidata ne répond pas au navigateur dans notre environnement de test (il répond aux autres outils) : la partie « films » de la recherche n'a pas pu y être vérifiée en vrai.
+
+## Audit après la V8 (23 décembre 2026)
+
+Même banc (iPhone, 4G lente, compte plein), site d'avant la V8 (`cf0219d`) contre site d'après l'audit. Écarts de moins de 0,4 s : bruit de mesure.
+
+| Scénario | Avant la V8 | V8 avant l'audit | Après l'audit |
+|---|---|---|---|
+| Statistiques, 1re ouverture : prêt / plus rien ne bouge | 0,27 s / 1,12 s | 0,75 s / 1,71 s | 0,37 s / 0,68 s |
+| Statistiques, 2e ouverture : plus rien ne bouge / écran bloqué | 1,05 s / 222 ms | 1,48 s / 681 ms | 0,43 s / 163 ms |
+| Badges, 1re ouverture : prêt / écran bloqué | 340 ms / 457 ms | | 183 ms / 119 ms |
+| Prochainement, 1re ouverture : prêt | 7,5 s | 5,8 s | 5,8 s |
+| Mes listes, 1re ouverture : prêt, données | 347 ms, 98 Ko | | 276 ms, 81 Ko |
+| Connexion → collection prête | 2,6 s, 737 Ko | 2,9 s, 780 Ko | 2,9 s, 780 Ko |
+
+Classement de « Pour toi » (processeur seul, mêmes données, même résultat) : 390 → 150 ms pour 200 suggestions, 1 836 → 514 ms pour 500.
+Le démarrage charge 8 petits fichiers de plus (+14 Ko compressés, une seule fois : ils restent dans le cache du téléphone).

@@ -20,15 +20,17 @@ function check({ data, error }) {
  * reçue, le pseudo de son propriétaire (owner).
  */
 export async function fetchLists() {
+  // la base compte les œuvres et ne donne que 4 affiches par liste (une liste peut en avoir 2 000)
   const rows = check(await sb.from('lists')
-    .select('*, list_items(poster_url, position), list_members(user_id)').order('updated_at', { ascending: false }));
+    .select('*, total:list_items(count), covers:list_items(poster_url), list_members(user_id)')
+    .not('covers.poster_url', 'is', null).order('position', { referencedTable: 'covers' }).limit(4, { referencedTable: 'covers' })
+    .order('updated_at', { ascending: false }));
   const others = [...new Set(rows.filter((l) => l.user_id !== state.user.id).map((l) => l.user_id))];
   const pseudoOf = await fetchPseudos(others).catch(() => new Map()); // (sans les pseudos : « Un ami »)
   return rows.map((list) => {
-    const items = [...(list.list_items || [])].sort((a, b) => a.position - b.position);
     const mine = list.user_id === state.user.id;
     return {
-      ...list, count: items.length, covers: items.map((i) => i.poster_url).filter(Boolean).slice(0, 4), mine,
+      ...list, count: list.total?.[0]?.count || 0, covers: (list.covers || []).map((i) => i.poster_url), mine,
       shared: mine ? (list.list_members || []).length : 0,
       owner: mine ? '' : pseudoOf.get(list.user_id) || 'Un ami',
     };

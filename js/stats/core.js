@@ -256,6 +256,18 @@ export function buildViewings(items, ratings) {
   return { viewings, seasons: finished, incomplete };
 }
 
+let derniers = { items: null, ratings: null, rev: null, data: null };
+/**
+ * Les mêmes visionnages, gardés tant que rien n'a changé (plusieurs milliers d'épisodes à relire sinon) :
+ * les statistiques, les objectifs et les badges se partagent ce seul calcul.
+ *   rev : numéro de version des données (state.rev) ; sans lui (serveur, tests), tout est recalculé.
+ */
+export function viewingsOf(items, ratings, rev) {
+  if (rev == null) return buildViewings(items, ratings);
+  if (derniers.items !== items || derniers.ratings !== ratings || derniers.rev !== rev) derniers = { items, ratings, rev, data: buildViewings(items, ratings) };
+  return derniers.data;
+}
+
 // ---------------------------------------------------------------------------
 //  Œuvres et acteurs (table item_cast)
 // ---------------------------------------------------------------------------

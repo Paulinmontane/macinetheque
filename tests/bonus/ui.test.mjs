@@ -254,6 +254,8 @@ if (want(5)) {
   const neuf = await mk(`ne${run}`.slice(0, 10));
   await rpc(u, 'friend_request', { target_pseudo: lea.pseudo }); await rpc(lea, 'friend_accept', { other: u.id });
   await rpc(u, 'friend_request', { target_pseudo: neuf.pseudo }); await rpc(neuf, 'friend_accept', { other: u.id });
+  // le partage avec ces deux amis est déjà choisi : sinon la feuille « nouvel ami » peut s'ouvrir par-dessus la page pendant le test
+  for (const ami of [lea, neuf]) await rest(u, 'friend_shares', { method: 'POST', body: { owner: u.id, friend: ami.id, shares: null } });
   // Léa adore la science-fiction et Villeneuve, déteste les comédies ; elle ne me montre PAS ses notes
   for (const [i, [genres, r]] of [[['Science-fiction'], 5], [['Science-fiction'], 5], [['Science-fiction'], 4], [['Comédie'], 1], [['Comédie'], 1], [['Thriller'], 4]].entries()) {
     await rate(lea, await item(lea, { source: 'wikidata', source_id: `Q88200${i}${run.length}`, title: `Film de Léa ${i}`, genres, directors: i === 0 ? [ref(P.villeneuve)] : [] }), r);

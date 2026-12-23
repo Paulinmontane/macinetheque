@@ -10,7 +10,7 @@ import { emptyState, pageHeader, poster, itemUrl } from '../ui/cards.js';
 import { barChart, rankList } from '../ui/charts.js';
 import { starDisplay } from '../ui/stars.js';
 import {
-  buildViewings, shiftPeriod, periodLabel, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES, matchesGenre,
+  viewingsOf, shiftPeriod, periodLabel, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES, matchesGenre,
 } from '../stats/core.js';
 import { montrer, stats } from '../moteur.js';
 import { timeTab, publicPanel, tastesTab, recordsTab, friendsTab } from './stats-more.js';
@@ -22,11 +22,7 @@ import { statsDoors } from '../ui/doors.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
 
 // Visionnages calculés une seule fois par version des données (dates de la barre de période, classement entre amis).
-let memo = { rev: -1, ratings: null, data: null };
-function viewings() {
-  if (memo.rev !== state.rev || memo.ratings !== state.ratings) memo = { rev: state.rev, ratings: state.ratings, data: buildViewings(state.items, state.ratings) };
-  return memo.data;
-}
+const viewings = () => viewingsOf(state.items, state.ratings, state.rev);
 
 // Réglages gardés tant que l'onglet reste ouvert
 const view = { period: { kind: 'all', key: '' }, actors: 'all', notes: 'works', tab: 'resume', kind: 'all', genre: '' };
@@ -80,11 +76,13 @@ export function renderStats(root) {
   const body = h('div', { class: 'stats-body' });
   root.replaceChildren(pageHeader('Statistiques', STATS_SUB), statsDoors(), progress, body);
 
+  let dessine = -1; // version des données du dernier affichage
   let turn = 0; // seul le dernier affichage demandé compte (on peut changer de période avant la réponse)
   function draw() {
     if (!body.isConnected) return;
     turn += 1;
     const mine = turn;
+    dessine = state.rev;
     const today = todayISO();
     const { kind, genre, period } = view;
     const live = () => mine === turn && body.isConnected;
@@ -429,7 +427,11 @@ export function renderStats(root) {
   draw();
   if (state.user && state.tmdb == null) loadTmdbRows().then(() => { if (view.tab === 'notes') draw(); }).catch(() => {});
   ensureStatsData(controller.signal, (text) => { progress.replaceChildren(h('span', { class: 'spinner' }), text); })
-    .then((found) => { cast = found; progress.replaceChildren(); draw(); })
+    .then((found) => {
+      cast = found;
+      progress.replaceChildren();
+      if (view.tab === 'gouts' || state.rev !== dessine) draw(); // les acteurs ne sont que dans « Goûts » ; ailleurs, seulement si une durée a changé
+    })
     .catch((error) => { if (!isAbort(error)) { progress.replaceChildren(); console.warn(error); } });
   return () => controller.abort();
 }

@@ -25,13 +25,15 @@ export function makeIdf(docs) {
 }
 const idfOf = (idf, keyword) => idf.map.get(keyword) ?? idf.fallback;
 
-/** Norme du vecteur de goûts (poids × rareté), gardée sur le profil tant que la rareté ne change pas. */
-function profileNorm(themes, idf, scale) {
-  if (themes._norm?.idf === idf) return themes._norm.value;
+/** Norme du vecteur de goûts (poids × rareté) et thème le plus aimé, gardés sur le profil tant que la rareté ne change pas. */
+function profileNorm(themes, idf) {
+  if (themes._norm?.idf === idf) return themes._norm;
+  let scale = 0.05;
+  for (const facet of themes.values()) if (facet.w > scale) scale = facet.w; // le thème le plus aimé = 1
   let sum = 0;
   for (const [keyword, facet] of themes) sum += ((facet.w / scale) * idfOf(idf, keyword)) ** 2;
-  themes._norm = { idf, value: Math.sqrt(sum) };
-  return themes._norm.value;
+  themes._norm = { idf, scale, value: Math.sqrt(sum) };
+  return themes._norm;
 }
 
 /**
@@ -42,9 +44,7 @@ function profileNorm(themes, idf, scale) {
 export function themeMatch(keywords, themes, idf) {
   const list = [...new Set(keywords || [])].filter((keyword) => !NOISE.has(keyword));
   if (!list.length || !themes?.size) return { cos: 0, best: null };
-  let scale = 0.05;
-  for (const facet of themes.values()) if (facet.w > scale) scale = facet.w; // le thème le plus aimé = 1
-  const pnorm = profileNorm(themes, idf, scale);
+  const { value: pnorm, scale } = profileNorm(themes, idf);
   if (!pnorm) return { cos: 0, best: null };
   let dot = 0;
   let cnorm = 0;

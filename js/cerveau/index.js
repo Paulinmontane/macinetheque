@@ -7,10 +7,11 @@
 //  les mêmes résultats.
 //
 //  `d` (les données) : { items: Map, ratings: [], watchlist: [ids], dismissed: [lignes],
-//    tmdbRows: Map(id → { keywords, rating_public, … }), muted, cast: Map(œuvre → acteurs) }
+//    tmdbRows: Map(id → { keywords, rating_public, … }), muted, cast: Map(œuvre → acteurs),
+//    rev: version des données (navigateur seulement : ce qui n'a pas changé n'est pas recalculé) }
 // ============================================================================
 import { GENRE_IDS } from '../api/wikidata.js';
-import { buildViewings, collectionOf, inPeriod, matchesGenre } from '../stats/core.js';
+import { collectionOf, inPeriod, matchesGenre, viewingsOf } from '../stats/core.js';
 import { buildProfile, mmrOrder, scoreCandidate, seedsOf, withCorpus, withDiscoveries } from './gouts.js';
 import { buildRows, catchUpPeople, facetRows, tasteMap } from './rangees.js';
 import {
@@ -137,7 +138,7 @@ const ACTEURS = 10; // acteurs affichés par classement
  *   period : { kind, key }   kind : 'all' | 'film' | 'serie'   genre : '' ou un genre   today : 'AAAA-MM-JJ'
  */
 export function stats(d, { period, kind = 'all', genre = '', today }) {
-  const toutes = buildViewings(d.items, d.ratings);
+  const toutes = viewingsOf(d.items, d.ratings, d.rev);
   let data = toutes;
   let { ratings } = d;
   if (kind !== 'all' || genre) { // on garde seulement les œuvres voulues AVANT tout calcul, donc toute la page suit
@@ -181,7 +182,7 @@ export function stats(d, { period, kind = 'all', genre = '', today }) {
 }
 
 /** Les données d'un récap (mois ou année), ou null si rien n'a été vu. */
-export const recap = (d, { period, today }) => computeRecap(buildViewings(d.items, d.ratings), d.ratings, d.items, d.cast, period, today);
+export const recap = (d, { period, today }) => computeRecap(viewingsOf(d.items, d.ratings, d.rev), d.ratings, d.items, d.cast, period, today);
 
 /** « Tu te souviens ? » : ce que j'avais aimé à la même période, une autre année, ou null. */
 export const souvenir = (d, { period }) => memoryOf(d.ratings, d.items, period);

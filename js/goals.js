@@ -19,7 +19,7 @@
 // ============================================================================
 import { sb } from './supabase.js';
 import { state, subscribe, savePrefs } from './store.js';
-import { buildViewings, goalStatus, challengeScore } from './stats/core.js';
+import { viewingsOf, goalStatus, challengeScore } from './stats/core.js';
 import { publishActivity } from './activity.js';
 import { celebrateGoal } from './ui/celebrate.js';
 import { todayISO, formatNumber, shiftDate } from './utils.js';
@@ -100,12 +100,8 @@ export function kindNoun(kind, genre = null) {
 // ---------------------------------------------------------------------------
 //  Calculs (mis en mémoire tant que les données ne changent pas)
 // ---------------------------------------------------------------------------
-let memo = { rev: -1, ratings: null, data: null };
 /** Visionnages (js/stats/core.js), recalculés seulement si les données ont changé. */
-export function viewingsData() {
-  if (memo.rev !== state.rev || memo.ratings !== state.ratings) memo = { rev: state.rev, ratings: state.ratings, data: buildViewings(state.items, state.ratings) };
-  return memo.data;
-}
+export const viewingsData = () => viewingsOf(state.items, state.ratings, state.rev);
 
 /** Mes objectifs avec leur état du jour : [{ goal, status }] (en cours, ou archivés). */
 export function goalStatuses({ archived = false } = {}) {
