@@ -4127,6 +4127,7 @@ notify pgrst, 'reload schema';
 --       ci-dessous : personne ne voit le vote d'un autre avant le résultat.
 --    4. Deux types de notifications de plus : « recos » et « soiree ».
 --    5. Fil d'activité : corriger une note corrige aussi la ligne déjà publiée.
+--    6. pseudos() : les pseudos de mes amis et de mes demandes, sans le reste du profil.
 --
 --  Sans ce fichier, le site marche comme avant : ces options restent cachées
 --  (le site demande potes_ready()).
@@ -4171,11 +4172,10 @@ create table if not exists public.recommendations (
 );
 create index if not exists recommendations_to on public.recommendations (to_user) where seen_at is null;
 alter table public.recommendations enable row level security;
+-- Aucun accès direct (RLS sans règle) : seulement par les fonctions ci-dessous. Celui qui recommande ne sait donc pas
+-- si son ami a regardé, et une recommandation d'un ancien ami ne s'affiche plus.
 revoke all on public.recommendations from anon, authenticated;
-grant select on public.recommendations to authenticated;
 drop policy if exists "recommandations : envoyées ou reçues" on public.recommendations;
-create policy "recommandations : envoyées ou reçues" on public.recommendations for select to authenticated
-  using ((select auth.uid()) in (from_user, to_user)); -- (écriture : seulement par les fonctions ci-dessous)
 
 /**
  * Recommande une œuvre à un ou plusieurs amis (10 au plus), avec un petit mot
@@ -4265,7 +4265,7 @@ create or replace function public.night_label(at timestamptz) returns text
   language sql stable set search_path = '' as $$
   select (array['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'])[extract(dow from p)::integer + 1]
     || case when p::date - (now() at time zone 'Europe/Paris')::date > 6
-         then ' ' || extract(day from p)::integer || ' ' || (array['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'])[extract(month from p)::integer]
+         then ' ' || case when extract(day from p) = 1 then '1er' else extract(day from p)::integer::text end || ' ' || (array['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'])[extract(month from p)::integer]
          else '' end
     || ' ' || extract(hour from p)::integer || ' h' || case when extract(minute from p) > 0 then ' ' || to_char(p, 'MI') else '' end
   from (select at at time zone 'Europe/Paris' as p) x
@@ -4285,7 +4285,7 @@ begin
     select string_agg(public.pseudo_of(o.user_id), ', ' order by public.pseudo_of(o.user_id)) into others
     from public.movie_night_members o where o.night_id = p_night and o.user_id <> m.user_id;
     perform public.notify(m.user_id, 'soiree', 'gagnant:' || p_night, (n.films -> p_winner::integer ->> 'title') || ' gagne',
-      public.night_label(n.starts_at) || ', avec ' || others || '.', '#/ce-soir?soiree=' || p_night);
+      public.night_label(n.starts_at) || coalesce(', avec ' || others, '') || '.', '#/ce-soir?soiree=' || p_night);
   end loop;
 end $$;
 revoke all on function public.night_announce(uuid, smallint, uuid) from public, anon, authenticated;
@@ -4423,6 +4423,19 @@ end $$;
 revoke all on function public.my_nights() from public, anon;
 grant execute on function public.my_nights() to authenticated;
 
+/** Un ami retiré (ou bloqué) quitte mes soirées à venir, et moi les siennes : plus de notifications, et son vote ne compte plus. */
+create or replace function public.after_unfriend_nights() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.movie_night_members m using public.movie_nights n
+  where n.id = m.night_id and n.starts_at > now()
+    and ((n.owner = old.requester and m.user_id = old.addressee) or (n.owner = old.addressee and m.user_id = old.requester));
+  return old;
+end $$;
+revoke all on function public.after_unfriend_nights() from public, anon, authenticated;
+drop trigger if exists friendships_nights on public.friendships;
+create trigger friendships_nights after delete on public.friendships for each row execute function public.after_unfriend_nights();
+
 /** Appelée par send-notifications (toutes les 15 min) : dépouille les votes terminés (renvoie leur nombre) et efface les soirées passées depuis 30 jours. */
 create or replace function public.nights_finish_due() returns integer
   language plpgsql security definer set search_path = '' as $$
@@ -4449,7 +4462,20 @@ create policy "activité : corriger la sienne" on public.activity for update to 
   using ((select auth.uid()) = user_id and kind = 'rated') with check ((select auth.uid()) = user_id);
 
 -- ----------------------------------------------------------------------------
--- 6. Le site demande : ce fichier est-il collé ? (en dernier : tout le reste est prêt)
+-- 6. Les pseudos de mes amis et de mes demandes en cours (rien d'autre de leur profil)
+-- ----------------------------------------------------------------------------
+create or replace function public.pseudos(ids uuid[]) returns table (user_id uuid, pseudo text)
+  language sql stable security definer set search_path = '' as $$
+  select p.user_id, p.pseudo from public.profiles p
+  where p.user_id = any (ids) and coalesce(cardinality(ids), 0) <= 5000 and not public.is_banned(p.user_id)
+    and (p.user_id = auth.uid() or exists (select 1 from public.friendships f
+      where (f.requester = auth.uid() and f.addressee = p.user_id) or (f.requester = p.user_id and f.addressee = auth.uid())))
+$$;
+revoke all on function public.pseudos(uuid[]) from public, anon;
+grant execute on function public.pseudos(uuid[]) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 7. Le site demande : ce fichier est-il collé ? (en dernier : tout le reste est prêt)
 -- ----------------------------------------------------------------------------
 create or replace function public.potes_ready() returns boolean language sql immutable set search_path = '' as $$ select true $$;
 revoke all on function public.potes_ready() from public, anon;

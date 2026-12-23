@@ -17,11 +17,13 @@ import { matchAll, lookup, score } from '../import/match.js';
 import { datePicker } from '../ui/datepicker.js';
 
 const VERIFIED = '19/11/2026'; // date de la dernière vérification des procédures
-const JOB = 'macinetheque:import-job'; // import en cours (pour reprendre si la page se ferme)
+// import en cours (pour reprendre si la page se ferme) ; une clé par compte : un autre compte du même appareil ne le voit pas
+const JOB = () => `macinetheque:import-job:${state.user?.id || ''}`;
+try { localStorage.removeItem('macinetheque:import-job'); } catch { /* ancienne clé, sans compte */ }
 const plural = (n, one, many = `${one}s`) => `${formatNumber(n)} ${n > 1 ? many : one}`;
-const loadJob = () => { try { return JSON.parse(localStorage.getItem(JOB) || 'null'); } catch { return null; } };
-const saveJob = (job) => { try { localStorage.setItem(JOB, JSON.stringify(job)); } catch { /* mémoire pleine */ } };
-const dropJob = () => { try { localStorage.removeItem(JOB); } catch { /* rien */ } };
+const loadJob = () => { try { return JSON.parse(localStorage.getItem(JOB()) || 'null'); } catch { return null; } };
+const saveJob = (job) => { try { localStorage.setItem(JOB(), JSON.stringify(job)); } catch { /* mémoire pleine */ } };
+const dropJob = () => { try { localStorage.removeItem(JOB()); } catch { /* rien */ } };
 
 // ---------------------------------------------------------------------------
 //  Illustrations sobres (SVG, couleurs du thème) — pas de logos de marques

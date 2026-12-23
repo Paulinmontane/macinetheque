@@ -37,7 +37,8 @@ r = await rpc(L, 'recommend_work', { p_friends: [A.id], p_work: work(3, { poster
 const three = (await rpc(A, 'my_recos')).data.find((x) => x.source_id === 'Q3');
 check('affiche douteuse retirée, mot limité à 200 caractères', three && three.poster_url === null && three.message.length === 200, JSON.stringify(three));
 check('écriture directe dans la table : refusée', (await rest(L, 'recommendations', { method: 'POST', body: { from_user: L.id, to_user: X.id, ...work(9) } })).status >= 400);
-check('Inès ne voit pas ce que Léo m’envoie', (await rest(I, 'recommendations')).data.length === 0 && (await rpc(I, 'my_recos')).data.length === 0);
+check('Inès ne voit pas ce que Léo m’envoie', (await rpc(I, 'my_recos')).data.length === 0);
+check('lecture directe de la table : refusée, même à Léo (il ne sait pas si j’ai regardé)', (await Promise.all([rest(L, 'recommendations?select=seen_at'), rest(A, 'recommendations'), rest(I, 'recommendations')])).every((x) => x.status === 403));
 await rpc(I, 'recos_seen', { p_ids: [mine[0].id] });
 check('une autre personne ne peut pas la marquer vue', (await rpc(A, 'my_recos')).data.length === 2);
 await rpc(A, 'recos_seen', { p_ids: [mine[0].id] });
@@ -93,9 +94,32 @@ check('refus : 2 films, doublon, date passée, trop loin, inconnu seul', await b
 sql(`update public.movie_nights set starts_at = now() - interval '31 days', vote_until = now() - interval '31 days' where id = '${N}'`);
 await rpc('service', 'nights_finish_due');
 check('soirée passée depuis plus de 30 jours : effacée', sql(`select count(*) from public.movie_nights where id = '${N}'`) === '0' && sql(`select count(*) from public.movie_nights where id = '${N2}'`) === '1');
+// une soirée à venir d'Inès avec Léo et moi, une de Léo avec moi ; puis on se retire des amis
+const N4 = (await rpc(A, 'night_create', { p_friends: [L.id, I.id], p_films: films, p_at: inHours(60) })).data;
+const N5 = (await rpc(L, 'night_create', { p_friends: [A.id], p_films: films, p_at: inHours(70) })).data;
+await rpc(L, 'night_vote', { p_night: N4, p_choice: 1 });
 // on se retire des amis : plus de soirée ni de recommandation visible
 await rest(A, `friendships?or=(and(requester.eq.${A.id},addressee.eq.${L.id}),and(requester.eq.${L.id},addressee.eq.${A.id}))`, { method: 'DELETE' });
 check('plus amis : ses recommandations et mes soirées disparaissent chez l’autre', (await rpc(A, 'my_recos')).data.length === 0 && !(await rpc(L, 'my_nights')).data.some((x) => x.id === N2));
+night = (await rpc(A, 'my_nights')).data.find((x) => x.id === N4);
+check('il quitte aussi ma soirée à venir (Inès y reste, son vote à lui ne compte plus)', night.members.length === 2 && night.members.some((m) => m.pseudo === I.pseudo) && !(await rpc(L, 'my_nights')).data.some((x) => x.id === N4));
+const before = (await notifs(L, 'soiree')).length;
+await rpc(A, 'night_cancel', { p_night: N4 });
+check('… et n’en reçoit plus de notification', (await notifs(L, 'soiree')).length === before && (await notifs(I, 'soiree')).at(-1).title === 'Soirée ciné annulée');
+await rpc(L, 'night_vote', { p_night: N5, p_choice: 2 });
+night = (await rpc(L, 'my_nights')).data.find((x) => x.id === N5);
+check('sa soirée continue sans moi, et sans moi le résultat ne plante pas', night.status === 'done' && night.winner === 2 && night.members.length === 1 && (await notifs(A, 'soiree')).every((x) => x.body !== null && !x.url.includes(N5) || x.title.startsWith('Soirée ciné de')));
+check('date du 1er du mois : « 1er »', sql(`select public.night_label(((date_trunc('month', (now() at time zone 'Europe/Paris') + interval '2 months')) + interval '20 hours 30 minutes') at time zone 'Europe/Paris')`).match(/^\S+ 1er \S+ 20 h 30$/) !== null);
+
+console.log('— 2 bis. pseudos');
+await rpc(X, 'friend_request', { target_pseudo: A.pseudo }); // une demande en attente
+const names = async (u, ids) => (await rpc(u, 'pseudos', { ids })).data;
+r = await names(A, [A.id, I.id, X.id, L.id]);
+check('je lis ceux de mes amis et de mes demandes, pas ceux des autres', r.length === 3 && !r.some((p) => p.user_id === L.id) && r.every((p) => Object.keys(p).join() === 'user_id,pseudo'), JSON.stringify(r));
+check('Inès ne lit pas celui d’un inconnu ; sans connexion : refusé', (await names(I, [X.id, L.id])).length === 0 && (await rpc(null, 'pseudos', { ids: [A.id] })).status >= 400);
+sql(`update auth.users set banned_until = '2999-12-31' where id = '${X.id}'`);
+check('compte suspendu : invisible', (await names(A, [X.id])).length === 0);
+sql(`update auth.users set banned_until = null where id = '${X.id}'`);
 
 console.log('— 3. avec qui, où');
 const it = (await rest(A, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'wikidata', source_id: `Q${run}`, type: 'film', title: 'Vu au ciné' } })).data[0];

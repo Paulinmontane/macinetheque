@@ -41,14 +41,30 @@ export async function saveProfile(patch) {
   }
 }
 
+/**
+ * Les pseudos de ces comptes (Map identifiant → pseudo) : amis et demandes en cours.
+ * Selon la version de la base, ils se lisent dans la table des profils ou par la
+ * fonction pseudos() : on ne demande à la fonction que ceux que la table n'a pas donnés.
+ */
+export async function fetchPseudos(ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  for (const p of check(await sb.from('profiles').select('user_id, pseudo').in('user_id', ids))) out.set(p.user_id, p.pseudo);
+  const missing = ids.filter((id) => !out.has(id));
+  if (missing.length && state.potes) { // (pseudos() arrive avec migration_v8_potes.sql)
+    const { data } = await sb.rpc('pseudos', { ids: missing });
+    for (const p of data || []) out.set(p.user_id, p.pseudo);
+  }
+  return out;
+}
+
 /** Mes amis, demandes reçues et demandes envoyées (avec leurs pseudos). */
 export async function loadFriendships() {
   const rows = check(await sb.from('friendships').select('requester, addressee, status, created_at').order('created_at', { ascending: false }));
   const me = state.user.id;
   const otherOf = (row) => (row.requester === me ? row.addressee : row.requester);
   const ids = [...new Set(rows.map(otherOf))];
-  const profiles = ids.length ? check(await sb.from('profiles').select('user_id, pseudo').in('user_id', ids)) : [];
-  const pseudoOf = new Map(profiles.map((p) => [p.user_id, p.pseudo]));
+  const pseudoOf = await fetchPseudos(ids);
   const make = (row) => ({ id: otherOf(row), pseudo: pseudoOf.get(otherOf(row)) || 'Ami', since: row.created_at });
   return {
     friends: rows.filter((r) => r.status === 'accepted').map(make),

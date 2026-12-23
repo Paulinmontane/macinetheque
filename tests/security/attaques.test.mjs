@@ -30,7 +30,7 @@ await rest(A, 'watchlist', { method: 'POST', body: { item_id: item.id } });
 const privList = (await rest(A, 'lists', { method: 'POST', prefer: 'return=representation', body: { user_id: A.id, name: 'Privée', visibility: 'private' } })).data[0];
 await rest(A, 'list_items', { method: 'POST', body: { list_id: privList.id, source: 'wikidata', source_id: 'Q1', type: 'film', title: 'Film privé' } });
 const goal = (await rest(A, 'goals', { method: 'POST', prefer: 'return=representation', body: { kind: 'films', period: 'year', target: 10, title: 'Objectif' } })).data[0];
-const act = (await rest(A, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: 'Q1', type: 'film', title: 'Dune', rating: 5 } })).data[0];
+const act = (await rest(A, 'activity?select=id', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: 'Q1', type: 'film', title: 'Dune', rating: 5 } })).data[0];
 const chal = (await rest(A, 'challenges', { method: 'POST', prefer: 'return=representation', body: { owner: A.id, title: 'Défi', kind: 'films', starts_on: '2026-12-01', ends_on: '2026-12-31' } })).data[0];
 await rest(A, 'challenge_members', { method: 'POST', body: { challenge_id: chal.id, user_id: A.id, status: 'joined' } });
 await rest(A, 'user_settings', { method: 'POST', body: { user_id: A.id, prefs: { secret: 1 } } });
@@ -142,7 +142,7 @@ const hugeLi = await rest(C, 'list_items', { method: 'POST', body: { list_id: li
 check('un élément de liste de 200 000 caractères est refusé', !ok(hugeLi), `${hugeLi.status}`);
 const hugeDismiss = await rest(C, 'dismissed_suggestions', { method: 'POST', body: { source: 'wikidata', source_id: 'Q5', type: 'film', title: big(200_000) } });
 check('une suggestion écartée de 200 000 caractères est refusée', !ok(hugeDismiss), `${hugeDismiss.status}`);
-const badPoster = await rest(C, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', title: 'x', poster_url: 'http://exemple.test/pixel.gif' } });
+const badPoster = await rest(C, 'activity?select=poster_url', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', title: 'x', poster_url: 'http://exemple.test/pixel.gif' } });
 check('une affiche en http:// est passée en https:// dans le fil', !ok(badPoster) || badPoster.data[0].poster_url === 'https://exemple.test/pixel.gif', JSON.stringify(badPoster.data).slice(0, 120));
 const badListPoster = await rest(C, 'list_items', { method: 'POST', prefer: 'return=representation', body: { list_id: listJunk.id, source: 'wikidata', source_id: 'Q2', type: 'film', title: 'x', poster_url: 'javascript:alert(1)' } });
 check('une affiche « javascript: » est retirée d’une liste publique', !ok(badListPoster) || badListPoster.data[0].poster_url === null, JSON.stringify(badListPoster.data).slice(0, 120));
@@ -153,7 +153,7 @@ const burst = async (n, fn) => { let accepted = 0; for (let i = 0; i < n; i++) i
 // C devient ami de B pour pouvoir commenter
 await rpc(C, 'friend_request', { target_pseudo: B.pseudo }); await rpc(B, 'friend_accept', { other: C.id });
 await rest(B, 'friend_shares', { method: 'POST', body: { owner: B.id, friend: C.id, shares: all } });
-const bact = (await rest(B, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', title: 'Alien', rating: 4 } })).data[0];
+const bact = (await rest(B, 'activity?select=id', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', title: 'Alien', rating: 4 } })).data[0];
 const comments = await burst(40, (i) => rest(C, 'activity_comments', { method: 'POST', body: { activity_id: bact.id, body: `spam ${i}` } }));
 check('rafale de 40 commentaires en quelques secondes → freinée', comments < 40, `${comments} acceptés sur 40`);
 const trans = await rest(C, 'translations_cache', { method: 'POST', body: Array.from({ length: 3001 }, (_, i) => ({ hash: `${run}-${i}-`.padEnd(64, 'a'), translated: 'traduction piégée' })) });
@@ -162,7 +162,7 @@ const ppl = await rest(C, 'people', { method: 'POST', body: Array.from({ length:
 check('20 001 faux acteurs en un jour → refusés', !ok(ppl), `${ppl.status}`);
 const lst = await rest(C, 'lists', { method: 'POST', body: Array.from({ length: 201 }, (_, i) => ({ user_id: C.id, name: `L${i}` })) });
 check('201 listes pour un seul compte → refusées', !ok(lst), `${lst.status}`);
-const backdated = await rest(B, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'started', title: 'Antidatée', created_at: '2000-01-01T00:00:00Z' } });
+const backdated = await rest(B, 'activity?select=created_at', { method: 'POST', prefer: 'return=representation', body: { kind: 'started', title: 'Antidatée', created_at: '2000-01-01T00:00:00Z' } });
 check('impossible d’antidater une ligne pour passer sous les limites', !ok(backdated) || backdated.data[0].created_at.startsWith(new Date().toISOString().slice(0, 4)), JSON.stringify(backdated.data).slice(0, 120));
 const pr = await rest(C, 'people?select=*&limit=1');
 check('caches partagés : impossible de voir qui a ajouté quoi', !ok(pr) || !Object.keys(pr.data[0] || {}).includes('created_by'), JSON.stringify(pr.data).slice(0, 120));

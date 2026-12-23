@@ -185,7 +185,7 @@ console.log('\n— 5. Amis : notes à demi-étoile vues par un ami, fil d’acti
   check('A voit la note 4,5 de B comme un nombre (pas de texte, pas d’arrondi)', Array.isArray(frA) && frA.some((r) => r.rating === 4.5), JSON.stringify(frA));
   const act = (await rpc(A, 'friends_activity')).data;
   check('friends_activity renvoie 4,5', Array.isArray(act) && act.some((r) => r.rating === 4.5), JSON.stringify(act));
-  const feedPost = await rest(B, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: films[0].source_id, type: 'film', title: 'Demi Film 1', rating: 4.5 } });
+  const feedPost = await rest(B, 'activity?select=id', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: films[0].source_id, type: 'film', title: 'Demi Film 1', rating: 4.5 } });
   check('B publie « a noté 4,5★ » dans le fil', feedPost.status === 201, JSON.stringify(feedPost.data));
   const feed = (await rpc(A, 'friends_feed')).data;
   check('friends_feed renvoie la note 4,5 de B à A', Array.isArray(feed) && feed.some((r) => r.rating === 4.5), JSON.stringify(feed)?.slice(0, 200));

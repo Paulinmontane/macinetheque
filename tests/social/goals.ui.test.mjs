@@ -66,7 +66,7 @@ await p.getByRole('link', { name: 'Noter la série' }).click();
 await p.waitForTimeout(600);
 check('« Noter la série » ouvre la fiche avec ?noter et ferme l’écran', p.url().endsWith('#/oeuvre/tvmaze/17861?noter') && (await p.locator('.celebrate').count()) === 0, p.url());
 await p.waitForTimeout(800);
-let act = (await rest(A, `activity?user_id=eq.${A.id}&order=id`)).data;
+let act = (await rest('service', `activity?user_id=eq.${A.id}&order=id`)).data;
 check('fil : season 1, season 2, finished', ['season:1', 'season:2', 'finished:'].every((k) => act.some((a) => `${a.kind}:${a.season ?? ''}` === k)), JSON.stringify(act.map((a) => a.kind + a.season)));
 check('fil : pas de « started » (déjà commencée avant)', !act.some((a) => a.kind === 'started'));
 // ---- film noté pour la première fois (moins d'animations)
@@ -91,7 +91,7 @@ check('un tap ferme l’écran', true);
 await p.emulateMedia({ reducedMotion: 'no-preference' });
 await p.evaluate(() => localStorage.removeItem('macinetheque:ajout'));
 await p.waitForTimeout(800);
-act = (await rest(A, `activity?user_id=eq.${A.id}&kind=eq.rated`)).data;
+act = (await rest('service', `activity?user_id=eq.${A.id}&kind=eq.rated`)).data;
 check('fil : « rated » 5★ pour le film', act.some((a) => a.rating === 5 && a.title === 'Premier Contact'), JSON.stringify(act));
 // ---- import : jamais de célébration
 await p.evaluate(async (run) => {
@@ -101,7 +101,7 @@ await p.evaluate(async (run) => {
 }, run);
 await p.waitForTimeout(2200);
 check('import : aucune célébration', (await p.locator('.celebrate').count()) === 0);
-check('import : rien dans le fil', !(await rest(A, `activity?user_id=eq.${A.id}&title=eq.Import`)).data.length);
+check('import : rien dans le fil', !(await rest('service', `activity?user_id=eq.${A.id}&title=eq.Import`)).data.length);
 
 // ---- 6b : page Objectifs
 const showGoals = (page) => page.evaluate(async () => { const m = await import('/js/views/goals.js'); window.__stopGoals?.(); window.__stopGoals = m.renderGoals(document.getElementById('view')); });
@@ -119,7 +119,7 @@ const soiree = (await rest(A, 'goals?period=eq.day')).data[0];
 check('instantané goals.progress écrit', soiree?.progress?.period === today && soiree.progress.done === 1 && soiree.progress.target === 1 && soiree.progress.streak === 1, JSON.stringify(soiree?.progress));
 const notif = (await rest(A, 'notifications?kind=eq.goals')).data;
 check('notification « objectif atteint » créée et déjà lue', notif.length === 1 && notif[0].read_at, JSON.stringify(notif));
-check('fil : objectif privé → pas d’activité « goal »', !(await rest(A, `activity?user_id=eq.${A.id}&kind=eq.goal`)).data.length);
+check('fil : objectif privé → pas d’activité « goal »', !(await rest('service', `activity?user_id=eq.${A.id}&kind=eq.goal`)).data.length);
 // personnalisé : 20 épisodes par mois
 await p.locator('details.goal-form > summary', { hasText: 'Personnalisé' }).click();
 await p.selectOption('#goal-kind', 'episodes');
