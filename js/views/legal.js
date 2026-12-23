@@ -88,7 +88,7 @@ function privacy() {
         'Toi : tout.',
         'Tes amis : seulement ce que tu choisis dans Profil → « Ce que tes amis voient ». Les autres utilisateurs ne voient rien de toi, à part ton pseudo s’ils te cherchent pour t’ajouter.',
         'Une recommandation : seulement l’ami à qui tu l’envoies. Une soirée ciné : seulement les invités, qui voient qui a voté, et le nombre de votes par film à la fin, jamais le choix de chacun.',
-        'L’administrateur du site : ton email, ton pseudo, ta date d’inscription, ta dernière visite, le nombre de tes visites, d’œuvres et de notes. Jamais le détail de ce que tu regardes ou notes. Il voit aussi la liste des titres ajoutés récemment sur le site, sans savoir qui les a ajoutés.',
+        'L’administrateur du site : ton email, ton pseudo, ta date d’inscription, ta dernière visite, le nombre de tes visites, d’œuvres et de notes, et où tu en es de la visite de départ. Jamais le détail de ce que tu regardes ou notes. Il voit aussi la liste des titres ajoutés récemment sur le site, sans savoir qui les a ajoutés.',
       ])),
     section('Prestataires et pays',
       list([

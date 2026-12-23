@@ -129,10 +129,11 @@ export function renderAdmin(root, { standalone = false } = {}) {
     const failed = [overview, daily, users, health, history, errors, log].find((r) => r.error);
     if (failed) { body.replaceChildren(h('p', { class: 'form__error' }, `Lecture impossible : ${failed.error.message}`)); return; }
     // V7 : « Aujourd'hui », notifications, alertes copie (null tant que migration_v7_admin.sql n'est pas collée)
-    const [todayRes, bouclier] = await Promise.all([sb.rpc('admin_today_data').then((r) => r, () => ({ data: null })), lireBouclier()]);
+    const [todayRes, bouclier, tutoRes] = await Promise.all([sb.rpc('admin_today_data').then((r) => r, () => ({ data: null })), lireBouclier(),
+      sb.rpc('admin_tuto').then((r) => r, () => ({ error: true }))]); // (absent tant que migration_v8_tuto.sql n'est pas collée)
     const { data: { session } } = await sb.auth.getSession();
     const self = (users.data || []).find((u) => u.id === session?.user?.id);
-    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], t: todayRes.error ? null : todayRes.data || null, name: self?.pseudo || '', bouclier, at: new Date() };
+    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], t: todayRes.error ? null : todayRes.data || null, name: self?.pseudo || '', bouclier, tuto: tutoRes.error ? null : new Map((tutoRes.data || []).map((row) => [row.id, row])), at: new Date() };
     status.textContent = `À jour à ${data.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
     if (manual) toast('Données à jour');
     draw();
@@ -203,6 +204,15 @@ export function renderAdmin(root, { standalone = false } = {}) {
     ...(u.banni ? [h('span', { class: 'badge admin__badge--ban' }, 'banni')] : []),
   ];
 
+  /** Visite de départ : « Finie », « En cours (Noter un film) », « Pas vue »… (null : suivi pas encore disponible). */
+  const SCREEN_NAMES = { 1: 'Tes goûts', 2: 'Plateformes', 3: 'Noter un film', 6: 'Noter une série', 5: 'Fonctions', 4: 'Amis' };
+  function tutoText(u) {
+    const row = data.tuto?.get(u.id);
+    if (!row) return null;
+    if (row.etat === 'en_cours') return SCREEN_NAMES[row.etape] ? `En cours (${SCREEN_NAMES[row.etape]})` : 'En cours';
+    return { finie: 'Finie', pas_vue: 'Pas vue', dispense: 'Dispensé' }[row.etat] || null;
+  }
+
   function usersPage() {
     if (view.open) {
       const u = data.users.find((x) => x.id === view.open);
@@ -214,19 +224,19 @@ export function renderAdmin(root, { standalone = false } = {}) {
     const filters = [['tous', 'Tous'], ['actifs', 'Actifs (7 j)'], ['inactifs', 'Inactifs (30 j)'], ['admins', 'Admins'], ['bannis', 'Bannis']];
     const chips = h('div', { class: 'segmented segmented--small' }, filters.map(([id, label]) => h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(view.filter === id), onClick: () => { view.filter = id; draw(); } }, label)));
     const wrap = h('div', { class: 'admin__table-wrap' });
-    const cols = [['pseudo', 'Pseudo / email'], ['inscrit_le', 'Inscrit'], ['derniere_visite', 'Dernière visite'], ['visites_30_jours', 'Visites 30 j'], ['oeuvres', 'Œuvres'], ['notes', 'Notes']];
+    const cols = [['pseudo', 'Pseudo / email'], ['inscrit_le', 'Inscrit'], ['derniere_visite', 'Dernière visite'], ['visites_30_jours', 'Visites 30 j'], ['oeuvres', 'Œuvres'], ['notes', 'Notes'], ...(data.tuto ? [['tuto', 'Visite']] : [])];
     function paintTable() {
       const q = view.search.trim().toLowerCase();
       const keep = { tous: () => true, actifs: (u) => daysAgo(u.derniere_visite) != null && daysAgo(u.derniere_visite) < 7, inactifs: (u) => daysAgo(u.derniere_visite) == null || daysAgo(u.derniere_visite) >= 30, admins: (u) => u.admin, bannis: (u) => u.banni }[view.filter] || (() => true);
       const rows = data.users.filter(keep).filter((u) => !q || `${u.pseudo || ''} ${u.email}`.toLowerCase().includes(q))
-        .sort((a, b) => { const x = a[view.sort] ?? ''; const y = b[view.sort] ?? ''; const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y)); return view.desc ? -c : c; });
+        .sort((a, b) => { const value = (u) => (view.sort === 'tuto' ? tutoText(u) : u[view.sort]) ?? ''; const x = value(a); const y = value(b); const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y)); return view.desc ? -c : c; });
       wrap.replaceChildren(h('table', { class: 'admin__table' },
         h('thead', {}, h('tr', {}, cols.map(([key, label]) => h('th', { scope: 'col' }, h('button', { class: 'admin__sort', type: 'button', onClick: () => { view.desc = view.sort === key ? !view.desc : true; view.sort = key; paintTable(); } }, label, view.sort === key ? (view.desc ? ' ↓' : ' ↑') : ''))))),
         h('tbody', {}, rows.map((u) => h('tr', { class: 'admin__row', tabindex: 0, onClick: () => { view.open = u.id; draw(); }, onKeydown: (e) => { if (e.key === 'Enter') { view.open = u.id; draw(); } } },
           h('td', {}, h('strong', {}, u.pseudo || u.email.split('@')[0]), ...badges(u), h('br'), h('small', { class: 'muted' }, u.email)),
           h('td', {}, formatDate(u.inscrit_le, { short: true })),
           h('td', {}, since(u.derniere_visite)),
-          h('td', {}, formatNumber(u.visites_30_jours)), h('td', {}, formatNumber(u.oeuvres)), h('td', {}, formatNumber(u.notes)))))),
+          h('td', {}, formatNumber(u.visites_30_jours)), h('td', {}, formatNumber(u.oeuvres)), h('td', {}, formatNumber(u.notes)), ...(data.tuto ? [h('td', {}, tutoText(u) || '—')] : []))))),
       h('p', { class: 'muted admin__foot' }, `${rows.length} compte${rows.length > 1 ? 's' : ''}`));
     }
     paintTable();
@@ -264,6 +274,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
         ...fact('Inscrit le', formatDate(u.inscrit_le)), ...fact('Email confirmé', u.confirme ? 'oui' : 'non'),
         ...fact('Dernière visite', u.derniere_visite ? `${formatDate(u.derniere_visite)} (${since(u.derniere_visite)})` : 'jamais'),
         ...fact('Visites sur 30 jours', formatNumber(u.visites_30_jours)), ...fact('Œuvres dans sa collection', formatNumber(u.oeuvres)), ...fact('Notes données', formatNumber(u.notes)),
+        ...(tutoText(u) ? fact('Visite de départ', tutoText(u)) : []),
         // traductions et fiches d'acteurs partagées avec tout le monde (absent avant la migration)
         ...(u.ajouts_caches == null ? [] : fact('Ajouts aux caches partagés', formatNumber(u.ajouts_caches))),
         ...(u.banni ? fact('Banni', `${u.banni_le ? `le ${formatDate(u.banni_le.slice(0, 10))}` : 'oui'}${u.motif_ban ? ` — motif : ${u.motif_ban}` : ''}`) : [])),
