@@ -197,5 +197,40 @@ if (want(2)) {
   await p.context().close();
 }
 
+// =================================================================== 3. très gros compte (V8 mission 7)
+if (want(3)) {
+  console.log('\n— 3. Très gros compte : la base ne renvoie que 1 000 lignes à la fois, rien ne doit manquer');
+  const u = await user(`cached-${run}@test.local`);
+  const post = async (table, rows) => { for (let i = 0; i < rows.length; i += 500) { const r = await rest(u, table, { method: 'POST', body: rows.slice(i, i + 500) }); if (r.status >= 300) throw new Error(`${table} : ${JSON.stringify(r.data)}`); } };
+  const show = await item(u, { source: 'tvmaze', source_id: `8${run.length}7001`, type: 'serie', title: 'Feuilleton sans fin' });
+  await post('ratings', Array.from({ length: 1100 }, (_, i) => ({ item_id: show.id, season: 1 + Math.floor(i / 100), episode: 1 + (i % 100), rating: 3, watched_on: '2026-01-01' })));
+  await post('dismissed_suggestions', Array.from({ length: 1050 }, (_, i) => ({ source: 'wikidata', source_id: `Q88${i}`, type: 'film', title: `Refus ${i}` })));
+  const listId = crypto.randomUUID();
+  await rest(u, 'lists', { method: 'POST', body: { id: listId, user_id: u.id, name: 'Énorme liste' } });
+  await post('list_items', Array.from({ length: 1020 }, (_, i) => ({ list_id: listId, source: 'wikidata', source_id: `Q99${i}`, type: 'film', title: `Liste ${i}`, position: i + 1 })));
+  const p = await open(b, { phone: true });
+  await cutOthers(p);
+  await login(p, u);
+  await p.waitForSelector('#view .card__title');
+  const got = await p.evaluate(async ([id, list]) => {
+    const { state, changeNumbering } = await import('./js/store.js');
+    const { buildExport } = await import('./js/backup.js');
+    const { fetchList } = await import('./js/lists.js');
+    const out = { refus: state.dismissed.size, notes: state.ratings.length };
+    out.liste = (await fetchList(list)).items.length;
+    out.export = (await buildExport()).listes[0].items.length;
+    const serie = state.items.get(id);
+    const rows = state.ratings.map(({ season, episode, rating, comment, watched_on, runtime }) => ({ season, episode, rating, comment, watched_on, runtime }));
+    await changeNumbering(serie, 'alt:1', [{ number: 1, episodes: [{ number: 1, runtime: 20 }] }], rows).catch((e) => { out.erreur = e.message; });
+    out.apres = state.ratings.length;
+    return out;
+  }, [show.id, listId]);
+  check('1 050 idées écartées : toutes connues (les plus récentes aussi)', got.refus === 1050, JSON.stringify(got));
+  check('liste de 1 020 œuvres : complète à l’écran et dans l’export', got.liste === 1020 && got.export === 1020, JSON.stringify(got));
+  check('série de 1 100 épisodes : changer de numérotation les garde tous à l’écran', got.notes === 1100 && got.apres === 1100, JSON.stringify(got));
+  check('aucune erreur JavaScript (gros compte)', !p.errors.length, p.errors.join('|'));
+  await p.context().close();
+}
+
 await b.close();
 done();

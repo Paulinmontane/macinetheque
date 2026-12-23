@@ -127,7 +127,8 @@ const sizeKey = (table) => `macinetheque:taille:${state.user?.id}:${table}`;
 async function fetchAll(table, orderColumn, { quiet = false } = {}) {
   let guess = 0;
   try { guess = Number(localStorage.getItem(sizeKey(table))) || 0; } catch { /* stockage indisponible */ }
-  const read = (page, withCount) => sb.from(table).select('*', withCount ? { count: 'exact' } : undefined).order(orderColumn).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+  const read = (page, withCount) => orderColumn.split(',').reduce((query, column) => query.order(column), sb.from(table).select('*', withCount ? { count: 'exact' } : undefined))
+    .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
   const firstRound = await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.ceil(guess / PAGE_SIZE), 40)) }, (_, page) => read(page, page === 0)));
   const pages = firstRound.map((result) => check(result, quiet));
   const total = firstRound[0].count ?? pages[0].length;
@@ -135,6 +136,20 @@ async function fetchAll(table, orderColumn, { quiet = false } = {}) {
   if (missing > 0) pages.push(...(await Promise.all(Array.from({ length: missing }, (_, i) => read(pages.length + i, false)))).map((result) => check(result)));
   try { localStorage.setItem(sizeKey(table), String(total)); } catch { /* stockage indisponible */ }
   return pages.flat();
+}
+
+/**
+ * Même limite pour une demande quelconque : `make()` prépare la demande (avec un tri sans égalité), les pages sont lues
+ * l'une après l'autre jusqu'à la dernière. Renvoie { data, error } comme Supabase.
+ */
+export async function readPages(make) {
+  const data = [];
+  for (;;) {
+    const part = await make().range(data.length, data.length + PAGE_SIZE - 1);
+    if (part.error) return { data: null, error: part.error };
+    data.push(...part.data);
+    if (part.data.length < PAGE_SIZE) return { data, error: null };
+  }
 }
 
 /**
@@ -147,7 +162,7 @@ async function readSmall(user) {
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
       sb.from('items').select('credits_at').limit(1),
-      sb.from('dismissed_suggestions').select('*').order('created_at'),
+      readPages(() => sb.from('dismissed_suggestions').select('*').order('created_at').order('source').order('source_id')),
     ]),
     // … et celles de la migration V3 ?
     Promise.all([
@@ -194,7 +209,7 @@ async function readSmall(user) {
 /** Lit tout : les trois grosses tables (œuvres, notes, liste à voir) et les petites données. */
 async function readAll(user) {
   const [items, ratings, watchlist, small] = await Promise.all([
-    fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at'), readSmall(user),
+    fetchAll('items', 'id'), fetchAll('ratings', 'id'), fetchAll('watchlist', 'added_at,item_id'), readSmall(user),
   ]);
   return { big: { items, ratings, watchlist }, small };
 }
@@ -435,7 +450,7 @@ async function readDelta(server) {
     syncTable('items', [...state.items.values()], server.items, itemsVersion),
     syncTable('ratings', savedRatings(), server.ratings, ratingsVersion),
     // liste à voir : petite, et ses lignes ne sont jamais modifiées (ajout / retrait) : relue entière si elle a changé
-    sameTable(local.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at'),
+    sameTable(local.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at,item_id'),
   ]);
   return { items, ratings, watchlist };
 }
@@ -1048,7 +1063,7 @@ export const changeNumbering = serial(async (itemData, numbering, seasons, rows)
   // on relit la série et ses notes telles que la base les a enregistrées
   const [fresh, freshRows] = await Promise.all([
     sb.from('items').select('*').eq('id', item.id).single().then(check),
-    sb.from('ratings').select('*').eq('item_id', item.id).then(check),
+    readPages(() => sb.from('ratings').select('*').eq('item_id', item.id).order('id')).then((result) => check(result)), // (une très longue série dépasse 1 000 épisodes)
   ]);
   state.items.set(fresh.id, fresh);
   state.ratings = state.ratings.filter((row) => row.item_id !== item.id).concat(freshRows);
