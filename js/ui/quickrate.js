@@ -3,9 +3,9 @@
 //  date de visionnage, sans quitter la page. Pour une série, on choisit ce
 //  qu'on note : la série entière, une saison ou un épisode.
 // ============================================================================
-import { h, icon, isAbort } from '../utils.js';
+import { h, icon, isAbort, todayISO } from '../utils.js';
 import { vanish } from './motion.js';
-import { state, saveRating, deleteRating, findItem, ratingsOf, getRating } from '../store.js';
+import { state, saveRating, deleteRating, findItem, findSameWork, ratingsOf, getRating } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { seasonTitle } from '../anime.js';
 import { starInput } from './stars.js';
@@ -16,20 +16,24 @@ import { withWhere } from './withwhere.js';
 
 /**
  * Ouvre la fenêtre pour `item` (une œuvre au format du site).
- * `onSaved()` est appelée une fois la note enregistrée.
+ * `onSaved({ rating })` est appelée une fois la note enregistrée (sans argument après « Annuler »).
+ * Pour la visite de départ :
+ *   prefill    : ce qui est déjà noté (note, avis, date) est repris, rien ne se perd en renotant ;
+ *   needRating : « Enregistrer » attend une note ;
+ *   hint       : petite phrase sous les étoiles ;  onError : l'enregistrement a échoué.
  */
 // origin (V7, mission 6) : bouton ou affiche d'où vient la demande → coche, et affiche qui file vers la Collection
-export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) {
+export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill = false, needRating = false, hint = null, onError = () => {} } = {}) {
   const controller = new AbortController();
   let rating = null;
   let level = 'serie'; // 'serie' | 'saison' | 'episode'
   let seasons = null; // saisons de la série (chargées à l'ouverture)
 
-  const stars = starInput({ value: null, label: `Note de ${item.title}`, size: 'lg', onChange: (n) => { rating = n; } });
+  const stars = starInput({ value: null, label: `Note de ${item.title}`, size: 'lg', onChange: (n) => { rating = n; syncSave(); } });
   const date = datePicker(); // pré-rempli avec la date du jour
   const comment = h('textarea', { class: 'input input--area', rows: 3, maxlength: 5000, placeholder: 'Ton avis (facultatif)', 'aria-label': 'Commentaire' });
   // « avec qui, où » (V8) : facultatif, replié ; seulement pour l'œuvre entière
-  const mine = findItem(item.source, String(item.source_id));
+  const mine = prefill ? findSameWork(item) : findItem(item.source, String(item.source_id));
   const company = state.potes ? withWhere({ value: (mine && getRating(mine.id)) || {} }) : null;
   const save = h('button', { class: 'btn btn--primary', type: 'button' }, 'Enregistrer');
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
@@ -41,6 +45,32 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
   const levelNote = h('p', { class: 'muted', hidden: true });
   const levelButtons = [['serie', 'La série'], ['saison', 'Une saison'], ['episode', 'Un épisode']].map(([value, label]) =>
     h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(value === 'serie'), dataset: { level: value }, onClick: () => setLevel(value) }, label));
+
+  function syncSave() {
+    save.disabled = (level !== 'serie' && !seasons?.length) || (needRating && !rating);
+  }
+  let filled = false; // les champs montrent une note déjà enregistrée
+  /** (prefill) Affiche ce qui est déjà noté pour le niveau choisi. */
+  function showExisting() {
+    if (!prefill) return;
+    const season = level === 'serie' ? null : Number(seasonSelect.value);
+    const episode = level === 'episode' ? Number(episodeSelect.value) : null;
+    const row = mine ? getRating(mine.id, season, episode) : null;
+    if (row) {
+      rating = row.rating ?? null;
+      stars.setValue(rating);
+      comment.value = row.comment || '';
+      date.setValue(row.watched_on ?? null);
+      filled = true;
+    } else if (filled) { // on change de niveau : rien de l'ancien ne doit suivre
+      rating = null;
+      stars.setValue(null);
+      comment.value = '';
+      date.setValue(todayISO());
+      filled = false;
+    }
+    syncSave();
+  }
 
   function fillEpisodes() {
     const season = seasons?.find((s) => String(s.number) === seasonSelect.value);
@@ -55,9 +85,11 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
     if (company) company.hidden = needsSeasons;
     levelNote.hidden = !needsSeasons || !!seasons?.length;
     levelNote.textContent = seasons === null ? 'Chargement des saisons…' : 'Les saisons ne peuvent pas être chargées pour le moment : note la série entière, ou réessaie plus tard.';
-    save.disabled = needsSeasons && !seasons?.length;
+    syncSave();
+    showExisting();
   }
-  seasonSelect.addEventListener('change', fillEpisodes);
+  seasonSelect.addEventListener('change', () => { fillEpisodes(); showExisting(); });
+  episodeSelect.addEventListener('change', showExisting);
 
   if (item.type === 'serie') {
     loadSeries(item.source_id, controller.signal).then((show) => {
@@ -92,6 +124,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
         ...(company && target.season == null ? company.getValue() : {}),
       });
       shut();
+      const done = { rating };
       showSaved({
         label: isNew ? 'Ajouté à ta collection' : rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title,
         detail: levelLabel(target.season ?? null, target.episode ?? null), rating, short: !rating,
@@ -99,10 +132,11 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
         // « Annuler » : seulement pour une œuvre qui vient d'entrer (elle en ressort)
         onUndo: isNew && !result?.offline ? async () => { const saved = findItem(item.source, String(item.source_id)); if (saved) await deleteRating(saved.id, target.season ?? null, target.episode ?? null); onSaved(); } : null,
       });
-      onSaved();
+      onSaved(done);
     } catch (error) {
       console.error(error);
       save.disabled = false;
+      onError(error);
       // la fenêtre reste ouverte : rien de ce qui a été saisi n'est perdu
       showFailed({ message: /futur/.test(error.message) ? error.message : '', onRetry: submit });
     }
@@ -119,7 +153,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Ce que je note' }, levelButtons),
       h('div', { class: 'modal__selects' }, seasonSelect, episodeSelect),
       levelNote),
-    h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Ma note (facultative)'), h('div', { class: 'modal__stars' }, stars)),
+    h('div', { class: 'field' }, h('span', { class: 'field__label' }, needRating ? 'Ma note' : 'Ma note (facultative)'), h('div', { class: 'modal__stars' }, stars), ...(hint ? [h('p', { class: 'visit__hint' }, hint)] : [])),
     h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Vu le'), date),
     h('label', { class: 'field' }, h('span', { class: 'field__label' }, 'Commentaire'), comment),
     ...(company ? [company] : []),
@@ -140,6 +174,8 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
   save.addEventListener('click', submit);
 
   document.body.append(modal);
+  syncSave();
+  showExisting();
   requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add('is-visible')));
   panel.tabIndex = -1;
   panel.focus({ preventScroll: true }); // (pas sur une étoile : elle paraîtrait déjà choisie)

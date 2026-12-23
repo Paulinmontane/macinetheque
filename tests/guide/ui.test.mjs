@@ -35,7 +35,7 @@ const rate = (u, it, rating, watched_on = day(3), more = {}) => rest(u, 'ratings
 const film = (n) => { const m = WORLD.movies[n % WORLD.movies.length]; return { source_id: qid(m.id), title: m.title, year: Number(m.release_date.slice(0, 4)) }; };
 const plain = (n) => ({ source_id: `Q88${run.length}${n}000`, title: `Film ${n}` });
 /** Guide d'un compte ouvert il y a `n` jours, visite faite, nouveautés vues. */
-const guide = (n, more = {}) => ({ start: ago(n), visit: { 1: 'fait', 2: 'fait', 3: 'fait', 4: 'fait', 5: 'fait', fin: ago(n), obligatoire: ago(n) }, news: { v8: 1 }, ...more });
+const guide = (n, more = {}) => ({ start: ago(n), visit: { 1: 'fait', 2: 'fait', 3: 'fait', 4: 'fait', 5: 'fait', fin: ago(n), obligatoire: ago(n), film: ago(n), serie: ago(n) }, news: { v8: 1 }, ...more });
 
 const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
 const errors = [];
@@ -65,6 +65,34 @@ async function open(u, { hash = '', wait = true, hour = null } = {}) {
 const title = (p, re) => p.waitForFunction((x) => new RegExp(x).test(document.querySelector('.visit__title')?.textContent || ''), re);
 /** Écran en cours : ni « Passer », et « Continuer » toujours actif. */
 const noWayOut = async (p) => (await p.locator('.visit__skip').count()) === 0 && !(await p.locator('.visit__go').isDisabled());
+/** La vraie fenêtre de notation : 4 étoiles puis « Enregistrer ». */
+async function saveSheet(p, { half = false } = {}) {
+  await p.waitForSelector('.modal.is-visible .star', { timeout: 30000 });
+  await p.waitForTimeout(350);
+  const star = await p.locator('.modal .star').nth(3).boundingBox();
+  await p.mouse.click(star.x + star.width * (half ? 0.25 : 0.75), star.y + star.height / 2);
+  await p.locator('.modal__foot .btn--primary').click();
+  await p.waitForSelector('.modal', { state: 'detached', timeout: 20000 });
+}
+/** Sur un écran de note : cherche, choisit la première œuvre et la note. */
+async function rateInVisit(p, query, options) {
+  await p.fill('.visit__search input', query);
+  await p.locator('.visit__work', { hasText: new RegExp(query, 'i') }).first().click({ timeout: 30000 });
+  await saveSheet(p, options);
+  await p.waitForFunction(() => !document.querySelector('.visit__go').disabled, null, { timeout: 20000 });
+}
+/** Fait toute la visite obligatoire : « Continuer » partout, une note sur les écrans de note. */
+async function doVisit(p) {
+  for (let i = 0; i < 6 && (await p.locator('.visit.is-visible').count()); i += 1) {
+    const now = await p.text('.visit__title');
+    if (/^Note un/.test(now) && (await p.locator('.visit__go').isDisabled())) await rateInVisit(p, /film/.test(now) ? 'inception' : 'dark');
+    await p.locator('.visit__go').click();
+    await p.waitForFunction((was) => document.querySelector('.visit.is-visible .visit__title')?.textContent !== was, now, { timeout: 20000 });
+  }
+  await p.waitForSelector('.visit', { state: 'detached', timeout: 20000 });
+}
+/** Écran de note pas encore fait : ni « Passer », ni « Continuer ». */
+const locked = async (p) => (await p.locator('.visit__skip').count()) === 0 && (await p.locator('.visit__go').isDisabled());
 const small = async (p, sel, min = 40) => p.evaluate(([s, m]) => [...document.querySelectorAll(s)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height < m; }).map((e) => `${e.innerText.slice(0, 20)} ${Math.round(e.getBoundingClientRect().height)}`), [sel, min]);
 
 // ============================================================================
@@ -73,7 +101,7 @@ if (part(1)) {
   const u = await mk('neuf', { pseudo: false });
   const p = await open(u, { wait: false });
   await p.waitForSelector('.visit.is-visible', { timeout: 30000 });
-  check('la visite s’ouvre seule : écran 1 sur 5', /Choisis 5 films ou séries que tu adores/.test(await p.text('.visit__title')) && (await p.locator('.visit__dot').count()) === 5);
+  check('la visite s’ouvre seule : écran 1 sur 6', /Choisis 5 films ou séries que tu adores/.test(await p.text('.visit__title')) && (await p.locator('.visit__dot').count()) === 6);
   check('texte et compteur validés', /Pour te proposer de bonnes idées tout de suite\. Tu peux en choisir plus ou moins\./.test(await p.text('.visit__body')) && (await p.text('.visit__count')) === '5 conseillés');
   check('obligatoire : pas de « Passer », « Continuer » actif', await noWayOut(p));
   await p.waitForSelector('.visit button.start__tile', { timeout: 20000 });
@@ -102,27 +130,42 @@ if (part(1)) {
   await p.fill('.visit__search input', 'inception');
   await p.waitForSelector('.visit__work', { timeout: 30000 });
   await p.locator('.visit__work', { hasText: 'Inception Test' }).first().click();
-  check('résultat « Film · 2010 », « Touche une étoile »', /Film · 2010/.test(await p.text('.visit__rate')) && (await p.text('.visit__value')) === 'Touche une étoile', await p.text('.visit__rate'));
-  check('phrase sur la demi-étoile', /Moitié gauche d’une étoile : demi-étoile\. Tu peux aussi glisser le doigt\./.test(await p.text('.visit__rate')));
-  check('« Continuer » actif même avant la note', await noWayOut(p));
-  const star = await p.locator('.visit .star').nth(4).boundingBox();
-  await p.mouse.click(star.x + star.width * 0.25, star.y + star.height / 2);
-  check('moitié gauche de la 5e étoile : « 4,5 sur 5 »', (await p.text('.visit__value')) === '4,5 sur 5', await p.text('.visit__value'));
-  await p.waitForSelector('.added-bar.is-visible', { timeout: 15000 });
+  await p.waitForSelector('.modal.is-visible', { timeout: 30000 });
   await p.waitForTimeout(500);
-  check('barre « Ajouté · Inception Test · Annuler »', /Ajouté\s+Inception Test\s+Annuler/.test(await p.text('.added-bar')), await p.text('.added-bar'));
-  check('la barre ne cache pas « Continuer »', await p.evaluate(() => document.querySelector('.added-bar').getBoundingClientRect().bottom <= document.querySelector('.visit__go').getBoundingClientRect().top));
-  await p.shot('visite-3');
+  const sheet = await p.text('.modal__panel');
+  check('la vraie fenêtre de notation : note, date, avis, demi-étoile expliquée', /Ma note/.test(sheet) && /Vu le/i.test(sheet) && /Commentaire/i.test(sheet) && /demi-étoile/.test(sheet), sheet);
+  check('« Enregistrer » attend une note', await p.locator('.modal__foot .btn--primary').isDisabled());
+  await p.locator('.modal__foot .btn--primary').scrollIntoViewIfNeeded(); // petit iPhone : la fenêtre défile
+  check('la fenêtre passe devant la visite', await p.evaluate(() => { const r = document.querySelector('.modal__foot .btn--primary').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.modal'); }));
+  await p.shot('visite-3-noter');
+  await p.locator('.modal__foot .btn', { hasText: 'Annuler' }).click();
+  await p.waitForSelector('.modal', { state: 'detached' });
+  check('fenêtre refermée sans noter : toujours bloqué', await locked(p));
   const base = async () => (await rest(u, 'ratings?select=rating')).data;
-  check('note dans la base', (await base()).length === 1 && Number((await base())[0].rating) === 4.5, JSON.stringify(await base()));
-  await p.locator('.added-bar button', { hasText: 'Annuler' }).click();
-  await p.waitForFunction(() => document.querySelector('.visit__value')?.textContent === 'Touche une étoile');
-  await p.waitForTimeout(500);
-  check('Annuler : note retirée, « Continuer » reste actif', (await base()).length === 0 && await noWayOut(p));
-  const s4 = await p.locator('.visit .star').nth(3).boundingBox();
-  await p.mouse.click(s4.x + s4.width * 0.75, s4.y + s4.height / 2);
-  await p.waitForSelector('.added-bar.is-visible', { timeout: 15000 });
-  check('pas d’écran « Note enregistrée » par-dessus', (await p.locator('.quickrate, .celebrate, .badge-pop, .modal').count()) === 0);
+  await p.locator('.visit__work', { hasText: 'Inception Test' }).first().click();
+  await saveSheet(p, { half: true });
+  await p.waitForFunction(() => !document.querySelector('.visit__go').disabled, null, { timeout: 20000 });
+  await p.waitForTimeout(1500);
+  check('note à la demi-étoile dans la base', (await base()).length === 1 && Number((await base())[0].rating) === 3.5, JSON.stringify(await base()));
+  check('l’écran montre la note donnée', /3,5 sur 5/.test(await p.text('.visit__found')), await p.text('.visit__found'));
+  await p.waitForTimeout(3000);
+  await p.shot('visite-3');
+  check('une note : « Continuer » s’ouvre', await noWayOut(p) && !(await p.text('.visit__foot')).includes('Note un titre'));
+  await p.locator('.visit__go').click();
+  await title(p, 'Note une série que tu as vue');
+  check('après le film, la série', true);
+  check('première série : impossible à sauter', await locked(p) && (await p.getAttribute('.visit__search input', 'placeholder')) === 'Titre d’une série');
+  await p.fill('.visit__search input', 'lost');
+  await p.waitForSelector('.visit__work', { hasText: 'Lost', timeout: 30000 });
+  await p.waitForTimeout(1000);
+  const kinds = await p.locator('.visit__work-text span').allInnerTexts();
+  check('écran de la série : que des séries', kinds.length > 0 && kinds.every((t) => /^(Série|Anime)/.test(t)), JSON.stringify(kinds) + ' ' + await p.text('.visit__found'));
+  await p.fill('.visit__search input', 'inception');
+  await p.waitForFunction(() => /Aucune série|ne répond pas/.test(document.querySelector('.visit__found')?.textContent || ''), null, { timeout: 30000 });
+  check('un film n’est pas proposé à la place de la série', (await p.locator('.visit__work').count()) === 0, await p.text('.visit__found'));
+  await rateInVisit(p, 'dark');
+  check('aucun débordement (série)', await p.fits());
+  await p.shot('visite-serie');
   await p.locator('.visit__go').click();
   await title(p, 'Ce que tu peux faire ici');
   const feats = await p.locator('.visit__feat strong').allInnerTexts();
@@ -153,7 +196,7 @@ if (part(1)) {
   await p.shot('visite-5-pour-toi');
   await p.waitForTimeout(2500);
   const prefs = await prefsOf(u);
-  check('visite retenue sur le compte', !!prefs.guide?.visit?.obligatoire && [1, 2, 3, 4, 5].every((n) => prefs.guide.visit[n] === 'fait') && prefs.recoStart === 'done' && prefs.providers?.length === 2, JSON.stringify(prefs.guide));
+  check('visite retenue sur le compte', !!prefs.guide?.visit?.obligatoire && !!prefs.guide.visit.film && !!prefs.guide.visit.serie && [1, 2, 3, 4, 5, 6].every((n) => prefs.guide.visit[n] === 'fait') && prefs.recoStart === 'done' && prefs.providers?.length === 2, JSON.stringify(prefs.guide));
   check('le partage « Recommandé » est enregistré', (await rest(u, 'profiles?select=pseudo')).data?.[0]?.pseudo?.startsWith('neuf_') && (await p.evaluate(() => import('./js/friends.js').then((m) => m.sameShares(m.defaultShares(), m.PRESETS.recommended)))));
   check('« Idées écartées » ne compte pas les films choisis au départ', (await p.text('#view .doors')).replace(/\s+/g, ' ') === 'Idées écartées Mes goûts', await p.text('#view .doors'));
   check('la page n’est plus bloquée', await p.evaluate(() => !document.querySelector('#app').inert && !document.documentElement.classList.contains('has-fullsheet')));
@@ -180,21 +223,49 @@ if (part(2)) {
   await p.reload();
   await p.waitForSelector('.visit.is-visible', { timeout: 30000 });
   check('rouvrir avant la fin : la visite revient', /Choisis 5/.test(await p.text('.visit__title')));
-  for (let i = 0; i < 5; i += 1) {
-    await p.waitForFunction((n) => document.querySelector('.visit__dots')?.getAttribute('aria-label')?.startsWith(`Étape ${n} `), i + 1);
-    check(`écran ${i + 1} : pas de « Passer », le bouton marche`, await noWayOut(p));
+  // recherche en panne : on ne reste pas enfermé, et la note sera redemandée
+  await p.locator('.visit__go').click();
+  await title(p, 'Où regardes-tu');
+  await p.locator('.visit__go').click();
+  await title(p, 'Note un film');
+  await p.route(/api\.themoviedb\.org\/3\/search/, (route) => route.abort());
+  for (const [screen, many] of [['Note un film', 'films'], ['Note une série', 'séries']]) {
+    await title(p, screen);
+    await p.fill('.visit__search input', `zzzz ${many}`);
+    await p.waitForFunction(() => /ne répond pas/.test(document.querySelector('.visit__found')?.textContent || ''), null, { timeout: 30000 });
+    check(`${many} : recherche en panne → « Continuer sans noter »`, (await p.text('.visit__go')) === 'Continuer sans noter' && !(await p.locator('.visit__go').isDisabled()) && /On te le redemandera/.test(await p.text('.visit__foot')), await p.text('.visit__foot'));
+    await p.shot(`visite-panne-${many}`);
     await p.locator('.visit__go').click();
   }
+  await title(p, 'Ce que tu peux faire');
+  await p.locator('.visit__go').click();
+  await title(p, 'Tes amis');
+  await p.locator('.visit__go').click();
   await p.waitForSelector('.visit', { state: 'detached', timeout: 20000 });
-  check('5 × « Continuer » sans rien faire : sur Pour toi', (await p.hash()) === '#/pour-toi');
+  check('visite finie malgré la panne, sur Pour toi', (await p.hash()) === '#/pour-toi');
   await p.waitForTimeout(1500);
   const prefs = await prefsOf(u);
-  check('rien n’a été réglé à ma place', !prefs.providers && !prefs.guide.noSubs && (await rest(u, 'ratings?select=id')).data.length === 0 && (await rest(u, 'profiles?select=pseudo')).data.length === 0, JSON.stringify(prefs));
+  check('rien n’a été réglé à ma place', !prefs.providers && !prefs.guide.noSubs && !prefs.guide.visit.film && !prefs.guide.visit.serie && (await rest(u, 'ratings?select=id')).data.length === 0 && (await rest(u, 'profiles?select=pseudo')).data.length === 0, JSON.stringify(prefs));
+  await p.unroute(/api\.themoviedb\.org\/3\/search/);
+  await p.reload();
+  await p.waitForSelector('.visit.is-visible', { timeout: 30000 });
+  check('à l’ouverture suivante : seulement les deux notes', (await p.locator('.visit__dot').count()) === 2 && /Note un film/.test(await p.text('.visit__title')) && (await p.locator('.visit__skip').count()) === 0 && await p.locator('.visit__go').isDisabled());
+  const where = await p.hash();
+  await rateInVisit(p, 'inception');
+  await p.locator('.visit__go').click();
+  await title(p, 'Note une série');
+  check('le bouton du dernier : « C’est parti »', (await p.text('.visit__go')) === 'C’est parti');
+  await rateInVisit(p, 'dark');
+  await p.locator('.visit__go').click();
+  await p.waitForSelector('.visit', { state: 'detached', timeout: 20000 });
+  check('après les deux notes, on reste sur la page', (await p.hash()) === where, `${where} → ${await p.hash()}`);
+  await p.waitForTimeout(1500);
+  check('film et série enregistrés', (await rest(u, 'ratings?select=id')).data.length === 2);
   await p.go('#/aide', '#a-essayer');
   const first = await p.locator('#a-essayer .disco__row strong').allInnerTexts();
-  check('Aide : les 4 écrans pas faits en premier (pas l’écran des fonctions)', first.slice(0, 4).join('|') === 'Choisis 5 films ou séries que tu adores|Où regardes-tu tes films ?|Note un film que tu as vu|Tes amis ne voient rien sans ton accord' && !first.includes('Ce que tu peux faire ici'), first.join('|'));
+  check('Aide : les écrans pas faits en premier (pas l’écran des fonctions)', first.slice(0, 2).join('|') === 'Où regardes-tu tes films ?|Tes amis ne voient rien sans ton accord' && !first.includes('Ce que tu peux faire ici') && !first.some((t) => /^Note un/.test(t)), first.join('|'));
   await p.shot('aide-apres-visite');
-  await p.locator('#a-essayer .btn').nth(1).click();
+  await p.locator('#a-essayer .btn').nth(0).click();
   await p.waitForSelector('.visit.is-visible');
   check('« Essayer » : seulement cet écran, avec « Passer »', (await p.locator('.visit__dot').count()) === 1 && /Où regardes-tu/.test(await p.text('.visit__title')) && (await p.locator('.visit__skip').count()) === 1);
   await p.locator('.visit__none').click();
@@ -231,17 +302,33 @@ if (part(3)) {
   // ancien compte : visite facultative déjà finie (V8), notes, pseudo, partage choisi, plateformes
   const before = { providers: [{ id: 381, name: 'Canal+', logo: null }, { id: 56, name: 'Autre', logo: null }], guide: { start: ago(9), visit: { 1: 'passe', 2: 'fait', 3: 'fait', 4: 'fait', fin: ago(9) }, news: {} } };
   const u = await mk('ancien', { prefs: before });
-  await rate(u, await addItem(u, film(0)), 4);
+  await rate(u, await addItem(u, film(0)), 4, day(3), { comment: 'Mon avis à garder' });
   const shares = async () => JSON.stringify((await rest(u, 'profiles?select=*')).data);
   const p = await open(u, { wait: false });
   await p.waitForSelector('.visit.is-visible', { timeout: 30000 });
   const start = await shares();
-  check('ancien compte : les 5 écrans, sans « Passer »', (await p.locator('.visit__dot').count()) === 5 && await noWayOut(p));
+  check('ancien compte : les 6 écrans, sans « Passer »', (await p.locator('.visit__dot').count()) === 6 && await noWayOut(p));
   await p.locator('.visit__go').click();
   await title(p, 'Où regardes-tu');
   check('ma plateforme est déjà cochée', (await p.locator('.visit__chip[aria-pressed=true]').allInnerTexts()).join() === 'Canal+');
   await p.locator('.visit__go').click();
   await title(p, 'Note un film');
+  check('même avec un film déjà noté : il faut en noter un', await p.locator('.visit__go').isDisabled() && (await p.locator('.visit__work').count()) >= 1);
+  await p.locator('.visit__work', { hasText: film(0).title }).first().click();
+  await p.waitForSelector('.modal.is-visible');
+  await p.waitForTimeout(500);
+  check('renoter : note, avis et date déjà là', (await p.inputValue('.modal textarea')) === 'Mon avis à garder' && (await p.locator('.modal .star.is-on').count()) === 4, await p.inputValue('.modal textarea'));
+  await p.shot('visite-renoter');
+  await p.locator('.modal__foot .btn--primary').click();
+  await p.waitForSelector('.modal', { state: 'detached' });
+  await p.waitForFunction(() => !document.querySelector('.visit__go').disabled, null, { timeout: 20000 });
+  await p.waitForTimeout(1500);
+  const kept = (await rest(u, 'ratings?select=rating,comment,watched_on')).data;
+  check('renoté : avis, note et date gardés', kept.length === 1 && kept[0].comment === 'Mon avis à garder' && Number(kept[0].rating) === 4 && kept[0].watched_on === day(3), JSON.stringify(kept));
+  await p.locator('.visit__go').click();
+  await title(p, 'Note une série');
+  check('il manque la série : impossible à sauter', await p.locator('.visit__go').isDisabled());
+  await rateInVisit(p, 'dark');
   await p.locator('.visit__go').click();
   await title(p, 'Ce que tu peux faire');
   await p.locator('.visit__go').click();
@@ -251,7 +338,7 @@ if (part(3)) {
   await p.waitForSelector('.visit', { state: 'detached', timeout: 20000 });
   await p.waitForTimeout(3000);
   const after = await prefsOf(u);
-  check('réponses gardées : plateformes, note, partage', after.providers.map((x) => x.id).sort().join() === '381,56' && (await rest(u, 'ratings?select=id')).data.length === 1 && (await shares()) === start, `${JSON.stringify(after.providers)} ${start} ${await shares()}`);
+  check('réponses gardées : plateformes, note, partage', after.providers.map((x) => x.id).sort().join() === '381,56' && (await rest(u, 'ratings?select=id')).data.length === 2 && (await shares()) === start, `${JSON.stringify(after.providers)} ${start} ${await shares()}`);
   check('visite obligatoire retenue', !!after.guide?.visit?.obligatoire);
   check('pas de « Quoi de neuf » dans la même ouverture', (await p.locator('.news').count()) === 0);
   await p.reload();
@@ -284,12 +371,14 @@ if (part(3)) {
   await q.go('#/aide', '#a-essayer');
   await q.locator('.rowlink', { hasText: 'Revoir la visite de départ' }).click();
   await q.waitForSelector('.visit.is-visible');
-  check('« Revoir la visite » : les 5 écrans, avec « Passer »', (await q.locator('.visit__dot').count()) === 5 && (await q.locator('.visit__skip').count()) === 1);
+  check('« Revoir la visite » : les 6 écrans, avec « Passer »', (await q.locator('.visit__dot').count()) === 6 && (await q.locator('.visit__skip').count()) === 1);
   await q.locator('.visit__skip').click();
   await title(q, 'Où regardes-tu');
   check('mes plateformes sont déjà cochées', (await q.locator('.visit__chip[aria-pressed=true]').innerText()) === 'Netflix');
   await q.locator('.visit__skip').click();
   await title(q, 'Note un film');
+  await q.locator('.visit__skip').click();
+  await title(q, 'Note une série');
   await q.locator('.visit__skip').click();
   await title(q, 'Ce que tu peux faire');
   await q.locator('.visit__skip').click();
@@ -299,6 +388,29 @@ if (part(3)) {
   await q.waitForSelector('.visit', { state: 'detached' });
   check('revoir et tout passer ne change rien', (await prefsOf(t)).providers?.length === 1 && (await rest(t, 'ratings?select=id')).data.length === 1);
   await q.close2();
+
+  // visite déjà vue (PR 40), films et séries déjà notés : les deux écrans de note, une fois
+  const v = await mk('deuxnotes', { prefs: { guide: { start: ago(1), visit: { fin: ago(1), obligatoire: ago(1) }, news: { v8: 1 } } } });
+  await rate(v, await addItem(v, film(2)), 3);
+  await rate(v, await addItem(v, { ...plain(7), type: 'serie' }), 4, day(3), { season: 1 });
+  const r = await open(v, { wait: false });
+  await r.waitForSelector('.visit.is-visible', { timeout: 30000 });
+  check('visite déjà vue : seulement les deux notes', (await r.locator('.visit__dot').count()) === 2 && /Note un film/.test(await r.text('.visit__title')) && await r.locator('.visit__go').isDisabled());
+  await r.close2();
+
+  // le propriétaire du site est dispensé, et peut la lancer depuis l'Aide
+  const boss = await mk('proprio');
+  const { execSync } = await import('node:child_process');
+  execSync(`PGPASSWORD=postgres psql -q -h localhost -p 54322 -U postgres -d postgres -c "insert into public.admins (user_id, permanent) values ('${boss.id}', true)"`);
+  const o = await open(boss);
+  await o.waitForTimeout(4000);
+  check('propriétaire : aucune visite à l’ouverture', (await o.locator('.visit').count()) === 0);
+  await o.go('#/aide', '#a-essayer');
+  await o.locator('.rowlink', { hasText: 'Revoir la visite de départ' }).click();
+  await o.waitForSelector('.visit.is-visible');
+  check('… mais il peut la revoir depuis l’Aide, avec « Passer »', (await o.locator('.visit__dot').count()) === 6 && (await o.locator('.visit__skip').count()) === 1);
+  await o.close2();
+  execSync(`PGPASSWORD=postgres psql -q -h localhost -p 54322 -U postgres -d postgres -c "delete from public.admins where user_id = '${boss.id}'"`);
 }
 
 // ============================================================================
@@ -487,7 +599,7 @@ if (part(6)) {
   await t.close2();
 
   // après 3 jours : finir le démarrage
-  const f = await mk('finir', { prefs: { guide: { start: ago(3), visit: { 1: 'passe', 2: 'passe', 3: 'passe', 4: 'fait', fin: ago(3), obligatoire: ago(3) }, news: { v8: 1 } } } });
+  const f = await mk('finir', { prefs: { guide: { start: ago(3), visit: { 1: 'passe', 2: 'passe', 3: 'passe', 4: 'fait', fin: ago(3), obligatoire: ago(3), film: ago(3), serie: ago(3) }, news: { v8: 1 } } } });
   await rate(f, await addItem(f, film(0)), 4);
   const w = await open(f);
   await wander(w, ['#/pour-toi', '#/']);
@@ -524,11 +636,7 @@ if (part(7)) {
   await p.click('button[type=submit]');
   await p.waitForSelector('.topbar', { timeout: 20000 });
   check('le 2e compte a aussi sa visite de départ', await p.waitForSelector('.visit.is-visible', { timeout: 20000 }).then(() => true, () => false));
-  for (let i = 0; i < 5; i += 1) {
-    await p.waitForFunction((n) => document.querySelector('.visit__dots')?.getAttribute('aria-label')?.startsWith(`Étape ${n} `), i + 1);
-    await p.locator('.visit__go').click();
-  }
-  await p.waitForSelector('.visit', { state: 'detached', timeout: 20000 });
+  await doVisit(p);
   await p.waitForTimeout(800);
   await p.go(`#/oeuvre/wikidata/${mine.source_id}`, '#ma-note .star');
   await p.locator('#ma-note .star').nth(3).click();

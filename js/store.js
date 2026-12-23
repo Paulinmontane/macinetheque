@@ -62,6 +62,7 @@ export const state = {
   goals: [], // mes objectifs (table goals)
   notifyPrefs: null, // mes réglages de notifications (table notification_prefs), null = valeurs par défaut
   isAdmin: false,
+  isOwner: false, // administrateur « permanent » : le propriétaire du site
   profile: null, // pseudo + choix de partage avec les amis (V4)
   prefs: {}, // objectif de l'année, notifications… (V4)
   badges: new Map(), // badge → date d'obtention (V4)
@@ -196,7 +197,7 @@ async function readSmall(user) {
     sb.rpc('potes_ready'),
     // administrateur nommé (table « admins », migration V4, vérifiée par la base) : en même temps que le reste
     // (avant : une requête de plus APRÈS tout le reste, soit un aller-retour réseau d'attente en plus)
-    user.app_metadata?.role === 'admin' ? Promise.resolve({ data: { admin: true } }) : sb.rpc('my_admin_status'),
+    sb.rpc('my_admin_status'),
   ]);
   // Une erreur de RÉSEAU n'est pas une migration manquante : on ne doit surtout pas en conclure que les
   // tables n'existent pas (les données seraient vidées) ; on s'arrête et on réessaiera plus tard.
@@ -237,6 +238,7 @@ function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe
   state.potes = state.social && !probeP.error && probeP.data === true;
   // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer), ou table « admins »
   state.isAdmin = user.app_metadata?.role === 'admin' || (state.v4 && !admin?.error && !!admin?.data?.admin);
+  state.isOwner = state.v4 && !admin?.error && !!admin?.data?.permanent;
 }
 
 /** Range dans `state` les trois grosses tables (une table absente de `big` n'a pas changé). */
@@ -277,7 +279,7 @@ function snapshot() {
     recaps: [...state.recaps.values()],
     badges: [...state.badges.entries()],
     settings: state.settings, profile: state.profile, prefs: state.prefs, goals: state.goals, notifyPrefs: state.notifyPrefs,
-    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, notifV8: state.notifV8, potes: state.potes, admin: state.isAdmin },
+    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, notifV8: state.notifV8, potes: state.potes, admin: state.isAdmin, owner: state.isOwner },
     dataVersion: state.dataVersion,
   };
 }
@@ -299,6 +301,7 @@ function applyCopy(data) {
   const flags = data.flags || {};
   for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7', 'notifV8', 'potes']) state[key] = !!flags[key];
   state.isAdmin = !!flags.admin;
+  state.isOwner = !!flags.owner;
   state.dataVersion = data.dataVersion ?? null;
   overlayPending();
 }
@@ -558,6 +561,7 @@ export function reset() {
   state.prefs = {};
   state.badges = new Map();
   state.isAdmin = false;
+  state.isOwner = false;
   state.fromDevice = false;
   state.loaded = false;
 }
