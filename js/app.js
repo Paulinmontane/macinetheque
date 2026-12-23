@@ -328,6 +328,7 @@ async function onSession(session, event = null) {
     return;
   }
   if (!session) {
+    window.dispatchEvent(new CustomEvent('mc:deconnecte')); // la visite de départ ne reste pas sur l'écran de connexion
     early = null;
     stopLive();
     leaveView?.();

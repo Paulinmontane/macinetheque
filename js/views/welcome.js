@@ -1,12 +1,15 @@
 // ============================================================================
-//  Premier lancement (V8, mission 5) : 4 écrans, environ 1 minute.
+//  Premier lancement (V8, mission 5) : 5 écrans, environ 1 minute.
 //    1. Tes goûts        « Choisis 5 films ou séries que tu adores » (js/views/startpick.js)
 //    2. Tes plateformes  « Où regardes-tu tes films ? »
 //    3. Ta première note « Note un film que tu as vu »
-//    4. Tes amis         « Tes amis ne voient rien sans ton accord »
-//  Textes validés par Paulin : à ne pas changer. « Passer » est sur chaque écran.
-//  S'ouvre tout seul une fois ; un écran déjà fait (compte existant) est sauté.
-//  « Moi › Aide › Revoir la visite de départ » rejoue tout.
+//    4. Les fonctions    « Ce que tu peux faire ici »  (affiché avant « Tes amis »)
+//    5. Tes amis         « Tes amis ne voient rien sans ton accord »
+//  Textes validés par Paulin : à ne pas changer.
+//  VISITE OBLIGATOIRE : chaque compte, ancien ou nouveau, la voit une fois en entier
+//  (ni « Passer » ni Échap ; « Continuer » marche toujours, personne ne reste coincé).
+//  Les réponses déjà données sont conservées. Quand elle est rouverte exprès
+//  (« Moi › Aide », « Essayer », astuce « Finir »), « Passer » et Échap sont là.
 //  Les notifications ne sont pas demandées ici (js/tips.js, au premier « À voir »).
 // ============================================================================
 import { h, icon, toast, debounce, isAbort, remembered } from '../utils.js';
@@ -33,11 +36,22 @@ const PLATFORMS = [
 
 const picksOn = () => tmdb.isEnabled() && state.tmdb !== false && state.v6; // (sans TMDB : pas d'affiches connues à proposer)
 const anyNote = () => state.ratings.some((row) => row.rating != null);
-/** Les écrans : existe-t-il ici ? est-il déjà fait ? */
+/** Les fonctions principales (écran « Ce que tu peux faire ici »). */
+const FEATURES = [
+  ['grid', 'Collection', 'Tes notes, tes listes, ton historique importé.'],
+  ['bookmark', 'À voir', 'Ce qui te tente, avec des alertes.'],
+  ['sparkles', 'Pour toi', 'Des idées, « Ce soir » et les sorties.'],
+  ['search', 'Recherche', 'Titres, acteurs, pages et réglages.'],
+  ['friends', 'Amis', 'Partage et compare vos goûts.', () => state.social],
+  ['chart', 'Stats', 'Temps passé, récaps, badges, objectifs.'],
+  ['user', 'Moi', 'Couleurs, icône, notifications, aide.'],
+];
+/** Les écrans, dans l'ordre d'affichage (le numéro est celui qu'on retient) : existe-t-il ici ? est-il déjà fait ? */
 const SCREENS = [
   { n: 1, title: 'Choisis 5 films ou séries que tu adores', exists: picksOn, done: () => anyNote() || state.prefs?.recoStart === 'done' },
   { n: 2, title: 'Où regardes-tu tes films ?', exists: () => tmdb.isEnabled() && state.v4, done: () => myProviders().length > 0 || readGuide().noSubs },
   { n: 3, title: 'Note un film que tu as vu', exists: () => true, done: anyNote },
+  { n: 5, title: 'Ce que tu peux faire ici', exists: () => true, done: () => true }, // (à lire seulement : jamais « à finir »)
   { n: 4, title: 'Tes amis ne voient rien sans ton accord', exists: () => state.social, done: () => !!state.profile?.pseudo },
 ];
 const todo = () => SCREENS.filter((s) => s.exists() && !s.done());
@@ -50,29 +64,25 @@ export function missedScreens() {
 }
 setMissingScreens(() => missedScreens().map((s) => s.n));
 
-/** À l'ouverture du site : la visite est-elle à faire ? */
-export function visitWanted() {
-  if (readGuide().visit.fin) return false;
-  if (todo().length) return true;
-  updateGuide((g) => { g.visit.fin = new Date().toISOString(); }); // tout est déjà fait (compte existant) : rien à montrer
-  return false;
-}
+/** À l'ouverture du site : la visite obligatoire reste-t-elle à voir ? */
+export const visitWanted = () => !readGuide().visit.obligatoire;
 
 let open = null; // visite affichée
 
 /**
- * Ouvre la visite. `all` : tous les écrans (« Revoir la visite ») ; `only` : seulement ces numéros.
+ * Ouvre la visite. `required` : la visite obligatoire (tous les écrans, sans « Passer ») ;
+ * `all` : tous les écrans (« Revoir la visite ») ; `only` : seulement ces numéros.
  * Renvoie une promesse tenue à la fermeture.
  */
-export function openVisit({ all = false, only = null } = {}) {
+export function openVisit({ required = false, all = false, only = null } = {}) {
   if (open) return open;
-  const list = SCREENS.filter((s) => s.exists() && (all || (only ? only.includes(s.n) : !s.done())));
+  const list = SCREENS.filter((s) => s.exists() && (required || all || (only ? only.includes(s.n) : !s.done())));
   if (!list.length) return Promise.resolve();
-  open = run(list).finally(() => { open = null; });
+  open = run(list, { required }).finally(() => { open = null; });
   return open;
 }
 
-function run(list) {
+function run(list, { required }) {
   return new Promise((resolve) => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -86,7 +96,7 @@ function run(list) {
     const body = h('div', { class: 'visit__body' });
     const foot = h('div', { class: 'visit__foot' });
     const node = h('div', { class: 'visit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Premier lancement', tabindex: '-1' },
-      h('div', { class: 'visit__box' }, h('div', { class: 'visit__head' }, dots, skip), body, foot));
+      h('div', { class: 'visit__box' }, h('div', { class: 'visit__head' }, dots, ...(required ? [] : [skip])), body, foot));
 
     const mark = (n, value) => updateGuide((g) => { if (g.visit[n] !== 'fait') g.visit[n] = value; });
 
@@ -111,13 +121,13 @@ function run(list) {
         foot.replaceChildren(h('p', { class: 'visit__wait', role: 'status' }, h('span', { class: 'spinner' }), 'On prépare tes suggestions…'));
         await Promise.race([kept, new Promise((done) => setTimeout(done, 6000))]);
       }
-      controller.abort();
-      updateGuide((g) => { g.visit.fin = new Date().toISOString(); }, { now: true });
+      updateGuide((g) => {
+        const now = new Date().toISOString();
+        g.visit.fin = now;
+        if (required) g.visit.obligatoire = now; // vue en entier : ne reviendra plus
+      }, { now: true });
       visitTaken(); // pas d'astuce tout de suite après
-      document.removeEventListener('keydown', onKey, true);
-      document.documentElement.classList.remove('has-fullsheet');
-      vanish(node);
-      for (const [el, was] of inert) el.inert = was;
+      tearDown();
       // une invitation d'ami dans l'adresse reste ouverte ; sinon, Pour toi, déjà rempli
       if (!/[?&]ajouter=/.test(location.hash)) location.hash = '#/pour-toi';
       else if (from?.isConnected) from.focus?.({ preventScroll: true });
@@ -125,10 +135,29 @@ function run(list) {
       resolve();
     }
 
+    function tearDown() {
+      controller.abort();
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('mc:deconnecte', onSignedOut);
+      document.documentElement.classList.remove('has-fullsheet');
+      vanish(node);
+      for (const [el, was] of inert) el.inert = was;
+    }
+
+    /** Déconnexion (bouton d'un autre onglet, compte suspendu…) : la visite s'efface, sans rien retenir. */
+    function onSignedOut() {
+      if (closed) return;
+      closed = true;
+      closeBar();
+      tearDown();
+      resolve();
+    }
+
     function onKey(event) {
       if (event.key !== 'Escape' || document.querySelector('.modal, .confirm')) return;
       event.preventDefault();
       event.stopPropagation();
+      if (required) return; // visite obligatoire : on ne la quitte pas
       for (const screen of list.slice(at)) mark(screen.n, 'passe'); // Échap : on quitte, tout reste dans Découvertes
       if (list.slice(at).some((s) => s.n === 1) && !state.prefs?.recoStart) markStart('skip');
       leave();
@@ -149,7 +178,7 @@ function run(list) {
       skip.disabled = false;
       const screen = list[at];
       const last = at === list.length - 1;
-      ({ 1: tastes, 2: platforms, 3: firstNote, 4: friends })[screen.n](screen, last);
+      ({ 1: tastes, 2: platforms, 3: firstNote, 4: friends, 5: features })[screen.n](screen, last);
     }
     skip.addEventListener('click', () => next('passe'));
     const lastLabel = (last) => (last ? 'C’est parti' : 'Continuer');
@@ -159,15 +188,16 @@ function run(list) {
       const chosen = new Map();
       const count = h('p', { class: 'visit__count', 'aria-live': 'polite' });
       const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, lastLabel(last));
-      const sync = () => { count.textContent = pickCount(chosen.size); go.disabled = chosen.size === 0; };
+      const sync = () => { count.textContent = pickCount(chosen.size); go.disabled = !required && chosen.size === 0; };
       const grid = h('div', { class: 'start__grid visit__grid' }, Array.from({ length: 9 }, () => h('div', { class: 'start__tile skeleton', 'aria-hidden': 'true' })));
-      const failed = () => grid.replaceChildren(h('p', { class: 'muted visit__note' }, 'Les affiches ne se chargent pas pour le moment. Touche « Passer » : tu pourras le faire plus tard.'));
+      const failed = () => grid.replaceChildren(h('p', { class: 'muted visit__note' }, `Les affiches ne se chargent pas pour le moment. Touche « ${required ? lastLabel(last) : 'Passer'} » : tu pourras le faire plus tard.`));
       popularPicks('', { signal }).then((picks) => {
         if (signal.aborted) return;
         if (picks.length) grid.replaceChildren(...picks.map((light) => pickTile(light, chosen, sync))); else failed();
       }).catch((error) => { if (!isAbort(error)) failed(); });
       go.addEventListener('click', () => {
         const lights = [...chosen.values()];
+        if (!lights.length) { next('passe'); return; }
         go.disabled = true;
         keeping = keepPicks(lights).then(async (kept) => { await markStart(kept.length ? 'done' : 'skip'); return kept; });
         next('fait');
@@ -190,7 +220,7 @@ function run(list) {
         button.addEventListener('click', () => {
           if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
           button.setAttribute('aria-pressed', String(chosen.has(id)));
-          go.disabled = !chosen.size;
+          go.disabled = !required && !chosen.size;
         });
         return button;
       });
@@ -202,8 +232,13 @@ function run(list) {
         savePrefs({ providers }).catch((error) => toast(error.message, 'error'));
         next('fait');
       };
-      go.disabled = !chosen.size;
-      go.addEventListener('click', () => save([...PLATFORMS.filter(([, id]) => chosen.has(id)).map(([name, id]) => ({ id, name, logo: logos.get(id) || null })), ...others], false));
+      go.disabled = !required && !chosen.size;
+      const had = chosen.size;
+      go.addEventListener('click', () => {
+        // rien de coché et rien à décocher : on continue sans toucher aux réglages
+        if (!chosen.size && !had) { next(others.length || readGuide().noSubs ? 'fait' : 'passe'); return; }
+        save([...PLATFORMS.filter(([, id]) => chosen.has(id)).map(([name, id]) => ({ id, name, logo: logos.get(id) || null })), ...others], false);
+      });
       none.addEventListener('click', () => save([], true));
       draw(screen, [
         h('p', { class: 'visit__sub' }, 'Pour t’indiquer où regarder chaque film. Tu pourras changer ça dans Réglages › Mes plateformes.'),
@@ -215,10 +250,13 @@ function run(list) {
     function firstNote(screen, last) {
       let work = null; // œuvre choisie
       let asked = 0;
+      let rating = false; // une note est choisie (peut-être encore en cours d'enregistrement)
+      const myAt = at;
       const field = h('input', { class: 'input', type: 'search', placeholder: 'Titre d’un film ou d’une série', 'aria-label': 'Chercher un film ou une série', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' });
       const found = h('div', { class: 'visit__found', 'aria-live': 'polite' });
-      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button', disabled: true }, lastLabel(last));
-      go.addEventListener('click', () => next('fait'));
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button', disabled: !required }, lastLabel(last));
+      const hold = (off) => { go.disabled = !required && off; };
+      go.addEventListener('click', () => next(rating || anyNote() ? 'fait' : 'passe'));
 
       const row = (item) => h('button', { class: 'visit__work', type: 'button', onClick: () => choose(item) },
         h('span', { class: 'visit__poster' }, poster(item)),
@@ -238,7 +276,8 @@ function run(list) {
         const stars = starInput({ value: old, size: 'xl', label: `Ma note pour ${item.title}`, onChange: async (note) => {
           const mine = ++turn;
           say(note);
-          go.disabled = true;
+          rating = !!note;
+          hold(true);
           try {
             // la fiche complète (réalisateur, genres…) si elle arrive vite, sinon ce que la recherche a donné
             const full = await Promise.race([loadItem(item.source, item.source_id, signal).catch(() => item), new Promise((done) => setTimeout(() => done(item), 3500))]);
@@ -246,24 +285,28 @@ function run(list) {
             const result = await quietly(() => saveRating(withKnownId(full?.offline ? item : full), {}, same ? { rating: note } : { rating: note, watched_on: null }));
             if (mine !== turn) return;
             saved = result.item.id;
-            go.disabled = false;
+            hold(false);
+            if (closed || at !== myAt) return; // déjà sur un autre écran : la note est gardée, pas de bandeau
             showBar({ label: 'Ajouté', title: item.title, onUndo: old != null ? null : async () => {
               turn += 1;
               if (saved != null) await deleteRating(saved);
               saved = null;
               stars.setValue(null);
               say(null);
-              go.disabled = true;
+              rating = false;
+              hold(true);
             } });
           } catch (error) {
             if (mine !== turn) return;
             stars.setValue(old);
             say(old);
+            rating = old != null;
             toast(error.message || 'Impossible d’enregistrer pour le moment.', 'error');
           }
         } });
         say(old);
-        go.disabled = old == null;
+        rating = old != null;
+        hold(old == null);
         found.replaceChildren(h('div', { class: 'visit__rate' },
           h('div', { class: 'visit__work visit__work--on' }, h('span', { class: 'visit__poster' }, poster(item)),
             h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, [typeLabel(item), item.year].filter(Boolean).join(' · ')))),
@@ -282,9 +325,9 @@ function run(list) {
           if (results.length) found.replaceChildren(...results.slice(0, 6).map(row));
           else if (!pending) found.replaceChildren(h('p', { class: 'muted visit__note' }, `Rien trouvé pour « ${text} ». Essaie le titre original.`));
         };
-        searchAll(text, signal, show).then(show).catch((error) => { if (!isAbort(error) && mine === asked) found.replaceChildren(h('p', { class: 'muted visit__note' }, 'La recherche ne répond pas pour le moment. Tu peux passer.')); });
+        searchAll(text, signal, show).then(show).catch((error) => { if (!isAbort(error) && mine === asked) found.replaceChildren(h('p', { class: 'muted visit__note' }, `La recherche ne répond pas pour le moment. Tu peux ${required ? 'continuer' : 'passer'}.`)); });
       }, 300);
-      field.addEventListener('input', () => { work = null; go.disabled = true; search(); });
+      field.addEventListener('input', () => { work = null; rating = false; hold(true); search(); });
 
       /** Champ vide : les œuvres choisies juste avant, à portée de doigt. */
       function suggest() {
@@ -296,8 +339,19 @@ function run(list) {
       suggest();
     }
 
-    // ------------------------------------------------------------ 4. tes amis
+    // ------------------------------------------------------------ 4. les fonctions principales
+    function features(screen, last) {
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, lastLabel(last));
+      go.addEventListener('click', () => next('fait'));
+      const rows = FEATURES.filter(([, , , exists]) => !exists || exists()).map(([iconName, title, text]) => h('li', { class: 'visit__feat' },
+        h('span', { class: 'visit__feat-icon', 'aria-hidden': 'true' }, icon(iconName, 20)),
+        h('span', { class: 'visit__opt-text' }, h('strong', {}, title), h('small', {}, text))));
+      draw(screen, [h('ul', { class: 'visit__feats' }, rows)], [go, h('p', { class: 'visit__end' }, 'Le reste se découvre dans Moi › Aide.')]);
+    }
+
+    // ------------------------------------------------------------ 5. tes amis
     function friends(screen) {
+      let refused = ''; // choix que la base a refusé : un 2e appui identique continue sans enregistrer
       const options = [
         ['none', 'Tout privé', 'Personne ne voit rien. Tu partageras plus tard, ami par ami.'],
         ['recommended', 'Recommandé', 'Tes favoris et tes stats, pas tes commentaires.'],
@@ -325,7 +379,15 @@ function run(list) {
         try {
           if (name && name !== state.profile?.pseudo) await saveProfile({ pseudo: name });
           if (key && state.profile?.pseudo && (key !== start || !readGuide().done['partage-choisi'])) await saveDefaultShares(PRESETS[key]);
-        } catch (error) { hint.textContent = error.message; go.disabled = false; return; }
+        } catch (error) {
+          const same = `${name}|${key}`;
+          if (!required || refused !== same) {
+            refused = same;
+            hint.textContent = required ? `${error.message} Touche encore « C’est parti » pour continuer sans enregistrer.` : error.message;
+            go.disabled = false;
+            return;
+          }
+        }
         next(state.profile?.pseudo ? 'fait' : 'passe'); // sans pseudo, l'écran reste à finir (Découvertes)
       });
       draw(screen, [
@@ -338,6 +400,7 @@ function run(list) {
     const inert = [...document.querySelectorAll('#app')].map((el) => [el, el.inert]);
     for (const [el] of inert) el.inert = true;
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('mc:deconnecte', onSignedOut);
     document.documentElement.classList.add('has-fullsheet');
     document.body.append(node);
     paint();
