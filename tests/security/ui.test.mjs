@@ -24,7 +24,7 @@ await rest(M, 'ratings', { method: 'POST', body: { item_id: item.id, rating: 5, 
 const list = (await rest(M, 'lists', { method: 'POST', prefer: 'return=representation', body: { user_id: M.id, name: `Liste ${XSS}`.slice(0, 80), description: `Description ${XSS}`, visibility: 'link' } })).data[0];
 await rest(M, 'list_items', { method: 'POST', body: { list_id: list.id, source: 'wikidata', source_id: `QX${run}`, type: 'film', title: `Élément ${XSS}` } });
 await rest(M, 'goals', { method: 'POST', body: { kind: 'films', period: 'year', target: 5, title: `But ${XSS}`.slice(0, 80) } });
-const act = (await rest(M, 'activity', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: `QX${run}`, type: 'film', title: `Activité ${XSS}`, rating: 5, detail: XSS } })).data[0];
+const act = (await rest(M, 'activity?select=id', { method: 'POST', prefer: 'return=representation', body: { kind: 'rated', source: 'wikidata', source_id: `QX${run}`, type: 'film', title: `Activité ${XSS}`, rating: 5, detail: XSS } })).data[0];
 await rest(M, 'activity_comments', { method: 'POST', body: { activity_id: act.id, body: `Commentaire ${XSS}` } });
 const chal = (await rest(M, 'challenges', { method: 'POST', prefer: 'return=representation', body: { owner: M.id, title: `Défi ${XSS}`.slice(0, 80), kind: 'films', starts_on: '2026-12-01', ends_on: '2026-12-31' } })).data[0];
 await rest(M, 'challenge_members', { method: 'POST', body: [{ challenge_id: chal.id, user_id: M.id, status: 'joined' }, { challenge_id: chal.id, user_id: V.id, status: 'invited' }] });

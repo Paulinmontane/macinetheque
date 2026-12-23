@@ -455,6 +455,10 @@ if (part(7)) {
   await p.go(`#/oeuvre/wikidata/${it.source_id}`, '#ma-note .ww__toggle');
   await p.locator('#ma-note .ww__toggle').first().click();
   await p.waitForFunction((name) => document.querySelector('.ww')?.innerText.includes(name), pal.pseudo, { timeout: 10000 });
+  // un import d'historique interrompu : proposé à celui qui l'a commencé, pas au compte suivant
+  await p.evaluate((id) => { const works = [{ title: 'Secret' }, { title: 'Autre' }]; for (const k of [`macinetheque:import-job:${id}`, 'macinetheque:import-job']) localStorage.setItem(k, JSON.stringify({ platform: 'Netflix', works, done: [0] })); }, first.id);
+  await p.go('#/importer', '.import__drop');
+  check('import interrompu : le 1er compte peut le reprendre', await p.locator('.import__resume').count() === 1);
   await p.go('#/reglages/compte', '.btn--danger');
   await p.locator('.btn--danger', { hasText: 'Se déconnecter' }).click();
   await p.waitForSelector('#auth-email', { timeout: 15000 });
@@ -474,6 +478,8 @@ if (part(7)) {
   await p.locator('#ma-note .ww__toggle').first().click();
   await p.waitForTimeout(1500);
   check('… et ne voit pas les amis du 1er dans « Avec qui »', !(await p.text('.ww')).includes(pal.pseudo), await p.text('.ww'));
+  await p.go('#/importer', '.import__drop');
+  check('… ni son import interrompu', await p.locator('.import__resume').count() === 0);
   await p.close2();
 }
 

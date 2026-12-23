@@ -144,7 +144,7 @@ await pb.screenshot({ path: `${shots}/fil-iphone.png`, fullPage: true });
 
 // ---- fil : une note corrigée se corrige chez l'ami (même ligne, réaction gardée), une note retirée disparaît
 const noter = (rating) => pa.evaluate(async ([id, r]) => { const s = await import('/js/store.js'); await s.saveRating(s.state.items.get(id), {}, { rating: r }); }, [film.id, rating]);
-const mesNotes = async () => { await pa.waitForTimeout(700); return (await rest(A, 'activity?kind=eq.rated&select=id,rating,title')).data; };
+const mesNotes = async () => { await pa.waitForTimeout(700); return (await rest('service', `activity?user_id=eq.${A.id}&kind=eq.rated&select=id,rating,title`)).data; };
 await noter(2);
 const [premiere] = await mesNotes();
 await rest(B, 'activity_reactions', { method: 'POST', body: { activity_id: premiere?.id, user_id: B.id, emoji: 'coeur' } });

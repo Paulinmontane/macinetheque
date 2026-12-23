@@ -4,6 +4,7 @@
 // ============================================================================
 import { sb } from './supabase.js';
 import { state, readPages } from './store.js';
+import { fetchPseudos } from './friends.js';
 
 function check({ data, error }) {
   if (error) {
@@ -22,11 +23,7 @@ export async function fetchLists() {
   const rows = check(await sb.from('lists')
     .select('*, list_items(poster_url, position), list_members(user_id)').order('updated_at', { ascending: false }));
   const others = [...new Set(rows.filter((l) => l.user_id !== state.user.id).map((l) => l.user_id))];
-  const pseudoOf = new Map();
-  if (others.length) {
-    const { data } = await sb.from('profiles').select('user_id, pseudo').in('user_id', others);
-    for (const p of data || []) pseudoOf.set(p.user_id, p.pseudo);
-  }
+  const pseudoOf = await fetchPseudos(others).catch(() => new Map()); // (sans les pseudos : « Un ami »)
   return rows.map((list) => {
     const items = [...(list.list_items || [])].sort((a, b) => a.position - b.position);
     const mine = list.user_id === state.user.id;
@@ -91,8 +88,7 @@ export async function fetchList(id) {
   if (!list) return null;
   const memberIds = check(members).map((m) => m.user_id);
   const ids = [...new Set([list.user_id, ...memberIds])];
-  const profiles = check(await sb.from('profiles').select('user_id, pseudo').in('user_id', ids));
-  const pseudoOf = new Map(profiles.map((p) => [p.user_id, p.pseudo]));
+  const pseudoOf = await fetchPseudos(ids);
   return {
     ...list, mine: list.user_id === state.user.id,
     items: check(items),

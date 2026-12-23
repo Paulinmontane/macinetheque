@@ -84,11 +84,11 @@ for (let i = 0; i < 45 && !limited; i++) limited = (await rpc(E, 'search_pseudos
 check('recherche : limite de fréquence', limited);
 
 // --- fil d'activité, réactions, commentaires
-const act = (await rest(A, 'activity', { method: 'POST', prefer: 'return=representation', body: { user_id: A.id, kind: 'rated', source: 'wikidata', source_id: 'Q1', type: 'film', title: film.title, rating: 5 } })).data[0];
+const act = (await rest(A, 'activity?select=id', { method: 'POST', prefer: 'return=representation', body: { user_id: A.id, kind: 'rated', source: 'wikidata', source_id: 'Q1', type: 'film', title: film.title, rating: 5 } })).data[0];
 const feed = (await rpc(B, 'friends_feed')).data;
 check('Bob voit l’activité d’Alice dans son fil', feed.some((a) => a.id === act.id && a.rating === 5));
 check('Bob reçoit « Alice a noté Dune 5★ » (dans sa liste à voir)', (await rest(B, 'notifications?kind=eq.friends')).data.some((n) => n.title.includes('a noté') && n.body.includes('liste à voir')));
-check('Carl ne voit pas cette activité', (await rest(C, `activity?id=eq.${act.id}`)).data.length === 0 && !(await rpc(C, 'friends_feed')).data.length);
+check('Carl ne voit pas cette activité', (await rest(C, `activity?id=eq.${act.id}&select=id`)).data.length === 0 && !(await rpc(C, 'friends_feed')).data.length);
 check('Bob réagit', (await rest(B, 'activity_reactions', { method: 'POST', body: { activity_id: act.id, user_id: B.id, emoji: '🔥' } })).status === 201);
 check('Bob commente', (await rest(B, 'activity_comments', { method: 'POST', body: { activity_id: act.id, user_id: B.id, body: 'Trop bien !' } })).status === 201);
 check('Alice est prévenue du commentaire', (await rest(A, 'notifications?kind=eq.friends')).data.some((n) => /commenté/.test(n.title)));
