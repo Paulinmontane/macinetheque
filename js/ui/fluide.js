@@ -170,7 +170,7 @@ function settle() {
     if (!root.isConnected) { scenes.delete(root); continue; }
     const now = survey(root);
     scenes.set(root, now);
-    if (stale) continue; // (défilé entre-temps : l'ancien relevé ne vaut plus rien)
+    if (stale && !now.panel) continue; // (page défilée entre-temps : l'ancien relevé ne vaut plus rien ; une fenêtre, elle, n'a pas bougé)
     // autres animations en cours sur ces blocs (swipe, retrait d'une carte, glide() d'une fiche) : on n'y touche pas
     const busy = new Set();
     for (const a of root.getAnimations({ subtree: true })) {

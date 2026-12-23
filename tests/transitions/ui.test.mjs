@@ -166,6 +166,7 @@ if (want(6)) {
     await p.waitForTimeout(700);
   }
   await go(p, '#/gouts', '.taste__remove');
+  if (!DEVICE) await p.setViewportSize({ width: 1280, height: 520 }); // (petite fenêtre : la page doit pouvoir défiler)
   await p.evaluate(() => window.scrollTo(0, 60)); await p.waitForTimeout(400);
   const y = await p.evaluate(() => Math.round(window.scrollY));
   const r = await watch(p, () => push(p.locator('.taste__remove').first()), 1300);

@@ -561,6 +561,15 @@ La version 8 arrive en plusieurs missions. Le site marche à chaque étape, mêm
 - **Moi → Aide** : 26 découvertes cochées toutes seules, **Essayer** (le site t'y emmène et entoure l'endroit), **Revoir la visite de départ**, **Nouveautés**.
 - Dans **Ce que tes amis voient**, le bouton **Recommandé** partage maintenant tes statistiques (tes favoris se voient déjà), plus tes notes. Tes choix déjà faits ne changent pas.
 
+### 8.5 Tout glisse, rien ne saute (rien à coller)
+
+- **Chaque bouton répond au doigt** tout de suite (il s'enfonce ou pâlit un peu), même quand la réponse attend le réseau.
+- **La page ne saute plus** : quand un bouton ajoute, retire ou déplie quelque chose, le reste glisse à sa nouvelle place.
+- **Les fenêtres, bandeaux et astuces** arrivent et repartent jusqu'au bout, sans être coupés ; deux notes de suite gardent le même bandeau.
+- **Rouvrir** Mes listes, une liste, Amis ou un profil les montre aussitôt comme tu les avais laissés, puis les met à jour.
+- **Revenir** remet la page à l'endroit exact où tu étais.
+- **Animations légères** (Réglages → Appli et animations) et « Réduire les animations » de l'iPhone : de simples fondus, sans mouvement.
+
 ---
 
 ## Utilisation
@@ -875,6 +884,16 @@ Mesuré d'abord, corrigé ensuite (détail et chiffres : `tests/fluidite/RESULTA
 - **Petites corrections** : l'étoile choisie rebondit en Web Animations (plus de recalcul forcé de la page ni de conflit avec sa transition) ; les affiches déjà en cache ne refont pas leur fondu (60 couches graphiques d'un coup au retour sur la collection) ; les animations CSS ne redémarrent plus dans la page qui s'en va (`.ghost__page`) ; les badges et célébrations attendent la fin de l'affiche qui file.
 - **Effets allégés automatiques** (`frameMeter`) : une image n'est « ratée » qu'au-delà de 50 ms, les 2 premières ne comptent pas, et il faut plus de la moitié d'images ratées sur 3 animations d'affilée (avant : un tiers à plus de 34 ms deux fois, ce que le mode économie d'énergie à 30 images/s déclenchait).
 - **Sonde** (`tests/fluidite/sonde.js`) : juge chaque animation avec les règles de Safari sur iPhone, compte les images, le délai toucher → retour et les sauts de mise en page. **Banc avant / après** : `tests/fluidite/mesure.mjs`.
+
+### Transitions de chaque bouton (V8, mission 8)
+
+Tous les boutons de toutes les pages ont été mesurés image par image, puis corrigés (détail et chiffres : `tests/transitions/RESULTATS.md`).
+- **Moteur « rien ne saute »** (`js/ui/fluide.js`, lancé par `js/app.js`) : avant chaque appui, il relève la place des blocs de la page et des fenêtres ; si le bouton les déplace, ils glissent de l'ancienne place à la nouvelle (`translate`, joué par la puce graphique). Il reconnaît aussi un bloc redessiné (même type, même texte ou même rang), laisse un glissement en cours continuer, et fait apparaître en fondu ce qui est nouveau. **Rien à écrire dans une page** ; pour l'éviter sur un bloc qui a sa propre animation : attribut `data-sans-glisse`.
+- **Défilement** : le site le gère seul (`history.scrollRestoration = 'manual'`). Sur Android et ordinateur, le navigateur remontait tout en haut quand le bouton touché disparaissait : `keepPlace()` l'en empêche.
+- **Fermer une fenêtre** : toujours `vanish(node)` (`js/ui/motion.js`), jamais `node.remove()` après un délai écrit à la main. La fenêtre part quand sa transition est vraiment finie.
+- **Mémoire des pages** (`js/remember.js`) : `showThenRefresh(nom, lire, dessiner)` montre ce qu'on avait déjà puis met à jour ; `forget(nom)` après une modification. En mémoire vive seulement, par compte.
+- **Retour au doigt** : règles `:active` dans `css/gestures.css`. Nouveau type de bouton : l'y ajouter (le test permanent le signale).
+- **Chargements** : un « Chargement… » n'apparaît qu'après 250 ms (`css/style.css`) ; une page qui se met à jour garde l'ancien contenu au lieu de se vider.
 
 ### Juridique, anti-copie et admin « Aujourd'hui » (V7, mission 5)
 

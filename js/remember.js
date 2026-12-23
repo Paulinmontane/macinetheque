@@ -6,7 +6,7 @@
 //  chose a changé. Gardé dans la page ouverte seulement (rien sur l'appareil), et vidé
 //  dès que le compte change.
 // ============================================================================
-import { state } from './store.js';
+import { state, isNetworkError } from './store.js';
 
 const MAX = 40; // pages gardées au plus (les plus anciennes sont oubliées)
 let owner = null;
@@ -29,14 +29,15 @@ export function forget(prefix = '') {
  *  read  : lit les données (promesse) ; paint(données) : dessine la page
  *  early : montrer d'abord ce qu'on savait (faux pour une actualisation : la page est déjà là)
  *  force : redessiner même si rien n'a changé (après une action : ses boutons étaient grisés)
- * Sans réseau, ce qu'on savait reste affiché ; l'erreur ne remonte que si la page est vide.
+ * Sans réseau, ce qu'on savait reste affiché ; un refus de la base (liste supprimée, accès retiré) remonte toujours.
  */
 export async function showThenRefresh(name, read, paint, { early = true, force = false } = {}) {
   const before = mine().get(name);
   if (early && before) paint(before.value);
   let value;
   try { value = await read(); } catch (error) {
-    if (before && !force) { console.error(error); return; }
+    if (before && !force && isNetworkError(error)) return;
+    if (!isNetworkError(error)) kept.delete(name); // refusé ou supprimé entre-temps : on ne le montre plus
     throw error;
   }
   const text = textOf(value);
