@@ -11,7 +11,7 @@ import { barChart, rankList } from '../ui/charts.js';
 import { starDisplay } from '../ui/stars.js';
 import {
   buildViewings, periodStats, actorStats, shiftPeriod, periodLabel, workKey, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES,
-  matchesGenre, yearProjection, longestStreak, recordsOf,
+  matchesGenre, yearProjection, longestStreak, recordsOf, companionStats,
 } from '../stats/core.js';
 import { timeTab, publicPanel, tastesTab, recordsTab, friendsTab } from './stats-more.js';
 import { topCompatFriend as topFriend } from '../friends.js';
@@ -140,7 +140,21 @@ export function renderStats(root) {
         h('h2', { class: 'panel__title' }, 'À ce rythme'),
         h('p', { class: 'stats-verdict' }, `${plural(projected, 'film')} au 31 décembre`),
         h('p', { class: 'panel__sub' }, `${plural(yearFilms, 'film vu', 'films vus')} depuis le 1er janvier ${year}. Une estimation : elle change avec ton rythme.`)) : null,
+      companionCards(today),
     ];
+  }
+
+  /** « Vu le plus avec » et « Au cinéma » (V8) : seulement si j'ai rempli « avec qui, où ». */
+  function companionCards(today) {
+    if (!state.potes) return null;
+    const { top, cinema } = companionStats(filtered().ratings, state.items, today);
+    const card = (label, value, detail) => h('div', { class: 'stile' }, h('span', { class: 'stile__label' }, label), h('span', { class: 'stile__value' }, value), h('span', { class: 'stile__detail' }, detail));
+    const works = (entry) => (entry.films ? ['film', 'films'] : ['œuvre', 'œuvres'])[entry.count > 1 ? 1 : 0];
+    const cards = [
+      ...(top ? [card('Vu le plus avec', top.name, `${formatNumber(top.count)} ${works(top)}`)] : []),
+      ...(cinema ? [card('Au cinéma', formatNumber(cinema.count), `${works(cinema)} cette année`)] : []),
+    ];
+    return cards.length ? h('div', { class: 'stiles stats-with' }, cards) : null;
   }
 
   /** L'image à partager : choisie selon l'onglet ouvert. Rien n'est envoyé : c'est toi qui choisis où l'envoyer. */

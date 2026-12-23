@@ -1020,3 +1020,57 @@ export function yearProjection(count, today, year) {
   if (elapsed < 30 || !count) return null; // trop tôt dans l'année : la projection serait trompeuse
   return Math.max(count, Math.round((count / elapsed) * total));
 }
+
+// ---------------------------------------------------------------------------
+//  V8 mission 4 : « Tu te souviens ? » (récaps) et « avec qui, où » (stats)
+// ---------------------------------------------------------------------------
+const MEMORY_MIN = 3; // un souvenir est une œuvre aimée : au moins 3 étoiles
+const MEMORY_YEARS = 5;
+
+/**
+ * Le souvenir d'un récap : l'œuvre (film ou série entière) la mieux notée de la
+ * même période il y a un an, sinon il y a deux ans… (5 ans au plus).
+ * Renvoie { years, date, rating, id, title, poster } ou null s'il n'y a rien.
+ */
+export function memoryOf(ratings, items, period) {
+  if (period.kind !== 'month' && period.kind !== 'year') return null;
+  for (let years = 1; years <= MEMORY_YEARS; years += 1) {
+    const key = `${Number(period.key.slice(0, 4)) - years}${period.key.slice(4)}`;
+    const row = ratings
+      .filter((r) => r.season == null && r.episode == null && r.rating >= MEMORY_MIN && r.watched_on && inPeriod(r.watched_on, { kind: period.kind, key }) && items.has(r.item_id))
+      .sort((a, b) => b.rating - a.rating || b.watched_on.localeCompare(a.watched_on) || a.item_id - b.item_id)[0];
+    if (!row) continue;
+    const item = items.get(row.item_id);
+    return { years, date: row.watched_on, rating: row.rating, id: item.id, title: item.title, poster: item.poster_url || null };
+  }
+  return null;
+}
+
+/**
+ * Stats tirées de « avec qui, où » (facultatif) : { top, cinema }.
+ *   top    : { name, count, films } la personne avec qui j'ai vu le plus d'œuvres (films : que des films ?)
+ *   cinema : { count, films } œuvres vues au cinéma cette année
+ * null quand rien n'est rempli : la carte n'est alors pas affichée.
+ */
+export function companionStats(ratings, items, today) {
+  const people = new Map(); // nom en minuscules → { name, count, films }
+  const cinema = { count: 0, films: true };
+  for (const row of ratings) {
+    const item = row.season == null && row.episode == null ? items.get(row.item_id) : null;
+    if (!item) continue;
+    const film = item.type === 'film';
+    for (const name of row.seen_with || []) {
+      const key = name.toLocaleLowerCase('fr');
+      const entry = people.get(key) || { name, count: 0, films: true };
+      entry.count += 1;
+      entry.films = entry.films && film;
+      people.set(key, entry);
+    }
+    if ((row.seen_where || '').toLocaleLowerCase('fr') === 'cinéma' && (row.watched_on || '').slice(0, 4) === today.slice(0, 4)) {
+      cinema.count += 1;
+      cinema.films = cinema.films && film;
+    }
+  }
+  const top = [...people.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr'))[0] || null;
+  return { top, cinema: cinema.count ? cinema : null };
+}

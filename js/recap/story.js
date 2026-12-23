@@ -166,6 +166,13 @@ export function buildScreens(r) {
       h('ul', { class: 'story__badges' }, earned.map((b) => h('li', { class: 'story__badge-item' }, medal(b),
         h('span', { class: 'story__badge-name' }, b.name), ...(b.date ? [h('span', { class: 'story__badge-date' }, formatDate(b.date, { short: true }))] : [])))));
   }
+  // 11 ter. « Tu te souviens ? » (V8) : seulement s'il y a un souvenir, et si le réglage est allumé
+  if (r.memory) {
+    const m = r.memory;
+    add('memory', kicker('Tu te souviens ?'), bigPoster(m),
+      h('p', { class: 'story__sub' }, `Il y a ${m.years === 1 ? 'un an' : `${['deux', 'trois', 'quatre', 'cinq'][m.years - 2]} ans`}, le ${formatDate(m.date)}`),
+      h('h3', { class: 'story__name' }, `Tu notais ${m.title}`), stars(m.rating));
+  }
   // 12. carte finale + partage
   const share = h('button', { class: 'btn btn--primary story__share', type: 'button' }, icon('share', 18), 'Partager');
   share.addEventListener('click', async (event) => {

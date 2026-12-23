@@ -227,7 +227,8 @@ async function sendPush({ subscription, payload, vapid, ttl = 86400, urgency = '
 //  1. Recherche des événements (une fois par jour et par utilisateur, au
 //     passage de 7 h à Paris ou au premier passage qui suit) :
 //       - nouveaux épisodes des séries suivies (TVMaze)              → series
-//       - films de la liste « à voir » qui sortent (Wikidata)        → releases
+//       - films de la liste « à voir » qui sortent au cinéma en France
+//         (TMDB, sinon Wikidata)                                  → releases
 //       - récap du mois / de l'année prêt                            → recaps
 //       - objectif mensuel / annuel presque atteint, à J-3 de la fin → goals
 //     Chaque événement est rangé avec rpc notify() : table notifications
@@ -259,16 +260,16 @@ async function sendPush({ subscription, payload, vapid, ttl = 86400, urgency = '
 
 
 
-const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback']; // platforms : créées par le site (V7) ; streak, comeback : V8
+const KINDS = ['series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback', 'recos', 'soiree']; // platforms : créées par le site (V7) ; streak, comeback : V8 ; recos, soiree : créées par la base (V8 mission 4)
 
 /** Les réglages des envois, au même endroit. */
 const RULES = {
   perDay: 10, // envois par jour et par personne (jour du fuseau du téléphone)
   gapMinutes: 58, // au moins 1 h entre deux (la tâche passe toutes les 15 min : 58 évite de sauter un passage)
-  kindPerDay: { series: 4, releases: 3, platforms: 3, friends: 5, recaps: 1, goals: 2, streak: 1, comeback: 1, system: 3 },
+  kindPerDay: { series: 4, releases: 3, platforms: 3, friends: 5, recaps: 1, goals: 2, streak: 1, comeback: 1, system: 3, recos: 3, soiree: 4 },
   // péremption en heures : plus vieux, reste dans la cloche mais n'est plus poussé
-  expiryHours: { series: 72, releases: 48, platforms: 72, friends: 72, recaps: 240, goals: 72, streak: 6, comeback: 20, system: 168 },
-  priority: ['system', 'friends', 'releases', 'series', 'platforms', 'streak', 'goals', 'recaps', 'comeback'], // qui part d'abord
+  expiryHours: { series: 72, releases: 48, platforms: 72, friends: 72, recaps: 240, goals: 72, streak: 6, comeback: 20, system: 168, recos: 72, soiree: 24 },
+  priority: ['system', 'soiree', 'recos', 'friends', 'releases', 'series', 'platforms', 'streak', 'goals', 'recaps', 'comeback'], // qui part d'abord
   eveningHour: 18, // série de jours et rappels de retour : à partir de cette heure
   streakMinDays: 3, // « ta série s'éteint » à partir de 3 jours d'affilée
   comebackDays: [1, 2, 3], // rappels de retour : 24, 48 et 72 h après la dernière visite
@@ -280,11 +281,11 @@ const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_ho
 const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
 
 /** Écran ouvert par un envoi qui regroupe plusieurs notifications d'un même type. */
-const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications', platforms: '#/a-voir', streak: '#/ce-soir', comeback: '#/a-voir' };
+const KIND_URL = { series: '#/prochainement', releases: '#/a-voir', friends: '#/amis', recaps: '#/recaps', goals: '#/objectifs', system: '#/notifications', platforms: '#/a-voir', streak: '#/ce-soir', comeback: '#/a-voir', recos: '#/amis', soiree: '#/ce-soir' };
 /** « 4 nouveautés de tes amis » */
 const GROUP_LABEL = {
   series: 'nouveautés de tes séries', releases: 'sorties de ta liste à voir', friends: 'nouveautés de tes amis',
-  recaps: 'récaps prêts', goals: 'nouvelles de tes objectifs', system: 'messages de MaCinéthèque',
+  recaps: 'récaps prêts', goals: 'nouvelles de tes objectifs', system: 'messages de MaCinéthèque', recos: 'films recommandés', soiree: 'nouvelles de tes soirées ciné',
 };
 
 // ---------------------------------------------------------------------------
@@ -542,26 +543,91 @@ async function releaseDates(qids) {
   return dates;
 }
 
-/** Films de la liste « à voir » qui sortent (ou viennent de sortir). */
-async function cinemaReleases(base, uid, today) {
-  const wl = await base.select(`watchlist?select=item_id&user_id=eq.${uid}`);
+/** Jour de sortie en salle en France d'après TMDB (« release_dates », types 2 et 3 : cinéma), ou null. Fonction pure. */
+function frenchCinemaDay(data) {
+  const fr = (data?.results || []).find((r) => r.iso_3166_1 === 'FR')?.release_dates || [];
+  const days = (type) => fr.filter((d) => d.type === type).map((d) => String(d.release_date || '').slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  return days(3)[0] || days(2)[0] || null; // 3 = sortie nationale, 2 = sortie limitée (à défaut)
+}
+
+/** Clé TMDB : secret TMDB_API_KEY, sinon celle (publique) de js/config.js du site. '' = pas de clé. */
+let tmdbKey = null;
+async function getTmdbKey(env) {
+  if (env.TMDB_API_KEY) return env.TMDB_API_KEY;
+  if (tmdbKey) return tmdbKey;
+  const site = env.SITE_URL || 'https://paulinmontane.github.io/macinetheque/';
+  const r = await fetch(new URL('js/config.js', site)).catch(() => null);
+  tmdbKey = (r?.ok ? (await r.text()).match(/TMDB_API_KEY\s*=\s*'([0-9a-f]{32})'/)?.[1] : null) || null;
+  return tmdbKey || '';
+}
+
+/**
+ * Dates de sortie en France : Map(id de l'œuvre → AAAA-MM-JJ). TMDB d'abord (la vraie date des salles
+ * françaises) ; un film que TMDB ne connaît pas (ou sans clé) : Wikidata, comme avant.
+ */
+async function cinemaDates(base, uid, films, env, cache) {
+  const dates = new Map();
+  const known = new Map(); // œuvre → identifiant TMDB déjà enregistré par le site (ou 'aucune' : pas de sortie en salle en France)
+  const key = await getTmdbKey(env);
+  if (key) {
+    try { for (const part of chunk(films.map((f) => f.id), 100)) for (const row of await base.select(`item_tmdb?select=item_id,tmdb_id&user_id=eq.${uid}&item_id=${inList(part)}`)) if (row.tmdb_id) known.set(row.item_id, row.tmdb_id); } catch { /* table absente */ }
+    const get = async (path) => {
+      const r = await fetch(`https://api.themoviedb.org/3${path}${path.includes('?') ? '&' : '?'}api_key=${key}`);
+      if (!r.ok) throw new Error(`TMDB : HTTP ${r.status}`);
+      return r.json();
+    };
+    for (const film of films) {
+      const id = `${film.source}:${film.source_id}`;
+      if (!cache.has(id)) {
+        try {
+          const qid = film.source === 'wikidata' ? film.source_id : film.wikidata_id;
+          const tmdb = known.get(film.id) || (qid ? (await get(`/find/${encodeURIComponent(qid)}?external_source=wikidata_id`)).movie_results?.[0]?.id : null);
+          cache.set(id, tmdb ? frenchCinemaDay(await get(`/movie/${tmdb}/release_dates`)) || 'aucune' : null); // 'aucune' : TMDB le connaît, sans sortie en salle en France
+        } catch { continue; } // TMDB muet pour ce film : Wikidata, et nouvel essai demain
+      }
+      if (cache.get(id) === 'aucune') known.set(film.id, 'aucune');
+      else if (cache.get(id)) dates.set(film.id, cache.get(id));
+    }
+  }
+  const rest = films.filter((f) => !dates.has(f.id) && known.get(f.id) !== 'aucune' && f.source === 'wikidata');
+  if (rest.length) {
+    try {
+      const found = await releaseDates(rest.map((f) => f.source_id));
+      for (const f of rest) if (found.has(f.source_id)) dates.set(f.id, found.get(f.source_id));
+    } catch (error) { if (!dates.size) throw error; }
+  }
+  return dates;
+}
+
+/** « depuis mars », « depuis mars 2025 », ou '' (ajouté ce mois-ci). */
+function sinceMonth(addedAt, today) {
+  const added = String(addedAt || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(added) || added >= today.slice(0, 7)) return '';
+  return ` depuis ${MONTHS[Number(added.slice(5)) - 1]}${added.slice(0, 4) === today.slice(0, 4) ? '' : ` ${added.slice(0, 4)}`}`;
+}
+
+/** Films de la liste « à voir » qui sortent au cinéma aujourd'hui (ou il y a 2 jours au plus). */
+async function cinemaReleases(base, uid, today, env, cache) {
+  const wl = await base.select(`watchlist?select=item_id,added_at&user_id=eq.${uid}`);
   if (!wl.length) return [];
   const year = Number(today.slice(0, 4));
   const films = [];
   for (const part of chunk(wl.map((w) => w.item_id), 100)) {
-    films.push(...await base.select(`items?select=id,title,source_id,year&user_id=eq.${uid}&type=eq.film&source=eq.wikidata&id=${inList(part)}`));
+    films.push(...await base.select(`items?select=id,title,source,source_id,wikidata_id,year&user_id=eq.${uid}&type=eq.film&id=${inList(part)}`));
   }
   const recent = films.filter((f) => !f.year || f.year >= year - 1); // inutile d'interroger les vieux films
   if (!recent.length) return [];
-  const dates = await releaseDates(recent.map((f) => f.source_id));
+  const added = new Map(wl.map((w) => [w.item_id, w.added_at]));
+  const dates = await cinemaDates(base, uid, recent, env, cache);
   const out = [];
   for (const film of recent) {
-    const day = dates.get(film.source_id);
+    const day = dates.get(film.id);
     if (!day || day > today || day < addDays(today, -GRACE_DAYS)) continue;
     out.push({
       kind: 'releases', ref: `film:${film.source_id}`,
-      title: 'Sortie au cinéma', body: day === today ? `« ${film.title} » sort aujourd’hui.` : `« ${film.title} » est sorti le ${day.split('-').reverse().join('/')}.`,
-      url: `#/oeuvre/wikidata/${film.source_id}`,
+      title: day === today ? `${film.title} sort aujourd’hui` : `${film.title} est au cinéma`,
+      body: `Il est dans ta liste « À voir »${sinceMonth(added.get(film.id), today)}.`,
+      url: `#/oeuvre/${film.source}/${encodeURIComponent(film.source_id)}`,
     });
   }
   return out;
@@ -628,10 +694,10 @@ async function goalsNearlyDone(base, uid, today) {
 }
 
 /** Cherche les événements d'un utilisateur et les range dans notifications (sans doublon). */
-async function scanUser(base, uid, prefs, { today, cache, summary }) {
+async function scanUser(base, uid, prefs, { today, cache, env, summary }) {
   const sources = [
     ['series', () => newEpisodes(base, uid, today, cache)],
-    ['releases', () => cinemaReleases(base, uid, today)],
+    ['releases', () => cinemaReleases(base, uid, today, env, cache)],
     ['recaps', () => recapsReady(base, uid, today)],
     ['goals', () => goalsNearlyDone(base, uid, today)],
   ];
@@ -821,6 +887,8 @@ const TEST_MESSAGES = {
   system: { title: 'MaCinéthèque', body: 'Notification test : tout fonctionne !', url: '#/reglages' },
   platforms: { title: 'Ton film', body: 'Notification test : vient d’arriver sur ta plateforme. Il est dans ta liste « À voir ».', url: '#/a-voir' },
   streak: { title: 'Ta série s’éteint ce soir', body: 'Notification test : un épisode avant minuit et elle continue.', url: '#/ce-soir' },
+  recos: { title: 'Un ami te recommande un film', body: 'Notification test : « Regarde la fin sans pause. »', url: '#/amis' },
+  soiree: { title: 'Soirée ciné', body: 'Notification test : samedi 20 h 30, vote pour un des 3 films.', url: '#/ce-soir' },
   comeback: { title: 'Envie d’un film ce soir ?', body: 'Notification test : ta liste « À voir » t’attend.', url: '#/a-voir' },
 };
 
@@ -902,7 +970,7 @@ async function handler(req, env, { now = new Date(), users = null } = {}) {
     const todo = [...new Set([...prefsOf.keys(), ...subsOf.keys()])].filter((uid) => keep(uid) && !done.has(uid));
     const cache = new Map(); // épisodes TVMaze déjà lus pendant ce passage
     for (const uid of todo) {
-      try { await scanUser(base, uid, prefs(uid), { today, cache, summary }); } catch (error) { summary.errors.push(`${uid.slice(0, 8)} : ${error.message}`); }
+      try { await scanUser(base, uid, prefs(uid), { today, cache, env, summary }); } catch (error) { summary.errors.push(`${uid.slice(0, 8)} : ${error.message}`); }
       done.add(uid);
       summary.scanned += 1;
       await base.upsert('app_secrets', [{ name: 'NOTIF_SCAN', value: JSON.stringify({ day: today, done: [...done] }) }]).catch(() => {});
@@ -911,6 +979,9 @@ async function handler(req, env, { now = new Date(), users = null } = {}) {
 
   // 1 bis. série de jours et rappels de retour, en soirée
   await eveningScan(base, subsOf, prefs, { now, summary });
+
+  // 1 ter. soirées ciné dont le vote est fini : le gagnant est annoncé (la fonction arrive avec migration_v8_potes.sql)
+  await base.rpc('nights_finish_due', {}).catch(() => {});
 
   // 2. livraison : seulement ceux qui ont un téléphone (ou un ordinateur) abonné
   for (const [uid, subs] of subsOf) {

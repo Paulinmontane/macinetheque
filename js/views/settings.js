@@ -25,18 +25,25 @@ import { isStandalone } from '../ui/motion.js';
  * défaut, demandé par Paulin). Il est gardé dans prefs.year_recap (table user_settings, sans migration).
  */
 function statsSection() {
-  const input = h('input', { type: 'checkbox', class: 'switch__input', id: 'pref-year-recap', checked: state.prefs?.year_recap === true || null });
-  input.addEventListener('change', async () => {
-    input.disabled = true;
-    try { await savePrefs({ year_recap: input.checked }); toast(input.checked ? 'Bilan de l’année activé' : 'Bilan de l’année désactivé'); } catch (error) { input.checked = !input.checked; toast(error.message, 'error'); }
-    input.disabled = false;
-  });
+  const row = ({ id, pref, on, title, text, said }) => {
+    const input = h('input', { type: 'checkbox', class: 'switch__input', id, checked: on || null });
+    input.addEventListener('change', async () => {
+      input.disabled = true;
+      try { await savePrefs({ [pref]: input.checked }); toast(said[input.checked ? 0 : 1]); } catch (error) { input.checked = !input.checked; toast(error.message, 'error'); }
+      input.disabled = false;
+    });
+    return h('label', { class: 'switch privacy__row', for: id },
+      h('span', { class: 'privacy__text' }, h('strong', {}, title), h('span', { class: 'muted' }, text)),
+      input, h('span', { class: 'switch__track', 'aria-hidden': 'true' }));
+  };
   return h('section', { class: 'panel' },
     h('h2', { class: 'panel__title' }, 'Statistiques'),
-    h('div', { class: 'switches' }, h('label', { class: 'switch privacy__row', for: 'pref-year-recap' },
-      h('span', { class: 'privacy__text' }, h('strong', {}, 'Ton année ciné'),
-        h('span', { class: 'muted' }, 'Un bilan complet de ton année (films vus, genre préféré, heures passées…), proposé en fin d’année.')),
-      input, h('span', { class: 'switch__track', 'aria-hidden': 'true' }))));
+    h('div', { class: 'switches' },
+      row({ id: 'pref-year-recap', pref: 'year_recap', on: state.prefs?.year_recap === true, title: 'Ton année ciné',
+        text: 'Un bilan complet de ton année (films vus, genre préféré, heures passées…), proposé en fin d’année.', said: ['Bilan de l’année activé', 'Bilan de l’année désactivé'] }),
+      // V8 : la page « Tu te souviens ? » des récaps (allumée au départ)
+      row({ id: 'pref-recap-memories', pref: 'recap_memories', on: state.prefs?.recap_memories !== false, title: 'Tu te souviens ?',
+        text: 'Une page de plus dans tes récaps : une œuvre que tu avais aimée à la même période, il y a un an ou plus.', said: ['Souvenirs activés dans les récaps', 'Souvenirs retirés des récaps'] })));
 }
 
 export function renderSettings(root, { section = null } = {}) {

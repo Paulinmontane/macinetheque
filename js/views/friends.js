@@ -16,6 +16,7 @@ import {
   searchPseudos, loadFriendShares, defaultShares, blockUser, loadFollowing, unfollow,
   friendsFeed, react, REACTIONS, activityThread, addComment, deleteComment, activityText, sharedWithMe, CATEGORY_KEYS,
 } from '../friends.js';
+import { fillRecoLine } from './recos.js';
 import { checkPendingPrivacy, sharesSummary, initialsOf, privacyBadge } from './privacy.js';
 
 /** Bandeau « colle la migration V4 » quand la base n'est pas prête. */
@@ -90,7 +91,9 @@ export function renderFriends(root, { query = '' } = {}) {
   const params = new URLSearchParams(query);
   const invited = (params.get('ajouter') || '').trim();
   const body = h('div', { class: 'social' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
-  root.replaceChildren(head, body);
+  const recos = h('div', { class: 'recos' }); // V8 : « 1 film recommandé », ou rien
+  root.replaceChildren(head, recos, body);
+  if (state.potes) fillRecoLine(recos);
 
   const pseudoNow = () => state.profile?.pseudo || '';
   const reload = () => draw();

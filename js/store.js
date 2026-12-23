@@ -53,6 +53,8 @@ export const state = {
   // Migration V8 « notifications » (supabase/migration_v8_notifications.sql) : une par une, série de jours,
   // rappels de retour, fuseau du téléphone. Sans elle, réglages et textes d'avant.
   notifV8: false,
+  // Migration V8 « entre potes » (supabase/migration_v8_potes.sql) : recommandations, soirées ciné, « avec qui, où ».
+  potes: false,
   // Migration V6 « TMDB » (supabase/migration_v6_tmdb.sql : table item_tmdb = thèmes et note publique des œuvres).
   // null = pas encore testé (la table n'est lue que par « Pour toi »), true / false ensuite.
   tmdb: null,
@@ -141,7 +143,7 @@ async function fetchAll(table, orderColumn, { quiet = false } = {}) {
  * et les tests des migrations. Tout part en même temps (un seul aller-retour réseau).
  */
 async function readSmall(user) {
-  const [probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, admin] = await Promise.all([
+  const [probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, probeP, admin] = await Promise.all([
     // Petit test : la colonne et la table ajoutées par la migration V2 existent-elles ?
     Promise.all([
       sb.from('items').select('credits_at').limit(1),
@@ -175,16 +177,18 @@ async function readSmall(user) {
     sb.rpc('half_stars_ready'),
     // … et celle de la V8 (migration_v8_notifications.sql : fuseau du téléphone) ?
     sb.from('push_subscriptions').select('tz').limit(1),
+    // … et celle de la V8 « entre potes » (migration_v8_potes.sql) ?
+    sb.rpc('potes_ready'),
     // administrateur nommé (table « admins », migration V4, vérifiée par la base) : en même temps que le reste
     // (avant : une requête de plus APRÈS tout le reste, soit un aller-retour réseau d'attente en plus)
     user.app_metadata?.role === 'admin' ? Promise.resolve({ data: { admin: true } }) : sb.rpc('my_admin_status'),
   ]);
   // Une erreur de RÉSEAU n'est pas une migration manquante : on ne doit surtout pas en conclure que les
   // tables n'existent pas (les données seraient vidées) ; on s'arrête et on réessaiera plus tard.
-  const results = [...probe, ...probe3, ...probe4, ...probe5, ...probeS, probe6, probe7, probe8, admin];
+  const results = [...probe, ...probe3, ...probe4, ...probe5, ...probeS, probe6, probe7, probe8, probeP, admin];
   const offline = results.find((result) => result?.error && /failed to fetch|networkerror|load failed|network request failed|timeout|aborted/i.test(`${result.error.message} ${result.error.details || ''}`));
   if (offline) throw new Error(`Connexion impossible : ${offline.error.message}`);
-  return { probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, admin };
+  return { probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, probeP, admin };
 }
 
 /** Lit tout : les trois grosses tables (œuvres, notes, liste à voir) et les petites données. */
@@ -196,7 +200,7 @@ async function readAll(user) {
 }
 
 /** Range dans `state` les petites données lues par readSmall. */
-function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, admin }) {
+function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe7, probe8, probeP, admin }) {
   state.v2 = !probe[0].error && !probe[1].error;
   state.dismissed = new Map((state.v2 ? probe[1].data : []).map((row) => [`${row.source}:${row.source_id}`, row]));
   state.v3 = state.v2 && probe3.every((result) => !result.error);
@@ -215,6 +219,7 @@ function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe
   state.v6 = state.v2 && !probe6.error;
   state.v7 = !probe7.error && probe7.data === true;
   state.notifV8 = state.social && !probe8.error;
+  state.potes = state.social && !probeP.error && probeP.data === true;
   // rôle admin : rangé par la base dans app_metadata (l'utilisateur ne peut pas le changer), ou table « admins »
   state.isAdmin = user.app_metadata?.role === 'admin' || (state.v4 && !admin?.error && !!admin?.data?.admin);
 }
@@ -257,7 +262,7 @@ function snapshot() {
     recaps: [...state.recaps.values()],
     badges: [...state.badges.entries()],
     settings: state.settings, profile: state.profile, prefs: state.prefs, goals: state.goals, notifyPrefs: state.notifyPrefs,
-    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, notifV8: state.notifV8, admin: state.isAdmin },
+    flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, notifV8: state.notifV8, potes: state.potes, admin: state.isAdmin },
     dataVersion: state.dataVersion,
   };
 }
@@ -277,7 +282,7 @@ function applyCopy(data) {
   state.goals = data.goals || [];
   state.notifyPrefs = data.notifyPrefs ?? null;
   const flags = data.flags || {};
-  for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7', 'notifV8']) state[key] = !!flags[key];
+  for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7', 'notifV8', 'potes']) state[key] = !!flags[key];
   state.isAdmin = !!flags.admin;
   state.dataVersion = data.dataVersion ?? null;
   overlayPending();
@@ -437,7 +442,7 @@ async function readDelta(server) {
 /** Résumé court des petites données (pour savoir s'il faut redessiner la page après une vérification). */
 function smallSignature() {
   return JSON.stringify([[...state.dismissed.keys()], [...state.recaps.values()], state.settings, state.profile, state.prefs,
-    [...state.badges.keys()], state.goals, state.notifyPrefs, state.isAdmin, state.v2, state.v3, state.v4, state.v5, state.social, state.v6, state.v7, state.notifV8]);
+    [...state.badges.keys()], state.goals, state.notifyPrefs, state.isAdmin, state.v2, state.v3, state.v4, state.v5, state.social, state.v6, state.v7, state.notifV8, state.potes]);
 }
 
 /**
@@ -524,6 +529,7 @@ export function reset() {
   state.v6 = false;
   state.v7 = false;
   state.notifV8 = false;
+  state.potes = false;
   state.tmdb = null;
   state.tmdbRows = new Map();
   tmdbLoading = null;
@@ -1073,7 +1079,7 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
       if (seenNow.has(slot)) continue;
       seenNow.add(slot);
       // (les lignes d'une sauvegarde peuvent aussi porter une note et un commentaire)
-      fresh.push({ user_id: state.user.id, item_id: item.id, season, episode, rating: r.rating ?? null, comment: r.comment ?? null, watched_on: r.watched_on || null, runtime: r.runtime ?? null });
+      fresh.push({ user_id: state.user.id, item_id: item.id, season, episode, rating: r.rating ?? null, comment: r.comment ?? null, watched_on: r.watched_on || null, runtime: r.runtime ?? null, ...(state.potes ? { seen_with: r.seen_with ?? null, seen_where: r.seen_where ?? null } : {}) });
     } else if (!current.watched_on && r.watched_on) toDate.push([current, r.watched_on]);
   }
   for (let i = 0; i < fresh.length; i += 200) {

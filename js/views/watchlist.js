@@ -10,6 +10,7 @@ import { card, lazyGrid, emptyState, pageHeader, itemUrl } from '../ui/cards.js'
 import { releaseDates } from '../api/upcoming.js';
 import { todayISO, isAbort } from '../utils.js';
 import * as watch from '../watch.js';
+import { fillCinemaBanner } from '../cinema.js';
 
 // « Seulement mes abonnements » : gardé tant que l'onglet reste ouvert
 let onlyMine = false;
@@ -170,7 +171,9 @@ export function renderWatchlist(root) {
   toggle.addEventListener('click', () => { onlyMine = !onlyMine; shownCount = 0; apply().catch((error) => { if (!isAbort(error)) console.warn('[À voir] filtre impossible :', error.message); }); });
 
   paintHead();
-  root.replaceChildren(head, ...(filterBar ? [filterBar] : []), note, grid);
+  const cinema = h('div', { class: 'cine-slot' }); // V8 : « Dune est au cinéma » (rempli après coup, ou vide)
+  root.replaceChildren(cinema, head, ...(filterBar ? [filterBar] : []), note, grid);
+  fillCinemaBanner(cinema, all, { signal });
   if (onlyMine && mine.length) apply().catch(() => {}); else { onlyMine = false; drawGrid(); }
   leavePrevious = () => { controller.abort(); near?.disconnect(); drawn?.stop(); };
   return leaveLatest;

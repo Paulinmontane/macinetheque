@@ -32,9 +32,10 @@ export function bellIcon(size = 20) {
 
 /** Icône et nom de chaque type. */
 const KIND_INFO = {
-  series: ['replay', 'Séries'], releases: ['calendar', 'Sorties'], friends: ['friends', 'Amis'],
+  series: ['replay', 'Séries'], releases: ['calendar', 'Sorties au cinéma'], friends: ['friends', 'Amis'],
   recaps: ['sparkles', 'Récaps'], platforms: ['tv', 'Plateformes'], goals: ['chart', 'Objectifs'], system: ['gear', 'MaCinéthèque'],
   streak: ['flame', 'Série de jours'], comeback: ['popcorn', 'Rappels'],
+  recos: ['film', 'Recommandations'], soiree: ['popcorn', 'Soirée ciné'],
 };
 const since = () => new Date(Date.now() - DAYS_KEPT * 86400000).toISOString();
 const changed = () => window.dispatchEvent(new CustomEvent(CHANGED));

@@ -66,7 +66,7 @@ grant execute on function public.public_list(uuid) to anon, authenticated;
 -- ----------------------------------------------------------------------------
 alter table public.notifications drop constraint if exists notifications_kind_check;
 alter table public.notifications add constraint notifications_kind_check
-  check (kind in ('series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback'));
+  check (kind in ('series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback', 'recos', 'soiree'));
 
 /** Une liste vient de m'être partagée : notification « Amis ». */
 create or replace function public.notify_list_shared() returns trigger

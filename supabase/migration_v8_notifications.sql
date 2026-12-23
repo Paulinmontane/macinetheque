@@ -18,7 +18,7 @@ alter table public.push_log add column if not exists kind text;
 -- Deux nouveaux types : série de jours qui s'éteint, rappels de retour.
 alter table public.notifications drop constraint if exists notifications_kind_check;
 alter table public.notifications add constraint notifications_kind_check
-  check (kind in ('series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback'));
+  check (kind in ('series', 'releases', 'friends', 'recaps', 'goals', 'system', 'platforms', 'streak', 'comeback', 'recos', 'soiree'));
 
 /** État des tâches planifiées du site (pour la vérification de santé ; clé serveur seulement). */
 create or replace function public.health_cron_status() returns jsonb

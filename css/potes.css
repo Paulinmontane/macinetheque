@@ -1,0 +1,91 @@
+/* ============================================================================
+   V8 mission 4 « entre potes et souvenirs » : feuilles (partager, recommander,
+   soirée ciné), lignes discrètes, bandeau « au cinéma », « avec qui, où ».
+   Couleurs : seulement les variables du thème.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- lignes à toucher */
+.prows { display: grid; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.sheet .prows { background: var(--bg); }
+.prow {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 9px 14px; border: 0; border-top: 1px solid var(--line);
+  background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+.prow:first-child { border-top: 0; }
+.prow:active { background: var(--surface-2); }
+@media (hover: hover) { .prow:hover { background: var(--surface-2); } }
+.prow:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 14px; }
+.prow .icon { flex: none; }
+.prow > .icon:last-child { color: var(--muted); }
+.prow__text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.prow__text strong { color: var(--title); font-size: 0.95rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.prow__text span { color: var(--muted); font-size: 0.82rem; line-height: 1.4; overflow-wrap: anywhere; }
+.prow__poster { flex: none; width: 40px; }
+.prow__poster .poster { border-radius: 6px; }
+.prow__poster .poster__title { display: none; } /* trop petit pour un titre (il est écrit à côté) */
+.recos:not(:empty), .cine-slot:not(:empty) { margin-bottom: 16px; }
+.night-line { margin-top: 6px; }
+
+/* ---------------------------------------------------------------- feuilles */
+.sheet { align-content: start; }
+.sheet__id { flex: 1; min-width: 0; }
+.sheet__id .modal__title { overflow-wrap: anywhere; }
+.sheet__back { margin-left: -8px; }
+.sheet .modal__head .icon-btn { margin-top: -8px; } /* au niveau de la première ligne du titre */
+.sheet__body, .sheet__form { display: grid; gap: 14px; min-width: 0; }
+.sheet__form .tn-mates, .sheet--night .tn-mates { padding: 2px; }
+.sheet .tn-mate { min-width: 48px; }
+.sheet .tn-mate__av { width: 48px; height: 48px; font-size: 1rem; }
+.sheet .btn--block { min-height: 48px; }
+.sheet .btn--block:disabled { opacity: 0.55; }
+.sheet__more { justify-self: center; min-height: 40px; font-size: 0.86rem; }
+.sheet__hint { font-size: 0.8rem; line-height: 1.45; }
+.sheet__hint:empty { display: none; }
+
+/* ---------------------------------------------------------------- soirée ciné */
+.night-films { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.night-film { display: grid; gap: 7px; min-width: 0; }
+.night-film__btn { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+.night-film__btn .poster, .night-vote .poster { border-radius: 10px; }
+.night-film__x { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--text); color: var(--bg); }
+.night-film__title { color: var(--text); font-size: 0.8rem; font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.night-slot { display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; border: 1.5px dashed var(--line-strong); border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.night-vote { display: grid; gap: 9px; align-content: start; min-width: 0; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.night-vote .poster { outline: 0 solid var(--text); outline-offset: 2px; }
+.night-vote[aria-pressed='true'] .poster { outline-width: 3px; }
+.night-vote[aria-pressed='true'] .night-film__title { color: var(--title); font-weight: 800; }
+.night-vote:disabled { opacity: 0.4; cursor: default; }
+.sheet--night .night-films { padding: 5px; margin: -5px; }
+.night-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 14px 10px; align-content: start; min-height: 240px; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.night-pick__empty { grid-column: 1 / -1; }
+.night-pick__item { display: grid; gap: 5px; align-content: start; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: center; cursor: pointer; }
+.night-pick__poster .poster { border-radius: 8px; }
+.night-pick__title { font-size: 0.78rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.night-pick__year { color: var(--muted); font-size: 0.74rem; }
+.night-who { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; line-height: 1.4; }
+.night-who__avs { display: flex; flex: none; }
+.night-av { display: grid; place-items: center; width: 28px; height: 28px; margin-left: -8px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface-2); color: var(--text); font-size: 0.74rem; font-weight: 700; }
+.night-av:first-child { margin-left: 0; }
+.night-av.is-in { background: var(--text); color: var(--bg); border-color: var(--surface); }
+.night-win { display: grid; justify-items: center; gap: 8px; text-align: center; }
+.night-win__cup { color: var(--title); line-height: 0; }
+.night-win__poster { display: block; width: 116px; }
+.night-win__poster .poster { border-radius: 12px; }
+.night-win__title { color: var(--title); font-size: 1.35rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; overflow-wrap: anywhere; }
+.night-bars { display: grid; gap: 10px; }
+.night-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: 0.84rem; }
+.night-bar__name { font-weight: 600; overflow-wrap: anywhere; }
+.night-bar__n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.night-bar__track { grid-column: 1 / -1; height: 9px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
+.night-bar__track i { display: block; height: 100%; border-radius: 9px; background: var(--text); }
+
+/* ---------------------------------------------------------------- « avec qui, où » (facultatif, replié) */
+.ww { display: grid; gap: 12px; min-width: 0; }
+.ww[hidden] { display: none; }
+.ww__toggle { justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 4px 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.86rem; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.ww__toggle:hover, .ww__toggle.is-set { color: var(--text); }
+.ww__toggle .icon { flex: none; }
+.ww__group { display: grid; gap: 7px; min-width: 0; }
+.ww .chipbtn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ww__other { width: 170px; min-height: 38px; padding: 6px 13px; border-radius: 999px; }
+.ww__note { font-size: 0.78rem; }
