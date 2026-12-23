@@ -5,6 +5,7 @@
 // ============================================================================
 import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDuration, todayISO, initials, isAbort, toast } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, collection, loadTmdbRows } from '../store.js';
 import { emptyState, pageHeader, poster, itemUrl } from '../ui/cards.js';
 import { barChart, rankList } from '../ui/charts.js';
@@ -88,8 +89,14 @@ export function renderStats(root) {
     const live = () => mine === turn && body.isConnected;
     montrer(stats({ period, kind, genre, today }, cast), {
       afficher: (p) => { if (live()) paint(p, today); },
-      // rien de connu pour cette période : les boutons répondent tout de suite, les chiffres arrivent
-      attente: () => { if (live()) body.replaceChildren(tabBar(), periodBar(today), filterBar(), h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Calcul de tes statistiques…')); },
+      // rien de connu pour cette période : les boutons répondent tout de suite, les chiffres arrivent. V8 (mission 8) :
+      // ceux d'avant restent en place, pâlis, au lieu de vider la page (elle remontait, puis redescendait)
+      attente: () => {
+        if (!live()) return;
+        const before = [...body.children].slice(3).filter((el) => !el.matches('.reco-note, .empty'));
+        before.forEach((el) => el.classList.add('is-late'));
+        body.replaceChildren(tabBar(), periodBar(today), filterBar(), ...(before.length ? before : [h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Calcul de tes statistiques…')]));
+      },
       echec: () => { if (live()) body.replaceChildren(tabBar(), periodBar(today), filterBar(), emptyState({ iconName: 'chart', title: 'Tes statistiques ne se chargent pas', text: 'Vérifie ta connexion, puis réessaie dans un instant.', action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') })); },
     });
   }
@@ -413,7 +420,7 @@ export function renderStats(root) {
           note != null ? h('span', { class: 'actor-sheet__note' }, `★ ${formatNumber(note, Number.isInteger(note) ? 0 : 1)}`) : null);
       })));
     const modal = h('div', { class: 'modal' }, panel);
-    const shut = () => { modal.classList.remove('is-visible'); document.removeEventListener('keydown', onKey); setTimeout(() => modal.remove(), 220); };
+    const shut = () => { vanish(modal); document.removeEventListener('keydown', onKey); };
     const onKey = (event) => { if (event.key === 'Escape') shut(); };
     close.addEventListener('click', shut);
     modal.addEventListener('click', (event) => { if (event.target === modal) shut(); });

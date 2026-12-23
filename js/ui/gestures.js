@@ -11,7 +11,7 @@
 import { h, icon, toast, did } from '../utils.js';
 import { state, findItem, isInWatchlist, addToWatchlist, removeFromWatchlist } from '../store.js';
 import { recall } from '../catalog.js';
-import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
+import { spring, play, release, tracker, rubber, liteMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
 import { historyIndex } from './transitions.js';
 import { showWatchAdded, startWatchAdded } from './confirm.js';
 
@@ -28,7 +28,7 @@ export function startGestures() {
 //  Retour en haut : onglet actif touché à nouveau, ou barre du haut touchée
 // ---------------------------------------------------------------------------
 export function scrollToTop() {
-  window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  window.scrollTo({ top: 0, behavior: liteMotion() ? 'auto' : 'smooth' });
 }
 function onClick(event) {
   const tab = event.target.closest?.('.nav__link');
@@ -326,7 +326,7 @@ function openMenu(link, at = null) {
   const menuLeft = Math.min(Math.max(margin, left + pw / 2 - mw / 2), W - margin - mw);
   preview.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
   menu.style.cssText = `left:${menuLeft}px;top:${menuTop}px;width:${mw}px;transform-origin:${Math.round(left + pw / 2 - menuLeft)}px ${above ? '100%' : '0'}`;
-  const reduce = prefersReducedMotion();
+  const reduce = liteMotion();
   const s = spring({ response: 0.36, damping: 0.78 });
   box.style.visibility = 'hidden';
   play(backdrop, [{ opacity: 0 }, { opacity: 1 }], { duration: reduce ? 1 : 220, easing: EASE_OUT });

@@ -16,6 +16,7 @@
 //  un import ni un changement de numérotation).
 // ============================================================================
 import { h, svg, formatNumber, formatTime } from '../utils.js';
+import { vanish, liteMotion } from './motion.js';
 import { state } from '../store.js';
 import { workTotals } from '../stats/core.js';
 import { seasonTitle, seasonsOfMeta, isYearly } from '../anime.js';
@@ -24,7 +25,7 @@ import { addMode } from './added.js';
 
 const FADE_MS = 250;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduced = () => liteMotion();
 
 // ---------------------------------------------------------------------------
 //  File d'attente des grands écrans
@@ -64,10 +65,9 @@ function present(node, { hold = null, focus = null } = {}) {
     const shut = () => {
       if (!node.isConnected || node.classList.contains('is-closing')) return;
       node.classList.add('is-closing');
-      node.classList.remove('is-visible');
       clearTimeout(timer);
       document.removeEventListener('keydown', onKey);
-      setTimeout(() => { node.remove(); resolve(); }, FADE_MS);
+      vanish(node).then(resolve);
     };
     const onKey = (event) => { if (event.key === 'Escape') shut(); };
     node.addEventListener('click', (event) => { if (!event.target.closest('a')) shut(); });
@@ -175,10 +175,13 @@ export function celebrateFinish(item, t) {
  */
 export function celebrateGoal({ title, detail = '' }) {
   return queueOverlay(() => {
-    const ring = svg('svg', { class: 'goal-pop__ring', viewBox: '0 0 52 52', 'aria-hidden': 'true' },
-      svg('circle', { class: 'goal-pop__track', cx: 26, cy: 26, r: 22 }),
-      svg('circle', { class: 'goal-pop__fill', cx: 26, cy: 26, r: 22, pathLength: 100 }),
-      svg('path', { class: 'goal-pop__check', d: 'M17 27l6 6 12-13', pathLength: 100 }));
+    // (anneau en deux moitiés qui tournent, coche derrière une fenêtre qui glisse : voir css/goals.css)
+    const draw = (shape) => svg('svg', { viewBox: '0 0 52 52' }, shape);
+    const half = (n, d) => h('div', { class: `goal-pop__half goal-pop__half--${n}` }, h('div', { class: 'goal-pop__arc' }, draw(svg('path', { d }))));
+    const ring = h('div', { class: 'goal-pop__ring', 'aria-hidden': 'true' },
+      draw(svg('circle', { class: 'goal-pop__track', cx: 26, cy: 26, r: 22 })),
+      half(1, 'M26 4a22 22 0 0 1 0 44'), half(2, 'M26 48a22 22 0 0 1 0-44'),
+      h('div', { class: 'goal-pop__wipe' }, h('div', { class: 'goal-pop__wipe-in' }, draw(svg('path', { d: 'M17 27l6 6 12-13' })))));
     const node = h('div', { class: 'goal-pop', role: 'status', 'aria-live': 'assertive', tabindex: '-1' },
       h('div', { class: 'goal-pop__box' },
         ...sparks(),

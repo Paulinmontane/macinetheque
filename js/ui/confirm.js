@@ -10,6 +10,7 @@
 //  et réduites à un simple fondu si le système demande moins d'animations.
 // ============================================================================
 import { h, svg } from '../utils.js';
+import { vanish, liteMotion } from './motion.js';
 import { logo } from './logo.js';
 import { formatRating, splitRating } from '../rating.js';
 import { playAdded, startAdded } from './added.js';
@@ -28,9 +29,7 @@ function close(immediate = false) {
   current = null;
   clearTimeout(timer);
   document.removeEventListener('keydown', onKey);
-  node.classList.remove('is-visible');
-  if (immediate) node.remove();
-  else setTimeout(() => node.remove(), FADE_MS);
+  if (immediate) node.remove(); else vanish(node);
 }
 
 function open(node, { hold = null } = {}) {
@@ -55,7 +54,7 @@ export function mark(kind = 'ok') {
     svg('path', { class: 'confirm__draw', d: kind === 'error' ? 'M18 18l16 16M34 18L18 34' : 'M15 27l7.5 7.5L37.5 19' }));
   const inner = h('span', { class: 'confirm__wipe-in' }, stroke);
   const wipe = h('span', { class: 'confirm__wipe' }, inner);
-  if (wipe.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+  if (wipe.animate && !liteMotion()) {
     // l'écran apparaît 2 images après sa création (transition CSS) : le trait part 0,14 s plus tard, comme avant
     const timing = { duration: 420, delay: 175, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)', fill: 'backwards' };
     wipe.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], timing);

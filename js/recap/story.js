@@ -8,6 +8,7 @@
 // ============================================================================
 import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDate, toast } from '../utils.js';
+import { vanish, liteMotion } from '../ui/motion.js';
 import { logo } from '../ui/logo.js';
 import { starDisplay } from '../ui/stars.js';
 import { avatar } from '../views/stats.js';
@@ -18,7 +19,7 @@ import { state } from '../store.js';
 import { badgesOfYear } from '../badges.js';
 import { medal } from '../views/badges.js';
 
-const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduced = () => liteMotion();
 const plural = (n, one, many) => `${n > 1 ? many : one}`;
 
 /** Chiffre qui défile de 0 jusqu'à sa valeur (format : fonction d'affichage). */
@@ -238,8 +239,7 @@ export function openStory(recap, { onClose = () => {} } = {}) {
 
   function shut() {
     document.removeEventListener('keydown', onKey);
-    story.classList.remove('is-visible');
-    setTimeout(() => story.remove(), 260);
+    vanish(story);
     onClose();
   }
   const onKey = (event) => {

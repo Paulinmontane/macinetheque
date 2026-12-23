@@ -14,6 +14,7 @@
 //  (ancien réglage state.prefs.notify).
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state } from '../store.js';
 import {
   FREQS, CHANNELS, KIND_GROUPS, availableKinds, getNotifyPrefs, saveNotifyPrefs, pushesTo, anyPush,
@@ -48,11 +49,10 @@ export function explainPush(mode = 'ask') {
   return new Promise((resolve) => {
     const previous = document.activeElement;
     const close = (answer) => {
-      overlay.classList.remove('is-visible');
       document.removeEventListener('keydown', onKey);
       document.documentElement.classList.remove('nexplain-open');
-      setTimeout(() => overlay.remove(), 200);
-      previous?.focus?.();
+      vanish(overlay);
+      previous?.focus?.({ preventScroll: true }); // (la page derrière ne bouge pas)
       resolve(answer);
     };
     const onKey = (event) => { if (event.key === 'Escape') close(false); };
@@ -91,7 +91,7 @@ export function explainPush(mode = 'ask') {
     document.body.append(overlay);
     document.documentElement.classList.add('nexplain-open');
     document.addEventListener('keydown', onKey);
-    requestAnimationFrame(() => { overlay.classList.add('is-visible'); primary.focus(); });
+    requestAnimationFrame(() => requestAnimationFrame(() => { overlay.classList.add('is-visible'); primary.focus({ preventScroll: true }); }));
   });
 }
 

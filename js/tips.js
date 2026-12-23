@@ -23,7 +23,7 @@ import { isDiscovered } from './discoveries.js';
 import { badgeCount, badgeExtra } from './views/badges.js';
 import { bucketEntries, readClassement } from './ranking.js';
 import { itemUrl } from './ui/cards.js';
-import { isStandalone, isIOS, glide } from './ui/motion.js';
+import { isStandalone, isIOS, glide, vanish } from './ui/motion.js';
 import { pushSupport } from './push.js';
 
 const HOLD_MS = 8000; // une astuce ignorée s'efface seule
@@ -198,9 +198,7 @@ function dropSpot() {
   cancelAnimationFrame(spot.frame);
   clearTimeout(spot.timer);
   for (const [name, fn] of spot.off) window.removeEventListener(name, fn, true);
-  spot.node.classList.remove('is-visible');
-  const { node } = spot;
-  setTimeout(() => node.remove(), 260);
+  vanish(spot.node);
   spot = null;
 }
 const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -285,8 +283,7 @@ export function closeTip({ instant = false } = {}) {
   stop();
   if (format === 'bulle') {
     dropSpot();
-    node.classList.remove('is-visible');
-    setTimeout(() => node.remove(), instant ? 0 : 240);
+    if (instant) node.remove(); else vanish(node);
     return;
   }
   if (!node.isConnected) return;

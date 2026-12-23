@@ -5,6 +5,7 @@
 // ============================================================================
 import { formatRating } from '../rating.js';
 import { h, formatDate, formatNumber, toast, did } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state } from '../store.js';
 import { itemUrl } from '../ui/cards.js';
 import { findGaps, seasonsFromMeta, ORIGINAL } from '../numbering.js';
@@ -22,7 +23,7 @@ const plural = (n, one, many = `${one}s`) => `${formatNumber(n)} ${n > 1 ? many 
 function openModal(label, ...content) {
   const panel = h('div', { class: 'modal__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': label, tabindex: '-1' }, ...content);
   const modal = h('div', { class: 'modal' }, panel);
-  const close = () => { modal.classList.remove('is-visible'); document.removeEventListener('keydown', onKey); setTimeout(() => modal.remove(), 220); };
+  const close = () => { vanish(modal); document.removeEventListener('keydown', onKey); };
   const onKey = (event) => { if (event.key === 'Escape') close(); };
   modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
   document.addEventListener('keydown', onKey);
@@ -239,9 +240,15 @@ export function dataSection() {
     exportJson.disabled = false;
   });
   const exportCsv = h('button', { class: 'btn', type: 'button' }, 'Mes notes (CSV, Excel)');
-  exportCsv.addEventListener('click', async () => { did('export'); download(`macinetheque-notes-${stamp()}.csv`, notesCsv(await buildExport()), 'text/csv'); });
+  // (le bouton pâlit pendant la préparation, et dit si elle échoue : V8, mission 8)
+  const prepare = (button, make) => async () => {
+    button.disabled = true;
+    try { await make(); } catch (error) { toast(`Export impossible : ${error.message}`, 'error'); }
+    button.disabled = false;
+  };
+  exportCsv.addEventListener('click', prepare(exportCsv, async () => { did('export'); download(`macinetheque-notes-${stamp()}.csv`, notesCsv(await buildExport()), 'text/csv'); }));
   const exportWatch = h('button', { class: 'btn', type: 'button' }, 'Ma liste à voir (CSV)');
-  exportWatch.addEventListener('click', async () => { download(`macinetheque-a-voir-${stamp()}.csv`, watchlistCsv(await buildExport()), 'text/csv'); });
+  exportWatch.addEventListener('click', prepare(exportWatch, async () => { download(`macinetheque-a-voir-${stamp()}.csv`, watchlistCsv(await buildExport()), 'text/csv'); }));
 
   // ---- réimport d'un fichier JSON
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Choisir une sauvegarde JSON' });

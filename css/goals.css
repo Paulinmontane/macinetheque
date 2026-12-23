@@ -60,12 +60,25 @@
 .goal-pop__box { position: relative; display: grid; justify-items: center; gap: 8px; max-width: 380px; text-align: center; transform: scale(0.94); transition: transform 0.25s var(--ease); }
 .goal-pop.is-visible .goal-pop__box { transform: scale(1); }
 .goal-pop__box .celebrate__sparks { inset: auto; left: 50%; top: 48px; width: 0; height: 0; }
-.goal-pop__ring { width: 96px; height: 96px; fill: none; stroke-linecap: round; stroke-linejoin: round; transform: rotate(-90deg); }
+/* L'anneau se ferme puis la coche se dessine. V8 (mission 8) : plus de trait « déroulé » (stroke-dashoffset, jamais
+   confié à la carte graphique). Deux demi-anneaux tournent, chacun derrière une fenêtre d'une moitié : la moitié
+   droite se remplit du haut vers le bas, puis la gauche du bas vers le haut. La coche : une fenêtre qui glisse. */
+.goal-pop__ring { position: relative; width: 96px; height: 96px; }
+.goal-pop__ring svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .goal-pop__track { stroke: var(--star-empty); stroke-width: 4; }
-.goal-pop__fill { stroke: var(--success); stroke-width: 4.5; stroke-dasharray: 100; stroke-dashoffset: 100; }
-.goal-pop__check { stroke: var(--success); stroke-width: 4; stroke-dasharray: 100; stroke-dashoffset: 100; transform: rotate(90deg); transform-origin: 26px 26px; }
-.goal-pop.is-visible .goal-pop__fill { stroke-dashoffset: 0; transition: stroke-dashoffset 0.8s var(--ease) 0.1s; }
-.goal-pop.is-visible .goal-pop__check { stroke-dashoffset: 0; transition: stroke-dashoffset 0.35s var(--ease) 0.8s; }
+.goal-pop__half { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden; }
+.goal-pop__half--1 { right: 0; }
+.goal-pop__half--2 { left: 0; }
+.goal-pop__arc { position: absolute; top: 0; width: 96px; height: 96px; transform: rotate(-180deg); }
+.goal-pop__half--1 .goal-pop__arc { right: 0; }
+.goal-pop__half--2 .goal-pop__arc { left: 0; }
+.goal-pop__arc svg { stroke: var(--success); stroke-width: 4.5; stroke-linecap: butt; }
+.goal-pop__wipe { position: absolute; inset: 0; overflow: hidden; transform: translateX(-100%); }
+.goal-pop__wipe-in { position: absolute; inset: 0; transform: translateX(100%); }
+.goal-pop__wipe svg { stroke: var(--success); stroke-width: 4; }
+.goal-pop.is-visible .goal-pop__half--1 .goal-pop__arc { transform: none; transition: transform 0.32s cubic-bezier(0.4, 0, 0.9, 0.7) 0.1s; }
+.goal-pop.is-visible .goal-pop__half--2 .goal-pop__arc { transform: none; transition: transform 0.42s cubic-bezier(0.15, 0.5, 0.3, 1) 0.42s; }
+.goal-pop.is-visible :is(.goal-pop__wipe, .goal-pop__wipe-in) { transform: none; transition: transform 0.35s var(--ease) 0.8s; }
 .goal-pop__label { color: var(--title); font-size: clamp(1.5rem, 6vw, 2rem); font-weight: 800; letter-spacing: -0.03em; }
 .goal-pop__title { color: var(--text); font-size: 1.05rem; font-weight: 600; text-wrap: balance; }
 .goal-pop__detail { color: var(--accent-text); font-size: 0.92rem; font-weight: 600; }
@@ -118,7 +131,7 @@
 .chip-btn {
   display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; border: 1px solid var(--accent-line);
   border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 0.86rem; font-weight: 700; cursor: pointer;
-  transition: background-color 0.2s var(--ease), transform 0.15s var(--ease);
+  transition: background-color 0.2s var(--ease), transform 0.15s var(--ease), opacity 0.18s var(--ease);
 }
 .chip-btn:hover:not(:disabled) { border-color: var(--accent); }
 .chip-btn:active:not(:disabled) { transform: scale(0.97); }
@@ -170,6 +183,6 @@
   .celebrate.is-visible .celebrate__poster { animation: none !important; }
   .celebrate__spark { display: none !important; }
   .celebrate__stat { opacity: 1 !important; transform: none !important; transition: none !important; }
-  .goal-pop__fill, .goal-pop__check { stroke-dashoffset: 0 !important; transition: none !important; }
+  .goal-pop__arc, .goal-pop__wipe, .goal-pop__wipe-in { transform: none !important; transition: none !important; }
   .goal-ring__fill { transition: none !important; }
 }

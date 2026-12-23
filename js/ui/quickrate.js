@@ -4,6 +4,7 @@
 //  qu'on note : la série entière, une saison ou un épisode.
 // ============================================================================
 import { h, icon, isAbort } from '../utils.js';
+import { vanish } from './motion.js';
 import { state, saveRating, deleteRating, findItem, ratingsOf, getRating } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { seasonTitle } from '../anime.js';
@@ -128,8 +129,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
   function shut() {
     controller.abort();
     document.removeEventListener('keydown', onKey);
-    modal.classList.remove('is-visible');
-    setTimeout(() => modal.remove(), 220);
+    vanish(modal);
   }
   // Échap ferme la fenêtre, sauf si l'écran de confirmation est par-dessus.
   const onKey = (event) => { if (event.key === 'Escape' && !document.querySelector('.confirm')) shut(); };

@@ -11,6 +11,7 @@
 //   Si TVMaze est en panne, la carte s'affiche quand même (sans le titre de l'épisode).
 // ============================================================================
 import { h, icon, toast, todayISO, shiftDate, formatDuration, isAbort } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, saveRating, updateItem } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
@@ -184,8 +185,7 @@ export function resumeRow() {
     const modal = h('div', { class: 'modal' }, panel);
     function shut() {
       document.removeEventListener('keydown', onKey);
-      modal.classList.remove('is-visible');
-      setTimeout(() => modal.remove(), 220);
+      vanish(modal);
     }
     const onKey = (event) => { if (event.key === 'Escape' && !document.querySelector('.confirm')) shut(); };
 

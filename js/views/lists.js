@@ -6,6 +6,7 @@
 //  V7 : plus de lien public ; « #/l/<jeton> » dit seulement que le lien n'est plus valide.
 // ============================================================================
 import { h, svg, icon, listIcon as iconOfList, hasIcon, EMOJI_ICONS, toast } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, subscribe, findItem, ratingsOf, isInWatchlist, addToWatchlist } from '../store.js';
 import { poster, itemUrl, typeLabel, emptyState, pageHeader, backLink } from '../ui/cards.js';
 import { brand } from '../ui/logo.js';
@@ -14,6 +15,7 @@ import {
   removeFromList, setPosition, addMember, removeMember, publicList,
 } from '../lists.js';
 import { loadFriendships } from '../friends.js';
+import { showThenRefresh } from '../remember.js';
 
 // V7 : icônes fines au lieu des emojis (la clé de l'icône est enregistrée dans la colonne « emoji »)
 const LIST_ICONS = [['film', 'Film'], ['popcorn', 'Pop-corn'], ['star', 'Étoile'], ['heart', 'Cœur'], ['laugh', 'Rire'], ['ghost', 'Fantôme'], ['rocket', 'Fusée'], ['globe', 'Monde'], ['masks', 'Théâtre'], ['tv', 'Télé'], ['flame', 'Flamme'], ['list', 'Liste']];
@@ -40,8 +42,7 @@ function openSheet(title, sub, ...content) {
   const modal = h('div', { class: 'modal' }, panel);
   const shut = () => {
     document.removeEventListener('keydown', onKey);
-    modal.classList.remove('is-visible');
-    setTimeout(() => modal.remove(), 220);
+    vanish(modal);
   };
   const onKey = (event) => { if (event.key === 'Escape') shut(); };
   document.addEventListener('keydown', onKey);
@@ -183,7 +184,8 @@ export function renderLists(root) {
   const newButton = h('button', { class: 'btn btn--primary', type: 'button', onClick: createOne }, icon('plus', 16), 'Nouvelle liste');
   root.replaceChildren(head, h('div', { class: 'settings__actions lists__bar' }, newButton), body);
 
-  fetchLists().then((lists) => {
+  // déjà ouverte pendant cette visite : affichée tout de suite, à la même place, puis relue (js/remember.js)
+  showThenRefresh('listes', fetchLists, (lists) => {
     if (!alive) return;
     const mine = lists.filter((l) => l.mine);
     const received = lists.filter((l) => !l.mine);
@@ -268,18 +270,19 @@ export function renderList(root, listId) {
   let paints = []; // boutons « À voir » d'une liste reçue : redessinés quand ma collection change
   const offWatch = subscribe(() => { if (alive) paints.forEach((paint) => paint()); });
 
-  async function load() {
-    try {
-      const list = await fetchList(listId);
-      if (!alive) return;
-      if (!list) {
-        body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste introuvable', text: 'Elle a peut-être été supprimée, ou tu n’y as plus accès.', action: h('a', { class: 'btn', href: '#/listes' }, 'Mes listes') }));
-        return;
-      }
-      // V7 : plus de lien public. Une ancienne liste « partagée par lien » redevient privée quand son auteur l'ouvre.
-      if (list.mine && list.visibility === 'link') updateList(list.id, { visibility: 'private' }).catch(() => {});
-      draw(list);
-    } catch (error) {
+  function show(list) {
+    if (!alive) return;
+    if (!list) {
+      body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste introuvable', text: 'Elle a peut-être été supprimée, ou tu n’y as plus accès.', action: h('a', { class: 'btn', href: '#/listes' }, 'Mes listes') }));
+      return;
+    }
+    // V7 : plus de lien public. Une ancienne liste « partagée par lien » redevient privée quand son auteur l'ouvre.
+    if (list.mine && list.visibility === 'link') updateList(list.id, { visibility: 'private' }).catch(() => {});
+    draw(list);
+  }
+  /** Relit la liste et la redessine (après un partage, un nouveau nom…). À l'ouverture : d'abord ce qu'on savait déjà. */
+  async function load(options = { early: false, force: true }) {
+    try { await showThenRefresh(`liste|${listId}`, () => fetchList(listId), show, options); } catch (error) {
       if (alive) body.replaceChildren(emptyState({ iconName: 'bookmark', title: 'Liste indisponible', text: `Impossible de charger cette liste : ${error.message}` }));
     }
   }
@@ -379,7 +382,7 @@ export function renderList(root, listId) {
       list.mine ? ownerTools() : leave());
   }
 
-  load();
+  load({ early: true });
   return () => { alive = false; cleanupDrag(); offWatch(); };
 }
 

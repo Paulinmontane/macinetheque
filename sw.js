@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v34'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v35'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -29,7 +29,7 @@ const SHELL = [
   'js/views/badges.js', 'js/views/data.js', 'js/views/extras-settings.js',
   // Prochainement, À reprendre, personnes, amis, listes, import (ZIP), admin (V4)
   'css/upcoming.css', 'css/resume.css', 'css/person.css', 'css/social.css',
-  'js/refresh.js', 'js/api/upcoming.js', 'js/api/people.js', 'js/friends.js', 'js/lists.js', 'js/import/files.js', 'lib/jszip.min.js',
+  'js/refresh.js', 'js/api/upcoming.js', 'js/api/people.js', 'js/friends.js', 'js/lists.js', 'js/remember.js', 'js/import/files.js', 'lib/jszip.min.js',
   'js/health.js', // V8 : santé du site (page Admin)
   'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js', 'js/views/admin-today.js', 'js/views/admin-bouclier.js', 'js/views/legal.js', 'js/admin-page.js',
   // saisons et numérotations, animes, actualisation automatique (V5)
@@ -50,7 +50,7 @@ const SHELL = [
   // après la V6 : copie des données sur l'appareil (ouverture instantanée)
   'js/localdata.js',
   // V7 mission 2 : gestes et transitions « façon iPhone », Réglages > Appli
-  'css/gestures.css', 'js/ui/motion.js', 'js/ui/transitions.js', 'js/ui/gestures.js', 'js/ui/launch.js', 'js/ui/swipe.js', 'js/views/install.js',
+  'css/gestures.css', 'js/ui/motion.js', 'js/ui/transitions.js', 'js/ui/gestures.js', 'js/ui/fluide.js', 'js/ui/launch.js', 'js/ui/swipe.js', 'js/views/install.js',
   // V7 mission 4 : « Ce soir », listes partagées aux amis, alertes de plateforme, badges à niveaux, hors ligne
   'css/soir.css', 'js/alerts.js', 'js/ui/offline.js', 'js/reco/tonight.js', 'js/views/tonight.js',
   // V7 mission 6 : animations d'ajout, « Affiner mon classement »

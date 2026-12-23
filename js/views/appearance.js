@@ -12,7 +12,7 @@
 import { h, svg, icon, toast, navTrail, did } from '../utils.js';
 import { state, saveSettings } from '../store.js';
 import { logo } from '../ui/logo.js';
-import { isIOS } from '../ui/motion.js';
+import { isIOS, vanish } from '../ui/motion.js';
 
 // essai en cours, gardé quand la page est seulement redessinée sur place (actualisation automatique)
 let pending = null;
@@ -73,7 +73,7 @@ function iconMessage() {
       h('ol', { class: 'perso-msg__steps' }, steps.map((t) => h('li', {}, t))),
       h('p', { class: 'muted' }, 'Rien n’est perdu : tes films et tes notes sont dans ton compte.'),
       ok));
-  const close = () => { node.classList.remove('is-visible'); document.removeEventListener('keydown', onKey); setTimeout(() => node.remove(), 250); };
+  const close = () => { vanish(node); document.removeEventListener('keydown', onKey); };
   const onKey = (event) => { if (event.key === 'Escape') close(); };
   ok.addEventListener('click', close);
   node.addEventListener('click', (event) => { if (event.target === node) close(); });

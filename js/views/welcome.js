@@ -10,6 +10,7 @@
 //  Les notifications ne sont pas demandées ici (js/tips.js, au premier « À voir »).
 // ============================================================================
 import { h, icon, toast, debounce, isAbort, remembered } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, savePrefs, saveRating, deleteRating, quietly, withKnownId, findSameWork, getRating } from '../store.js';
 import * as tmdb from '../api/tmdb.js';
 import { popularPicks } from '../reco/tmdb-source.js';
@@ -115,8 +116,7 @@ function run(list) {
       visitTaken(); // pas d'astuce tout de suite après
       document.removeEventListener('keydown', onKey, true);
       document.documentElement.classList.remove('has-fullsheet');
-      node.classList.remove('is-visible');
-      setTimeout(() => node.remove(), 260);
+      vanish(node);
       for (const [el, was] of inert) el.inert = was;
       // une invitation d'ami dans l'adresse reste ouverte ; sinon, Pour toi, déjà rempli
       if (!/[?&]ajouter=/.test(location.hash)) location.hash = '#/pour-toi';

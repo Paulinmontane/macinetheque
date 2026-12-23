@@ -68,6 +68,15 @@ const JANK_RUNS = 3; // animations ratées d'affilée avant de passer en effets 
 /** Effets allégés : « moins d'animations » demandé par le téléphone, ou téléphone trop lent. */
 export const liteMotion = () => lite || prefersReducedMotion();
 
+/**
+ * V8 (mission 8) : la feuille de style suit le même réglage que le script. La classe « is-lite » sur <html>
+ * remplace les glissements écrits en CSS (panneaux, bulles, bandeaux…) par de simples fondus (css/gestures.css).
+ * Avant, « Légères » ne changeait que les animations jouées par le script : un panneau glissait encore.
+ */
+const markLite = () => { globalThis.document?.documentElement?.classList.toggle('is-lite', liteMotion()); };
+markLite();
+reduceQuery.addEventListener?.('change', markLite);
+
 /** Choix fait dans Réglages > Appli : « auto » (par défaut), « complet » ou « leger ». */
 export const motionPreference = () => (forced === 'complet' || forced === 'leger' ? forced : 'auto');
 export function setMotionPreference(value) {
@@ -78,6 +87,7 @@ export function setMotionPreference(value) {
   } catch { /* navigation privée */ }
   lite = forced === 'leger' ? true : forced === 'complet' ? false : weakDevice();
   slowRuns = 0;
+  markLite();
 }
 
 // Journal des dernières animations (images par seconde), lisible par les tests : window.MCMotion.log
@@ -124,6 +134,7 @@ export function frameMeter(kind) {
         slowRuns = stats.jankShare > 0.5 ? slowRuns + 1 : 0;
         if (slowRuns >= JANK_RUNS && !lite) {
           lite = true;
+          markLite();
           try { sessionStorage.setItem(AUTO_KEY, 'leger'); } catch { /* navigation privée */ }
         }
       }
@@ -265,6 +276,30 @@ export function play(el, keyframes, { duration, easing = EASE_OUT, delay = 0, po
 export function release(el) {
   if (!el?.getAnimations) return;
   for (const animation of el.getAnimations()) animation.cancel();
+}
+
+/**
+ * V8 (mission 8) : retire une fenêtre (panneau, bandeau, bulle, écran plein…) une fois son animation de
+ * départ VRAIMENT finie. Avant, chaque fenêtre avait sa propre minuterie, souvent plus courte que sa
+ * transition (220 ms pour un panneau qui descend en 240 à 300 ms) : le panneau disparaissait d'un coup alors
+ * qu'il en restait un quart à l'écran.
+ *   node  : la fenêtre ; sa classe « is-visible » est retirée ici, ce qui lance ses transitions CSS
+ * Renvoie une promesse tenue quand la fenêtre est partie. `max` : filet de sécurité (onglet caché…).
+ */
+export function vanish(node, { max = 700 } = {}) {
+  if (!node) return Promise.resolve();
+  node.classList.remove('is-visible');
+  // getAnimations() applique d'abord les styles : les transitions lancées par la ligne du dessus y sont déjà.
+  // Seulement les transitions (un spinner tourne sans fin) de la fenêtre et de son panneau : un détail à
+  // l'intérieur peut avoir un départ retardé (étoiles une par une), on ne l'attend pas.
+  const mine = (target) => target === node || target?.parentElement === node;
+  const running = node.isConnected && node.getAnimations ? node.getAnimations({ subtree: true }).filter((a) => 'transitionProperty' in a && mine(a.effect?.target)) : [];
+  const gone = () => { node.remove(); };
+  if (!running.length) { gone(); return Promise.resolve(); }
+  return Promise.race([
+    Promise.all(running.map((a) => a.finished.catch(() => {}))),
+    new Promise((ok) => { setTimeout(ok, max); }),
+  ]).then(gone);
 }
 
 // ---------------------------------------------------------------------------

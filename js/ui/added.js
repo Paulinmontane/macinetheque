@@ -29,9 +29,9 @@
 //  (l'ancienne confirmation en grand, js/ui/confirm.js).
 //  Couleurs : uniquement les variables du thème (css/added.css).
 // ============================================================================
-import { h, svg, icon } from '../utils.js';
+import { h, svg, icon, toast } from '../utils.js';
 import { formatRating } from '../rating.js';
-import { liteMotion, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
+import { liteMotion, vanish, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
 
 const MODE_KEY = 'macinetheque:ajout';
 export const MODES = [['leger', 'Légère'], ['bandeau', 'Bandeau seul'], ['grand', 'Grand écran']];
@@ -61,19 +61,22 @@ export function closeBar(immediate = false) {
   bar = null;
   clearTimeout(timer);
   node.classList.remove('is-visible');
-  if (immediate || liteMotion()) node.remove();
-  else setTimeout(() => node.remove(), 220);
+  if (immediate) node.remove(); else vanish(node);
 }
 
 /**
  * Affiche le bandeau. onUndo (facultatif) : fonction qui annule l'ajout (promesse).
- * Un seul bandeau à la fois : le nouveau remplace l'ancien.
+ * Un seul bandeau à la fois. V8 (mission 8) : si le précédent est encore affiché (deux ajouts de suite), c'est
+ * LUI qui change de texte. Avant, il était retiré net et un autre remontait : le bas de l'écran clignotait.
  */
 export function showBar({ label, title = '', rating = null, onUndo = null }) {
-  closeBar(true);
   document.querySelector('.undo-bar')?.remove(); // l'autre bandeau « Annuler » (refus d'une suggestion) : jamais deux l'un sur l'autre
   const undo = onUndo ? h('button', { class: 'added-bar__undo', type: 'button' }, 'Annuler') : null;
-  const node = h('div', { class: 'added-bar', role: 'status', 'aria-live': 'polite' },
+  const shown = bar?.node.isConnected ? bar.node : null;
+  clearTimeout(bar?.timer);
+  const node = shown || h('div', { class: 'added-bar', role: 'status', 'aria-live': 'polite' });
+  const mine = { node, timer: null }; // ce message-ci (le bandeau peut servir au suivant avant que « Annuler » ait répondu)
+  node.replaceChildren(
     h('span', { class: 'added-bar__mark', 'aria-hidden': 'true' }, icon('check', 16)),
     h('span', { class: 'added-bar__text' },
       h('span', { class: 'added-bar__label' }, label),
@@ -82,23 +85,28 @@ export function showBar({ label, title = '', rating = null, onUndo = null }) {
   if (undo) {
     undo.addEventListener('click', async () => {
       undo.disabled = true;
-      clearTimeout(bar?.timer);
+      if (bar === mine) clearTimeout(mine.timer);
       try {
         await onUndo();
+        if (bar !== mine) return;
         node.querySelector('.added-bar__label').textContent = 'Annulé';
         node.querySelector('.added-bar__title')?.remove();
         undo.remove();
-        if (bar?.node === node) bar.timer = setTimeout(() => closeBar(), 1200);
+        mine.timer = setTimeout(() => closeBar(), 1200);
       } catch (error) {
+        if (bar !== mine) { toast(`Impossible d’annuler : ${error.message}`, 'error'); return; } // (le bandeau sert déjà à un autre ajout)
         node.querySelector('.added-bar__label').textContent = `Impossible d’annuler : ${error.message}`;
         undo.remove();
-        if (bar?.node === node) bar.timer = setTimeout(() => closeBar(), 3000);
+        mine.timer = setTimeout(() => closeBar(), 3000);
       }
     });
   }
-  document.body.append(node);
-  bar = { node, timer: setTimeout(() => closeBar(), onUndo ? BAR_UNDO_MS : BAR_MS) };
-  requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('is-visible')));
+  mine.timer = setTimeout(() => closeBar(), onUndo ? BAR_UNDO_MS : BAR_MS);
+  bar = mine;
+  if (!shown) {
+    document.body.append(node);
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (bar?.node === node) node.classList.add('is-visible'); }));
+  }
   return node;
 }
 

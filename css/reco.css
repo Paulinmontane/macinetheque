@@ -181,6 +181,9 @@
 .taste__muted { margin-top: 16px; }
 .taste__title { margin: 0 0 10px; font-size: 1rem; color: var(--title); }
 .taste__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+/* ligne qu’on retire (ou qu’on remet) : elle pâlit dès le toucher, la page suit quand la base a répondu */
+.taste__row, .taste__chips li { transition: opacity 0.16s var(--ease); }
+.taste__list .is-going, .taste__chips .is-going { opacity: 0.35; }
 .taste__row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 0.88rem; }
 .taste__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .taste__bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
