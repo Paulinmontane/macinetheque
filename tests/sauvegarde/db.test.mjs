@@ -12,7 +12,12 @@ const REPO = path.resolve(import.meta.dirname, '../..');
 const DIR = `${REPO}/supabase/sauvegarde`;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'sauvegarde-'));
 process.env.KEYS_FILE = `${PILE}/keys.env`;
-const up = () => execFileSync('bash', [`${PILE}/up.sh`, REPO], { stdio: 'ignore' });
+const up = () => {
+  execFileSync('bash', [`${PILE}/up.sh`, REPO], { stdio: 'ignore' });
+  // l'API peut mettre quelques secondes à lire le schéma : on attend qu'elle réponde vraiment
+  const anon = /^ANON=(.*)$/m.exec(fs.readFileSync(`${PILE}/keys.env`, 'utf8'))[1];
+  execFileSync('curl', ['-sf', '--retry', '30', '--retry-delay', '1', '--retry-all-errors', '-o', '/dev/null', '-H', `apikey: ${anon}`, '-H', `authorization: Bearer ${anon}`, 'http://localhost:54321/rest/v1/']);
+};
 const psql = (args, input) => execFileSync('psql', ['-h', 'localhost', '-p', '54322', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-qtA', ...args], { input, env: { ...process.env, PGPASSWORD: 'postgres' }, maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
 const sql = (q) => psql(['-f', '-'], q);
 const fails = (q) => { try { sql(q); return ''; } catch (e) { return String(e.stderr); } };
@@ -89,6 +94,7 @@ const secours = sql(`select nspname from pg_namespace where nspname like 'sauveg
 check('restaurer : l’état d’avant est gardé dans une copie de secours', secours && count(`${secours}.items where id=${nouveau.id}`) === 1);
 const apres = await item(A, { source_id: 'Q1000', title: 'Après le retour' });
 check('après le retour, on peut ajouter et noter normalement', !!apres?.id && (await rest(A, 'ratings', { method: 'POST', body: { item_id: apres.id, rating: 4 } })).status === 201);
+check('après le retour, les numéros ne sont pas reculés (aucun id réutilisé)', apres?.id > nouveau.id, `${apres?.id} ${nouveau.id}`);
 check('après le retour, l’ami voit toujours les notes partagées', (await rest(B, 'rpc/friend_view', { method: 'POST', body: { friend: A.id } })).status === 200);
 
 // ------------------------------------------------------------ compte supprimé après la copie
@@ -102,10 +108,11 @@ const avantSchema = count('public.ratings');
 psql(['--single-transaction', '-f', `${REPO}/supabase/schema.sql`]); // comme le SQL Editor
 check('recoller schema.sql ne perd ni ne change aucune donnée (demi-étoiles comprises)', count('public.ratings') === avantSchema && count('public.ratings where rating = 3.5') > 0, `${avantSchema} ${count('public.ratings')}`);
 
-const droits = () => sql(`select string_agg(oid::regprocedure::text || ' ' || coalesce(proacl::text,'public'), ';' order by 1) from pg_proc where pronamespace='public'::regnamespace`);
+const droits = () => sql(`select string_agg(oid::regprocedure::text || ' ' || coalesce(proacl::text,'public'), ';' order by oid::regprocedure::text) from pg_proc where pronamespace='public'::regnamespace`);
 const droitsAvant = droits();
 psql(['--single-transaction', '-f', `${REPO}/supabase/schema.sql`]);
-check('recoller schema.sql encore : mêmes droits sur les fonctions', droits() === droitsAvant);
+const ecart = () => { const a = droitsAvant.split(';'); const b = droits().split(';'); return `avant : ${a.filter((x) => !b.includes(x)).join(' ')} / après : ${b.filter((x) => !a.includes(x)).join(' ')}`; };
+check('recoller schema.sql encore : mêmes droits sur les fonctions', droits() === droitsAvant, ecart());
 
 // ------------------------------------------------------------ base perdue : export, pile neuve, rechargement
 sql('drop table public.v8_notes; alter table public.items drop column mood;');
@@ -128,6 +135,23 @@ check('base perdue puis reconstruite : identique à la copie', diff() === '', di
 const again = await user('sauvegarde-a@test.local');
 const vus = (await rest(again, 'items?select=id,title')).data;
 check('le mot de passe d’avant marche et les films sont là', again.id === A.id && vus.length === 4, JSON.stringify(vus));
+// les numéros automatiques repartent après les lignes remises (sinon « duplicate key » au premier ajout)
+const neuf = await rest(again, 'items', { method: 'POST', prefer: 'return=representation', body: { type: 'film', source: 'wikidata', source_id: 'Q2000', title: 'Après la base perdue', genres: [], directors: [], actors: [], countries: [], year: 2020, runtime: 90 } });
+check('base reconstruite : on peut ajouter un film', neuf.status === 201, JSON.stringify(neuf.data));
+const note = await rest(again, 'ratings', { method: 'POST', body: { item_id: neuf.data?.[0]?.id, rating: 4 } });
+check('base reconstruite : on peut le noter', note.status === 201, JSON.stringify(note.data));
+const enRetard = sql(`create function pg_temp.en_retard() returns setof text language plpgsql as $$
+  declare r record; dernier bigint; plus_grand bigint;
+  begin
+    for r in select c.table_name as t, c.column_name as col, pg_get_serial_sequence('public.' || quote_ident(c.table_name), c.column_name) as seq
+             from information_schema.columns c where c.table_schema = 'public' and (c.is_identity = 'YES' or c.column_default like 'nextval(%') loop
+      execute format('select case when is_called then last_value else last_value - 1 end from %s', r.seq) into dernier;
+      execute format('select max(%I) from public.%I', r.col, r.t) into plus_grand;
+      if plus_grand > dernier then return next r.t; end if;
+    end loop;
+  end $$;
+  select coalesce(string_agg(x, ' '), '') from pg_temp.en_retard() x`);
+check('base reconstruite : aucun compteur en retard, sur aucune table', enRetard === '', enRetard);
 check('chacun ne voit toujours que ses données', ((await rest(again, `items?user_id=eq.${B.id}`)).data || []).length === 0);
 fs.rmSync(TMP, { recursive: true, force: true });
 done();

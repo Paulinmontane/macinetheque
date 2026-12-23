@@ -99,6 +99,29 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+--  Les numéros automatiques (id) repartent après le plus grand numéro présent.
+--  Sans cela, sur une base neuve, le premier ajout échoue (« duplicate key »).
+--  Un compteur n'est jamais reculé.
+-- ---------------------------------------------------------------------------
+create or replace function sauvegarde_outils.recaler_compteurs() returns void
+language plpgsql set search_path = '' as $$
+declare r record;
+begin
+  for r in
+    select c.relname as tab, a.attname as col,
+      pg_catalog.pg_get_serial_sequence(pg_catalog.format('public.%I', c.relname), a.attname) as seq
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    continue when r.seq is null;
+    execute pg_catalog.format(
+      'select pg_catalog.setval(%L, m.n) from (select max(%I) as n from public.%I) m, %s s where m.n > case when s.is_called then s.last_value else s.last_value - 1 end',
+      r.seq, r.col, r.tab, r.seq);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------
 --  Remettre les données. ecraser = false : ajoute seulement les lignes
 --  disparues. ecraser = true : chaque table redevient celle de la copie.
 --  Les secrets (clés) actuels ne sont jamais remplacés par les anciens.
@@ -135,6 +158,7 @@ begin
     table_remise := t.tab; lignes := n; return next;
   end loop;
   perform sauvegarde_outils.nettoyer_orphelins();
+  perform sauvegarde_outils.recaler_compteurs();
   execute 'set local session_replication_role = origin';
 end $$;
 

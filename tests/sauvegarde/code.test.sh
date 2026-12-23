@@ -11,7 +11,7 @@ REF=$(awk '$1 == "avant-v8" { print $2 }' supabase/sauvegarde/points.txt)
 CACHE=$(sed -n "s/^const CACHE = 'macinetheque-v\([0-9]*\)'.*/\1/p" sw.js)
 echo "// V8 cassée" >> js/app.js
 echo "export const x = 1;" > "js/nouveau fichier.js"
-git rm -q icons/$(ls icons | head -1)
+git rm -q icons/favicon.svg
 sed -i "s/macinetheque-v$CACHE/macinetheque-v$((CACHE + 5))/" sw.js
 echo "-- SQL V8" > supabase/migration_v8_test.sql
 git add -A; git commit -qm "fausse V8"
