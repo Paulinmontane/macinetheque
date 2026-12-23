@@ -6,7 +6,7 @@ export const CHECK_NAMES = {
   site: 'Site en ligne', database: 'Base de données', auth: 'Connexion aux comptes', tmdb: 'TMDB (affiches, où regarder)',
   notifications: 'Notifications', cron: 'Tâches automatiques', tvmaze: 'TVMaze (séries)', itunes: 'iTunes (films)',
   wikidata: 'Wikidata (films)', mymemory: 'MyMemory (traduction)', search: 'Recherche test', translation: 'Traduction test',
-  db_size: 'Taille de la base', errors: 'Erreurs récentes',
+  db_size: 'Taille de la base', errors: 'Erreurs récentes', moteur: 'Serveur des calculs',
 };
 export const STATUS = { ok: ['OK', 'ok'], warning: ['Attention', 'warn'], error: ['En panne', 'error'] };
 
@@ -21,6 +21,7 @@ const ADVICE = {
   tvmaze: OUTSIDE, itunes: OUTSIDE, wikidata: OUTSIDE, search: OUTSIDE, mymemory: OUTSIDE,
   translation: 'La traduction est peut-être au quota du jour : elle revient demain. Sinon copie pour Claude.',
   db_size: 'La base approche des 500 Mo gratuits : copie pour Claude avant qu’elle soit pleine.',
+  moteur: '« Pour toi », les statistiques et TMDB en dépendent ; le site montre les dernières réponses gardées en attendant. Attends un quart d’heure, puis copie pour Claude.',
   errors: 'Regarde l’onglet « Erreurs » pour voir laquelle revient, puis copie pour Claude.',
 };
 export const adviceFor = (name) => ADVICE[name] || 'Copie pour Claude.';

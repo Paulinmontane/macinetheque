@@ -36,13 +36,16 @@ export function db(env) {
   };
 }
 
+// adresse du site : la base n'accepte que les demandes qui viennent de lui
+const originOf = (env) => { try { return new URL(env.SITE_URL).origin; } catch { return 'https://paulinmontane.github.io'; } };
+
 /** Qui appelle ? 'cron' (secret partagé), 'admin' (compte admin connecté) ou null. */
 export async function caller(req, env) {
   if (env.CRON_SECRET && req.headers.get('x-cron-secret') === env.CRON_SECRET) return 'cron';
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!token) return null;
   // la base dit elle-même si ce compte est admin (table « admins » ou app_metadata)
-  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_admin_status`, { method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_admin_status`, { method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: originOf(env) }, body: '{}' });
   if (!r.ok) return null;
   const status = await r.json();
   return status?.admin ? 'admin' : null;

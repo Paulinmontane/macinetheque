@@ -1,7 +1,7 @@
 // ============================================================================
 //  Statistiques : temps de visionnage, compteurs, notes, genres, pays et
 //  acteurs — pour la période choisie (jour, semaine, mois, année ou depuis toujours).
-//  Tous les calculs viennent du module commun js/stats/core.js.
+//  Tous les calculs sont demandés à js/moteur.js ; ici on ne fait que les afficher.
 // ============================================================================
 import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDuration, todayISO, initials, isAbort, toast } from '../utils.js';
@@ -10,9 +10,9 @@ import { emptyState, pageHeader, poster, itemUrl } from '../ui/cards.js';
 import { barChart, rankList } from '../ui/charts.js';
 import { starDisplay } from '../ui/stars.js';
 import {
-  buildViewings, periodStats, actorStats, shiftPeriod, periodLabel, workKey, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES,
-  matchesGenre, yearProjection, longestStreak, recordsOf, companionStats,
+  buildViewings, shiftPeriod, periodLabel, weekStart, addDays, DEFAULT_FILM_MINUTES, DEFAULT_EPISODE_MINUTES, matchesGenre,
 } from '../stats/core.js';
+import { montrer, stats } from '../moteur.js';
 import { timeTab, publicPanel, tastesTab, recordsTab, friendsTab } from './stats-more.js';
 import { topCompatFriend as topFriend } from '../friends.js';
 import { shareStat } from '../recap/share.js';
@@ -21,8 +21,7 @@ import { goalCard } from './badges.js';
 import { statsDoors } from '../ui/doors.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
 
-// Visionnages calculés une seule fois par version des données : changer de
-// période ou de filtre ne refait pas tout le calcul.
+// Visionnages calculés une seule fois par version des données (dates de la barre de période, classement entre amis).
 let memo = { rev: -1, ratings: null, data: null };
 function viewings() {
   if (memo.rev !== state.rev || memo.ratings !== state.ratings) memo = { rev: state.rev, ratings: state.ratings, data: buildViewings(state.items, state.ratings) };
@@ -54,19 +53,13 @@ function currentPeriod(kind, today = todayISO()) {
   return { kind: 'all', key: '' };
 }
 
-// Filtres (films / séries, genre) : on garde seulement les œuvres voulues AVANT tout calcul, donc toute la page suit.
-let filterMemo = { rev: -1, ratings: null, kind: '', genre: '', out: null };
-function filtered() {
-  const data = viewings();
-  if (view.kind === 'all' && !view.genre) return { data, ratings: state.ratings };
-  if (filterMemo.rev === state.rev && filterMemo.ratings === state.ratings && filterMemo.kind === view.kind && filterMemo.genre === view.genre) return filterMemo.out;
-  const ok = (item) => item && (view.kind === 'all' || item.type === view.kind) && (!view.genre || matchesGenre(item, view.genre));
-  const out = {
-    data: { viewings: data.viewings.filter((v) => ok(v.item)), seasons: data.seasons.filter((x) => ok(x.item)), incomplete: data.incomplete.filter((x) => ok(x.item)) },
-    ratings: state.ratings.filter((row) => ok(state.items.get(row.item_id))),
-  };
-  filterMemo = { rev: state.rev, ratings: state.ratings, kind: view.kind, genre: view.genre, out };
-  return out;
+/** Date du premier visionnage gardé par les filtres (films / séries, genre), pour borner la barre de période. */
+function firstDate() {
+  let first = null;
+  for (const { date, item } of viewings().viewings) {
+    if (date && (!first || date < first) && (view.kind === 'all' || item.type === view.kind) && (!view.genre || matchesGenre(item, view.genre))) first = date;
+  }
+  return first;
 }
 
 const STATS_SUB = 'Ton temps de visionnage, tes genres, tes acteurs préférés.';
@@ -87,22 +80,35 @@ export function renderStats(root) {
   const body = h('div', { class: 'stats-body' });
   root.replaceChildren(pageHeader('Statistiques', STATS_SUB), statsDoors(), progress, body);
 
+  let turn = 0; // seul le dernier affichage demandé compte (on peut changer de période avant la réponse)
   function draw() {
     if (!body.isConnected) return;
+    turn += 1;
+    const mine = turn;
     const today = todayISO();
-    const { data, ratings } = filtered();
-    const s = periodStats(data, ratings, state.items, view.period, today);
-    const ctx = { s, data, ratings, today, views: s.viewings, allViews: data.viewings, rankPanel };
+    const { kind, genre, period } = view;
+    const live = () => mine === turn && body.isConnected;
+    montrer(stats({ period, kind, genre, today }, cast), {
+      afficher: (p) => { if (live()) paint(p, today); },
+      // rien de connu pour cette période : les boutons répondent tout de suite, les chiffres arrivent
+      attente: () => { if (live()) body.replaceChildren(tabBar(), periodBar(today), filterBar(), h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Calcul de tes statistiques…')); },
+      echec: () => { if (live()) body.replaceChildren(tabBar(), periodBar(today), filterBar(), emptyState({ iconName: 'chart', title: 'Tes statistiques ne se chargent pas', text: 'Vérifie ta connexion, puis réessaie dans un instant.', action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') })); },
+    });
+  }
+
+  /** p : tout ce que js/moteur.js sait de la période (s, streak, peak, week, calendar, more, gap, records, year, actors…). */
+  function paint(p, today) {
+    const ctx = { p, s: p.s, today, rankPanel };
     let content;
     if (view.tab === 'temps') content = timeTab(ctx);
-    else if (view.tab === 'notes') content = [notesSection(s), publicPanel(ctx)];
-    else if (view.tab === 'gouts') content = [...tastesTab(ctx), actorsSection(data)];
+    else if (view.tab === 'notes') content = [notesSection(p.s), publicPanel(ctx)];
+    else if (view.tab === 'gouts') content = [...tastesTab(ctx), actorsSection(p)];
     else if (view.tab === 'amis') content = [friendsTab({ today, myFilms: (year) => new Set(viewings().viewings.filter((v) => v.kind === 'film' && v.date?.startsWith(year)).map((v) => v.itemId)).size })];
     else if (view.tab === 'records') content = recordsTab(ctx);
     else content = resumeTab(ctx);
     body.replaceChildren(
       tabBar(),
-      periodBar(data, today),
+      periodBar(today),
       filterBar(),
       ...content.filter(Boolean),
       shareBar(ctx),
@@ -129,28 +135,25 @@ export function renderStats(root) {
   }
 
   /** Résumé : temps, compteurs, objectif et projection « à ce rythme ». */
-  function resumeTab({ s, data, today }) {
+  function resumeTab({ p, s }) {
     const goal = goalCard(); // objectif de l'année (null s'il n'y en a pas)
-    const p = view.period;
-    const year = p.kind === 'year' ? p.key : p.kind === 'all' ? today.slice(0, 4) : null;
-    const yearFilms = !year ? 0 : p.kind === 'year' ? s.films : periodStats(data, filtered().ratings, state.items, { kind: 'year', key: year }, today).films;
-    const projected = year ? yearProjection(yearFilms, today, year) : null;
+    const { key: year, films: yearFilms, projected } = p.year || {};
     return [
-      timeSection(s),
+      timeSection(s, p.day),
       countersSection(s),
       ...(goal ? [goal] : []),
       projected != null ? h('section', { class: 'panel stats-projection' },
         h('h2', { class: 'panel__title' }, 'À ce rythme'),
         h('p', { class: 'stats-verdict' }, `${plural(projected, 'film')} au 31 décembre`),
         h('p', { class: 'panel__sub' }, `${plural(yearFilms, 'film vu', 'films vus')} depuis le 1er janvier ${year}. Une estimation : elle change avec ton rythme.`)) : null,
-      companionCards(today),
+      companionCards(p),
     ];
   }
 
   /** « Vu le plus avec » et « Au cinéma » (V8) : seulement si j'ai rempli « avec qui, où ». */
-  function companionCards(today) {
+  function companionCards({ companions }) {
     if (!state.potes) return null;
-    const { top, cinema } = companionStats(filtered().ratings, state.items, today);
+    const { top, cinema } = companions;
     const card = (label, value, detail) => h('div', { class: 'stile' }, h('span', { class: 'stile__label' }, label), h('span', { class: 'stile__value' }, value), h('span', { class: 'stile__detail' }, detail));
     const works = (entry) => (entry.films ? ['film', 'films'] : ['œuvre', 'œuvres'])[entry.count > 1 ? 1 : 0];
     const cards = [
@@ -161,13 +164,13 @@ export function renderStats(root) {
   }
 
   /** L'image à partager : choisie selon l'onglet ouvert. Rien n'est envoyé : c'est toi qui choisis où l'envoyer. */
-  function shareSpec({ s, views, ratings, today }) {
+  function shareSpec({ p: paquet, s }) {
     const p = periodLabel(view.period);
-    if (view.tab === 'temps') { const st = longestStreak(views); return st.days ? { kicker: p, value: `${st.days} ${st.days > 1 ? 'jours' : 'jour'}`, caption: 'd’affilée devant un film ou une série' } : null; }
+    if (view.tab === 'temps') { const st = paquet.streak; return st.days ? { kicker: p, value: `${st.days} ${st.days > 1 ? 'jours' : 'jour'}`, caption: 'd’affilée devant un film ou une série' } : null; }
     if (view.tab === 'notes') return s.average != null ? { kicker: p, value: `${formatNumber(s.average, 1)} ★`, caption: `ma note moyenne sur ${plural(s.rated, 'note')}` } : null;
     if (view.tab === 'gouts') return s.genres[0] ? { kicker: p, value: s.genres[0].label, caption: `mon genre n°1 · ${plural(s.genres[0].value, 'œuvre')}` } : null;
     if (view.tab === 'amis') { const f = topFriend(); return f ? { kicker: 'Goûts en commun', value: `${f.score} %`, caption: `avec ${f.pseudo}` } : null; }
-    if (view.tab === 'records') { const r = recordsOf(views, ratings, state.items); return r.best ? { kicker: `${p} · mon mieux noté`, value: r.best.title, caption: `${formatRating(r.best.rating)} sur 5`, small: true } : null; }
+    if (view.tab === 'records') { const r = paquet.records; return r.best ? { kicker: `${p} · mon mieux noté`, value: r.best.title, caption: `${formatRating(r.best.rating)} sur 5`, small: true } : null; }
     return s.minutes ? { kicker: p, value: formatTime(s.minutes), caption: `${plural(s.films, 'film')} · ${plural(s.series, 'série')} · ${plural(s.episodes, 'épisode')}` } : null;
   }
 
@@ -187,7 +190,7 @@ export function renderStats(root) {
   }
 
   // ------------------------------------------------------------------ période
-  function periodBar(data, today) {
+  function periodBar(today) {
     const p = view.period;
     const kinds = [['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['all', 'Depuis toujours']].map(([kind, label]) =>
       h('button', { class: 'segmented__btn', type: 'button', 'aria-label': label, 'aria-pressed': String(p.kind === kind), onClick: () => { view.period = currentPeriod(kind, today); draw(); } },
@@ -195,8 +198,7 @@ export function renderStats(root) {
     const bar = h('div', { class: 'period' }, h('div', { class: 'segmented period__kinds', role: 'group', 'aria-label': 'Période' }, kinds));
     if (p.kind === 'all') return bar;
 
-    const dates = data.viewings.map((v) => v.date).filter(Boolean).sort();
-    const first = dates[0] || today;
+    const first = firstDate() || today;
     const atEnd = shiftPeriod(p, 1).key > currentPeriod(p.kind, today).key;
     const atStart = shiftPeriod(p, -1).key < currentPeriod(p.kind, first).key;
     const go = (step) => { view.period = shiftPeriod(view.period, step); draw(); };
@@ -231,7 +233,7 @@ export function renderStats(root) {
   }
 
   // ------------------------------------------------------------------ temps de visionnage
-  function timeSection(s) {
+  function timeSection(s, day) {
     const p = view.period;
     const share = s.minutes ? Math.round((s.filmMinutes / s.minutes) * 100) : 0;
     const head = h('div', { class: 'time__head' },
@@ -251,7 +253,7 @@ export function renderStats(root) {
 
     let chart;
     if (p.kind === 'day') {
-      chart = s.viewings.length ? dayList(s.viewings) : h('p', { class: 'muted panel__empty' }, 'Rien de vu ce jour-là.');
+      chart = day?.length ? dayList(day.map((v) => ({ ...v, item: state.items.get(v.itemId) })).filter((v) => v.item)) : h('p', { class: 'muted panel__empty' }, 'Rien de vu ce jour-là.');
     } else if (s.buckets.length) {
       // mois sur un petit écran : une barre par semaine (31 barres seraient illisibles)
       if (p.kind === 'month' && window.innerWidth < 560) {
@@ -363,7 +365,7 @@ export function renderStats(root) {
   }
 
   // ------------------------------------------------------------------ acteurs
-  function actorsSection(data) {
+  function actorsSection(p) {
     const filters = [['film', 'Films'], ['serie', 'Séries'], ['all', 'Les deux']].map(([value, label]) =>
       h('button', { class: 'segmented__btn', type: 'button', 'aria-pressed': String(view.actors === value), onClick: () => { view.actors = value; draw(); } }, label));
     const section = h('section', { class: 'panel actors' },
@@ -374,30 +376,30 @@ export function renderStats(root) {
       section.append(h('p', { class: 'muted panel__empty' }, 'Colle le fichier supabase/migration_v3.sql dans Supabase pour activer les statistiques sur les acteurs.'));
       return section;
     }
-    const a = actorStats(data, state.ratings, state.items, cast, view.period, view.actors);
     if (!cast.size) {
       section.append(h('p', { class: 'muted panel__empty' }, h('span', { class: 'spinner' }), ' Recherche des acteurs de tes films et séries…'));
       return section;
     }
+    const a = p.actors[view.actors];
     const block = (title, list, figure, empty) => h('div', { class: 'actors__block' },
       h('h3', { class: 'actors__title' }, title),
       list.length ? [
-        h('button', { class: 'actor-hero', type: 'button', onClick: () => openActor(list[0], data) },
+        h('button', { class: 'actor-hero', type: 'button', onClick: () => openActor(list[0], p) },
           avatar(list[0], 'lg'), h('span', { class: 'actor-hero__name' }, list[0].name), h('span', { class: 'actor-hero__figure' }, figure(list[0]))),
-        h('ol', { class: 'actor-list', start: 2 }, list.slice(1, 10).map((p, i) => h('li', {},
-          h('button', { class: 'actor-row', type: 'button', onClick: () => openActor(p, data) },
-            h('span', { class: 'actor-row__rank' }, String(i + 2)), avatar(p, 'sm'),
-            h('span', { class: 'actor-row__name' }, p.name), h('span', { class: 'actor-row__figure' }, figure(p)))))),
+        h('ol', { class: 'actor-list', start: 2 }, list.slice(1, 10).map((person, i) => h('li', {},
+          h('button', { class: 'actor-row', type: 'button', onClick: () => openActor(person, p) },
+            h('span', { class: 'actor-row__rank' }, String(i + 2)), avatar(person, 'sm'),
+            h('span', { class: 'actor-row__name' }, person.name), h('span', { class: 'actor-row__figure' }, figure(person)))))),
       ] : h('p', { class: 'muted panel__empty' }, empty));
     section.append(h('div', { class: 'actors__grid' },
-      block('Acteur le plus regardé', a.mostWatched, (p) => `${formatTime(p.minutes)} · ${plural(p.works, 'œuvre')}`, 'Pas encore d’acteur sur cette période.'),
-      block('Acteur préféré', a.favorite, (p) => `${formatNumber(p.average, 1)}★ de moyenne sur ${plural(p.rated, 'œuvre')}`, 'Il faut au moins 2 œuvres notées avec le même acteur.')));
+      block('Acteur le plus regardé', a.mostWatched, (x) => `${formatTime(x.minutes)} · ${plural(x.works, 'œuvre')}`, 'Pas encore d’acteur sur cette période.'),
+      block('Acteur préféré', a.favorite, (x) => `${formatNumber(x.average, 1)}★ de moyenne sur ${plural(x.rated, 'œuvre')}`, 'Il faut au moins 2 œuvres notées avec le même acteur.')));
     return section;
   }
 
   /** Fiche d'un acteur : photo, œuvres où je l'ai vu, temps total, note moyenne. */
-  function openActor(person, data) {
-    const all = actorStats(data, state.ratings, state.items, cast, { kind: 'all', key: '' }, 'all', { minWorks: 1 }).mostWatched.find((p) => p.id === person.id) || person;
+  function openActor(person, p) {
+    const all = p.sheets[person.id] || person;
     const close = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fermer' }, icon('close', 18));
     const works = all.items.map((id) => state.items.get(id)).filter(Boolean);
     const panel = h('div', { class: 'modal__panel actor-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': person.name },
@@ -443,6 +445,3 @@ export function avatar(person, size = 'sm') {
   }
   return box;
 }
-
-/** (garde la compatibilité avec la V2 : utilisé ailleurs pour la clé d'une œuvre) */
-export { workKey };

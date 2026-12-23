@@ -2557,10 +2557,18 @@ grant execute on function public.am_banned() to authenticated;
 -- écriture, fonction) : un compte suspendu est refusé, même s'il lui reste
 -- une connexion ouverte (sinon elle resterait valable jusqu'à une heure).
 create or replace function public.check_request() returns void
-  language plpgsql stable security definer set search_path = '' as $$
+  language plpgsql volatile security definer set search_path = '' as $$
+declare motif text;
 begin
   if auth.uid() is not null and public.is_banned(auth.uid()) then
     raise exception 'compte_suspendu' using errcode = '42501', hint = 'Ton compte a été suspendu.';
+  end if;
+  -- V8 mission 6 : la protection anti-copie, si elle est installée (son SQL est privé : voir la note du projet)
+  if to_regprocedure('public.bouclier_refuse()') is not null then
+    execute 'select public.bouclier_refuse()' into motif;
+    if motif is not null then
+      raise sqlstate 'PGRST' using message = '{"code":"42501","message":"acces_refuse"}', detail = '{"status":403,"headers":{}}';
+    end if;
   end if;
 end $$;
 revoke all on function public.check_request() from public;

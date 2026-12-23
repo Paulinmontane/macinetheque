@@ -14,11 +14,9 @@
 // ============================================================================
 import { h, icon, toast, formatDate, isAbort, did } from '../utils.js';
 import { state, addToWatchlist, findItem, isInWatchlist } from '../store.js';
-import {
-  loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, tmdbActive,
-} from '../reco/engine.js';
+import { loadSuggestions, cachedSuggestions, isCacheFresh, loadFilmDetails, saveCache, tmdbActive } from '../reco/engine.js';
+import { classer, montrer } from '../moteur.js';
 import { MIN_RATED, explainParts } from '../reco/profile.js';
-import { buildRows } from '../reco/rows.js';
 import { themeLabel } from '../reco/themes.js';
 import { startPanel, startWanted } from './startpick.js';
 import { react, reactionControl, REACTIONS } from '../ui/reactions.js';
@@ -35,7 +33,6 @@ import { onPageRefresh } from '../live.js';
 import * as watch from '../watch.js';
 
 const STEP = 12; // nombre de suggestions affichées à la fois (« Voir plus » en ajoute autant)
-const LIST_FIRST = 6; // (après la V6) les 6 meilleures idées restent dans la liste, jamais dans une rangée d'affiches
 // gardés tant que l'onglet reste ouvert ; mine = seulement sur mes plateformes (« Ce soir » a sa page : #/ce-soir)
 const filters = { type: 'all', genre: '', mine: false };
 const availability = new Map(); // « source:id » → plateformes (TMDB), gardé tant que l'onglet reste ouvert
@@ -132,22 +129,21 @@ export function renderForYou(root) {
   // ------------------------------------------------------------------ affichage
   const setNote = (text, busy = false) => note.replaceChildren(...(busy ? [h('span', { class: 'spinner' })] : []), text);
 
-  let lastProfile = null; // profil du dernier classement (pour « Pourquoi ? »)
-  function ranked() { const result = rank(candidates, filters); lastProfile = result.profile; return result; }
-
+  let classement = null; // dernier classement reçu (js/moteur.js)
+  let tour = 0; // seul le dernier affichage demandé compte
   /** Met à jour la liste des genres et le bandeau « note au moins 3 œuvres ». */
-  function syncChrome({ profile, genres }) {
+  function syncChrome({ rated, genres }) {
     if (filters.genre && !genres.includes(filters.genre)) filters.genre = '';
     genreSelect.replaceChildren(h('option', { value: '' }, 'Tous les genres'), ...genres.map((g) => h('option', { value: g, selected: g === filters.genre }, g)));
-    if (!start && startWanted(profile.rated)) {
+    if (!start && startWanted(rated)) {
       const reload = () => { start = null; startBox.replaceChildren(); load(true); };
       start = startPanel({ onDone: (n) => { toast(`${n} choix noté${n > 1 ? 's' : ''} : on cherche des idées dans ce style`); reload(); }, onSkip: () => { start = null; startBox.replaceChildren(); } });
       startBox.replaceChildren(start.node);
     }
-    const few = profile.rated < MIN_RATED;
+    const few = rated < MIN_RATED;
     cold.hidden = !few;
     if (few) {
-      const missing = MIN_RATED - profile.rated;
+      const missing = MIN_RATED - rated;
       cold.replaceChildren(
         h('p', {}, h('strong', {}, `Note encore ${missing} œuvre${missing > 1 ? 's' : ''} pour des suggestions vraiment personnalisées.`)),
         h('p', {}, 'En attendant, voici des films et des séries très populaires. Plus tu notes, plus les idées te ressembleront.'));
@@ -156,13 +152,23 @@ export function renderForYou(root) {
 
   /** Redessine toute la liste (au chargement, ou quand un filtre change). */
   function redraw() {
-    const result = ranked();
-    syncChrome(result);
+    tour += 1;
+    const moi = tour;
+    montrer(classer(candidates), {
+      remplacer: false, // un classement plus frais ne fait jamais sauter la liste sous le doigt : il sert au prochain affichage
+      afficher: (result) => { if (moi === tour && !signal.aborted) { classement = result; paint(); } },
+      attente: () => { if (moi === tour && !list.children.length) list.replaceChildren(...skeletons()); },
+      echec: () => { if (moi === tour && !signal.aborted) unavailable(); },
+    });
+  }
+  function paint() {
+    syncChrome(classement);
+    const result = classement.vue(filters.type, filters.genre);
     // (après la V6) une œuvre n'apparaît qu'une fois sur la page : les meilleures idées restent dans la
     // liste (avec leurs raisons et leurs boutons), les rangées d'affiches choisissent parmi les autres,
     // puis la liste continue sans reprendre ce que les rangées montrent
     const all = arranged(result.list);
-    const inRows = drawRows(result, { keep: all.slice(0, LIST_FIRST).map((entry) => keyOf(entry.candidate)) });
+    const inRows = drawRows(result.rows);
     const ordered = all.filter((entry) => !inRows.has(keyOf(entry.candidate)));
     const top = ordered.slice(0, visible);
     shown = top.map((entry) => keyOf(entry.candidate));
@@ -213,14 +219,12 @@ export function renderForYou(root) {
 
   /**
    * Rangées d'affiches : seulement avec TMDB (sans lui, la liste fait tout le travail), et pas pendant « Ce soir ».
-   * (après la V6) `keep` : œuvres gardées pour la liste, que les rangées ne prennent pas.
+   * (après la V6) les 6 meilleures idées restent dans la liste : les rangées ne les prennent pas.
    * Renvoie (et retient dans `rowKeys`) les clés des œuvres placées dans les rangées.
    */
   let rowKeys = new Set();
-  function drawRows(result, { keep = [] } = {}) {
-    const avoid = new Set(keep);
-    const pool = avoid.size ? result.list.filter((entry) => !avoid.has(keyOf(entry.candidate))) : result.list;
-    const rows = tmdbActive() && !filters.mine ? buildRows(pool, result.profile) : [];
+  function drawRows(found) {
+    const rows = tmdbActive() && !filters.mine ? found : [];
     rowsBox.replaceChildren(...rows.map(rowNode));
     rowKeys = new Set(rows.flatMap((row) => row.entries.map((entry) => keyOf(entry.candidate))));
     return rowKeys;
@@ -299,7 +303,7 @@ export function renderForYou(root) {
       ...(against.length ? [h('p', { class: 'muted' }, `Ce qui joue contre : ${against.map((x) => x.label.toLowerCase()).join(', ')} (tu aimes moins).`)] : []),
       h('p', { class: 'muted' }, `Calculé d'après tes ${state.ratings.length ? 'notes' : 'goûts'}${currentCenter() ? `, ta moyenne est de ${currentCenter()}★` : ''}.`));
   }
-  const currentCenter = () => { const m = lastProfile?.mean; return m == null ? '' : m.toFixed(1).replace('.', ','); };
+  const currentCenter = () => { const m = classement?.mean; return m == null ? '' : m.toFixed(1).replace('.', ','); };
 
   /** V8 : la feuille d'une suggestion (résumé qui donne envie, « Pourquoi pour toi », actions). */
   function suggest(entry, { onDone }) {
@@ -373,7 +377,7 @@ export function renderForYou(root) {
     });
     // -- où regarder (avec TMDB) : les logos des plateformes, quand la carte arrive à l'écran
     if (whereOn) {
-      const paintWhere = (data) => { const badge = data && watch.whereBadge(data); if (badge && node.isConnected !== false) metaLine.append(badge); };
+      const paintWhere = (data) => { const badge = data && watch.whereBadge(data); if (badge) metaLine.append(badge); };
       const known = availability.get(keyOf(candidate));
       if (known) paintWhere(known);
       else {
@@ -439,8 +443,12 @@ export function renderForYou(root) {
     if (!instant) node.classList.add('is-leaving'); // (après un glissement, la carte est déjà sortie de l'écran)
     setTimeout(() => {
       // le profil vient de changer (nouvelle note, ajout, refus) : on reclasse ce qui reste
-      const result = ranked();
-      syncChrome(result);
+      // (calculé sur le serveur, le nouveau classement arrive un peu après : l'actuel, sans l'œuvre traitée, sert en attendant)
+      const { valeur, frais } = classer(candidates);
+      if (valeur) classement = valeur;
+      frais?.then((result) => { classement = result; }).catch(() => {});
+      syncChrome(classement);
+      const result = classement.vue(filters.type, filters.genre);
       shown = shown.filter((k) => k !== key);
       // la suivante respecte les filtres en cours (« Ce soir… », « Seulement sur mes plateformes ») et n'est
       // pas déjà dans une rangée d'affiches (après la V6 : les rangées ne bougent pas, pas de doublon)
@@ -485,6 +493,14 @@ export function renderForYou(root) {
   }
 
   // ------------------------------------------------------------------ chargement
+  function unavailable() {
+    list.replaceChildren(emptyState({
+      iconName: 'sparkles',
+      title: 'Suggestions indisponibles',
+      text: 'Les sources de films et de séries ne répondent pas pour le moment. Réessaie dans un instant.',
+      action: h('button', { class: 'btn', type: 'button', onClick: () => load(true) }, 'Réessayer'),
+    }));
+  }
   const dayOf = (iso) => formatDate(String(iso).slice(0, 10));
 
   /** Affiche un résultat (cache ou calcul) et retient de quand il date. */
@@ -543,12 +559,7 @@ export function renderForYou(root) {
       console.error(error);
       if (candidates.length) { setNote(''); toast('Impossible de renouveler les suggestions pour le moment.', 'error'); return; }
       setNote('');
-      list.replaceChildren(emptyState({
-        iconName: 'sparkles',
-        title: 'Suggestions indisponibles',
-        text: 'Les sources de films et de séries ne répondent pas pour le moment. Réessaie dans un instant.',
-        action: h('button', { class: 'btn', type: 'button', onClick: () => load(true) }, 'Réessayer'),
-      }));
+      unavailable();
       toast('Impossible de charger les suggestions pour le moment.', 'error');
     } finally {
       loading = false;

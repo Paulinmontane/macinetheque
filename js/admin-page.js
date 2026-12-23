@@ -4,13 +4,12 @@
 // « Content-Security-Policy » n'autorise que les scripts du site.
 import { renderAdmin } from './views/admin.js';
 import { h } from './utils.js';
-import * as config from './config.js';
+import { hostAllowed, signalerCopie } from './verrou.js';
 
 const root = document.getElementById('app');
 // V7 (anti-copie) : comme le site, l'administration ne s'ouvre que sur son adresse (js/config.js)
-const allowed = Array.isArray(config.ALLOWED_HOSTS) && config.ALLOWED_HOSTS.length ? config.ALLOWED_HOSTS : null;
-const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-if (allowed && !local && !allowed.includes(location.hostname)) {
+if (!hostAllowed(location.hostname)) {
+  signalerCopie();
   root.replaceChildren(h('p', { class: 'muted' }, 'Copie non autorisée de MaCinéthèque.'));
 } else if (window.top !== window.self) {
   // affichée dans la page d'un autre site (piège au clic) : on n'affiche rien

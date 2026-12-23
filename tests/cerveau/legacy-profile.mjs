@@ -1,5 +1,5 @@
 // COPIE FIGÉE de js/reco/profile.js telle qu'elle était avant la V6 (étape 1 : mesure de départ).
-// Sert uniquement à comparer l'ancien moteur et le nouveau (tests/reco/hide-film.mjs). Ne pas modifier.
+// Sert uniquement à comparer l'ancien moteur et le nouveau (tests/cerveau/hide-film.mjs). Ne pas modifier.
 // ============================================================================
 //  Profil de goûts et classement des suggestions (calculs purs, sans réseau).
 //

@@ -11,7 +11,7 @@ import { sb } from './supabase.js';
 import { setRemoteCache } from './api/translate.js';
 import { todayISO, did } from './utils.js';
 import { roundHalf } from './rating.js';
-import { summarizeRatings, finishTransitions } from './stats/core.js';
+import { summarizeRatings, finishTransitions, collectionOf } from './stats/core.js';
 import { makeIndex } from './identity.js';
 import { readCopy, writeCopy, clearCopies } from './localdata.js';
 
@@ -666,31 +666,7 @@ export function seriesAverage(itemId) {
  *  - rating : note de l'œuvre ; à défaut, moyenne indicative (saisons, sinon épisodes)
  *  - lastWatched : date de visionnage la plus récente
  */
-export function collection() {
-  const byItem = new Map();
-  for (const row of state.ratings) {
-    if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
-    byItem.get(row.item_id).push(row);
-  }
-  const entries = [];
-  for (const [itemId, rows] of byItem) {
-    const item = state.items.get(itemId);
-    if (!item) continue;
-    const summary = summarizeRatings(rows);
-    const dates = rows.map((row) => row.watched_on).filter(Boolean).sort();
-    entries.push({
-      item,
-      main: summary.main,
-      rows,
-      rating: summary.value, // nombre entre 1 et 5, ou null
-      isAverage: summary.basis !== null && summary.basis !== 'direct',
-      basis: summary.basis,
-      lastWatched: dates[dates.length - 1] || null,
-      episodesSeen: rows.filter((row) => row.episode != null).length,
-    });
-  }
-  return entries;
-}
+export const collection = () => collectionOf(state.items, state.ratings); // (calcul : js/stats/core.js)
 
 // ---------------------------------------------------------------------------
 //  Écriture
@@ -700,6 +676,8 @@ export function collection() {
 // modifications rapprochées (changer la date puis le commentaire) partiraient
 // en même temps et la seconde écraserait la première.
 let queue = Promise.resolve();
+/** Attend la fin des écritures en cours (js/moteur.js : le serveur doit lire mes données à jour). */
+export const writesDone = () => queue;
 function serial(fn) {
   return (...args) => {
     const run = queue.then(() => fn(...args));
@@ -1325,7 +1303,7 @@ export function trackEvent(kind) {
 /** Erreur technique anonyme (page, message, navigateur), 10 au plus par visite. */
 let errorsSent = 0;
 export function logError(message) {
-  if (state.loaded && !state.v4) return;
+  if (!sb || (state.loaded && !state.v4)) return;
   if (errorsSent >= 10 || /abort/i.test(String(message))) return; // une recherche annulée n'est pas une erreur
   errorsSent += 1;
   sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});

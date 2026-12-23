@@ -8,8 +8,7 @@
 //    9. Rattrapage                 : les films de mes réalisateurs / acteurs préférés que je n'ai pas vus
 //    2. La suite                   : suites, préquelles et sagas de films aimés
 // ============================================================================
-import { decadeOf, favouriteCountry, favouriteDecade, MUTABLE } from './profile.js';
-import { topThemes } from './themes.js';
+import { MUTABLE } from './profile.js';
 
 const keyOf = (candidate) => `${candidate.source}:${candidate.source_id}`;
 
@@ -92,46 +91,6 @@ export function tonightOrder(list, { short = false, mood = '', company = '' } = 
 }
 
 // ---------------------------------------------------------------------------
-//  5. Pépites par pays / décennie
-// ---------------------------------------------------------------------------
-const ADJECTIVES = {
-  'Corée du Sud': 'coréen', Japon: 'japonais', France: 'français', 'Royaume-Uni': 'britannique', Italie: 'italien',
-  Espagne: 'espagnol', Allemagne: 'allemand', Inde: 'indien', Chine: 'chinois', 'Hong Kong': 'hongkongais',
-  Taïwan: 'taïwanais', Mexique: 'mexicain', Canada: 'canadien', Danemark: 'danois', Suède: 'suédois',
-  Norvège: 'norvégien', Brésil: 'brésilien', Argentine: 'argentin', Iran: 'iranien', Belgique: 'belge',
-  Australie: 'australien', Irlande: 'irlandais', Pologne: 'polonais', Russie: 'russe', 'Union soviétique': 'soviétique',
-  Turquie: 'turc', Thaïlande: 'thaïlandais', 'Nouvelle-Zélande': 'néo-zélandais', 'États-Unis': 'américain',
-};
-/** « Cinéma coréen que tu pourrais aimer », sinon « Cinéma de Corée du Sud… ». */
-export function countryTitle(country) {
-  return ADJECTIVES[country] ? `Cinéma ${ADJECTIVES[country]} que tu pourrais aimer` : `Cinéma de ce pays : ${country}`;
-}
-/** « Classiques des années 70 » (« des années 1950 » avant 1950 pour éviter l'ambiguïté avec 2050… inutile ici). */
-export function decadeTitle(decade) {
-  return decade >= 1900 && decade < 2000 ? `Classiques des années ${String(decade).slice(2)}` : `Les années ${decade}`;
-}
-
-/**
- * Rangées « pays » et « décennie » : seulement si mes goûts en désignent un (favouriteCountry / favouriteDecade)
- * et qu'il y a au moins `min` suggestions qui correspondent. `used` : œuvres déjà dans une autre rangée.
- * Renvoie [{ id, kind: 'country' | 'decade', title, entries }].
- */
-export function facetRows(list, profile, { used = new Set(), min = 4, max = 12 } = {}) {
-  const rows = [];
-  const push = (row, entries) => {
-    const kept = entries.filter((entry) => !used.has(keyOf(entry.candidate))).slice(0, max);
-    if (kept.length < min) return;
-    kept.forEach((entry) => used.add(keyOf(entry.candidate)));
-    rows.push({ ...row, entries: kept });
-  };
-  const country = favouriteCountry(profile);
-  if (country) push({ id: `pays:${country}`, kind: 'country', title: countryTitle(country), country }, list.filter((e) => (e.candidate.countries || []).includes(country)));
-  const decade = favouriteDecade(profile);
-  if (decade) push({ id: `decennie:${decade}`, kind: 'decade', title: decadeTitle(decade), decade }, list.filter((e) => e.candidate.type === 'film' && decadeOf(e.candidate.year) === decade));
-  return rows;
-}
-
-// ---------------------------------------------------------------------------
 //  7. Playlist du week-end
 // ---------------------------------------------------------------------------
 /** Le vendredi qui commence « la semaine du week-end » d'une date (AAAA-MM-JJ, heure locale). */
@@ -197,32 +156,6 @@ export const MAP_SECTIONS = [
   { kind: 'decades', label: 'Époques' },
 ];
 
-/**
- * Ce qui pèse dans mon profil, section par section : les plus aimés (au plus `max`, avec leur part en %
- * du plus aimé de la section) et les moins aimés (au plus 3). Pour les thèmes, seulement ceux d'au moins
- * 2 œuvres (un thème d'une seule œuvre est du bruit). Renvoie [{ kind, label, liked, disliked }].
- */
-export function tasteMap(profile, { max = 8 } = {}) {
-  return MAP_SECTIONS.map(({ kind, label }) => {
-    const map = profile[kind] || new Map();
-    const entries = [...map.entries()]
-      .filter(([, facet]) => facet.n >= (kind === 'themes' ? 2 : 1))
-      .map(([key, facet]) => ({ key: String(key), name: facet.name || String(key), w: facet.w, n: facet.n, liked: facet.liked?.title || null }));
-    if (kind === 'themes' && profile.idf) {
-      // les thèmes : on garde l'ordre « rareté × goût » de topThemes (un thème présent partout compte peu)
-      const order = topThemes(map, profile.idf, max, 2);
-      const byKey = new Map(entries.map((e) => [e.key, e]));
-      const liked = order.map((k) => byKey.get(String(k))).filter(Boolean);
-      const best = Math.max(0.0001, ...liked.map((e) => e.w));
-      return { kind, label, liked: liked.map((e) => ({ ...e, share: Math.round((100 * e.w) / best) })), disliked: [] };
-    }
-    const liked = entries.filter((e) => e.w > 0).sort((a, b) => b.w - a.w).slice(0, max);
-    const best = Math.max(0.0001, ...liked.map((e) => e.w));
-    const disliked = entries.filter((e) => e.w < -0.05).sort((a, b) => a.w - b.w).slice(0, 3);
-    return { kind, label, liked: liked.map((e) => ({ ...e, share: Math.round((100 * e.w) / best) })), disliked };
-  });
-}
-
 /** Ajoute (ou enlève) une caractéristique retirée : renvoie la nouvelle valeur de prefs.tasteMuted (au plus 60 par sorte). */
 export function toggleMuted(muted, kind, key, { remove = false } = {}) {
   if (!MUTABLE.includes(kind)) return muted || {};
@@ -257,20 +190,6 @@ export function duoBlend(mine, matches, { max = 8 } = {}) {
 // ---------------------------------------------------------------------------
 //  9. Rattrapage
 // ---------------------------------------------------------------------------
-/**
- * Mes personnes préférées à rattraper : les réalisateurs (au plus 3) puis les acteurs (au plus 3) que j'aime
- * le plus, vus dans au moins 2 de mes œuvres, avec un identifiant Wikidata (filmographie connue).
- * Renvoie [{ id, name, role: 'realisateur' | 'acteur', liked }].
- */
-export function catchUpPeople(profile, { directors = 3, actors = 3 } = {}) {
-  const pick = (map, role, count) => [...map.entries()]
-    .filter(([id, facet]) => /^Q\d+$/.test(String(id)) && facet.w > 0 && facet.n >= 2 && facet.name)
-    .sort((a, b) => b[1].w - a[1].w)
-    .slice(0, count)
-    .map(([id, facet]) => ({ id, name: facet.name, role, liked: facet.liked?.title || null }));
-  return [...pick(profile.directors, 'realisateur', directors), ...pick(profile.actors, 'acteur', actors)];
-}
-
 /**
  * Les films d'une personne qu'il me reste à voir : filmographie (getFilmography) → films sortis
  * (année ≤ cette année) où elle a CE rôle, que je n'ai ni vus ni mis de côté (`isKnown(œuvre)`).

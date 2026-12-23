@@ -1,15 +1,15 @@
 // ============================================================================
 //  « Mes goûts » (« Ma carte des goûts » jusqu'à la V8 ; idée bonus 8 de la V6, page #/gouts) : un petit récapitulatif visuel de ce
 //  qui pèse dans mes suggestions (genres, thèmes, réalisateurs, acteurs, pays, époques), calculé avec
-//  le MÊME profil que « Pour toi » (js/reco/profile.js). Chaque élément aimé peut être retiré
+//  le MÊME profil que « Pour toi » (js/moteur.js). Chaque élément aimé peut être retiré
 //  (« Retirer ») : il ne compte plus du tout dans mes suggestions, jusqu'à ce que je le remette.
 //  Les retraits sont gardés dans mes réglages (user_settings.prefs.tasteMuted) : mêmes sur tous mes appareils.
 // ============================================================================
 import { h, icon, toast, isAbort } from '../utils.js';
 import { state, savePrefs } from '../store.js';
-import { currentProfile } from '../reco/engine.js';
+import { gouts, montrer } from '../moteur.js';
 import { MIN_RATED, MUTABLE } from '../reco/profile.js';
-import { tasteMap, toggleMuted, MAP_SECTIONS } from '../reco/bonus.js';
+import { toggleMuted, MAP_SECTIONS } from '../reco/bonus.js';
 import { themeLabel } from '../reco/themes.js';
 import { translateToFrench } from '../api/translate.js';
 import { pageHeader, emptyState } from '../ui/cards.js';
@@ -49,14 +49,18 @@ export function renderTasteMap(root) {
     draw();
   }
 
-  function draw() {
-    const profile = currentProfile(); // (sans ce que j'ai retiré)
-    const header = pageHeader('Mes goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
+  const header = pageHeader('Mes goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
+  const draw = () => montrer(gouts(), { // (sans ce que j'ai retiré)
+    afficher: (tastes) => { if (!signal.aborted) paint(tastes); },
+    attente: () => root.replaceChildren(header, h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Je regarde tes goûts…')),
+    echec: () => { if (!signal.aborted) root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Tes goûts ne se chargent pas', text: 'Vérifie ta connexion, puis réessaie dans un instant.', action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') })); },
+  });
+  function paint(profile) {
     if (profile.rated < MIN_RATED) {
       root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Pas encore assez de notes', text: `Note au moins ${MIN_RATED} films ou séries : tes goûts apparaîtront ici, et tu pourras retirer ce qui ne te ressemble pas.`, action: h('a', { class: 'btn btn--primary', href: '#/pour-toi' }, 'Voir mes suggestions') }));
       return;
     }
-    const sections = tasteMap(profile).filter((s) => s.liked.length || s.disliked.length);
+    const sections = profile.carte.filter((s) => s.liked.length || s.disliked.length);
     const muted = state.prefs?.tasteMuted || {};
     const mutedList = MUTABLE.flatMap((kind) => (Array.isArray(muted[kind]) ? muted[kind] : []).map((key) => ({ kind, key })));
     const label = (kind) => MAP_SECTIONS.find((s) => s.kind === kind)?.label || kind;

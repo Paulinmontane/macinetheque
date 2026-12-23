@@ -14,7 +14,7 @@ import { db, caller, json, CORS } from '../_shared/rest.js';
 import { withDbSecrets } from '../_shared/rest.js';
 
 /** Les tests faits toutes les 3 h (les autres : toutes les 6 h). */
-export const ESSENTIAL = ['site', 'database', 'auth', 'tmdb', 'notifications'];
+export const ESSENTIAL = ['site', 'database', 'auth', 'tmdb', 'notifications', 'moteur'];
 const EVERY_HOURS = { essential: 3, other: 6 };
 const RETEST_MINUTES = 15; // un test en panne
 const RETRY_DELAY_MS = 2000; // nouvel essai avant d'alerter
@@ -22,7 +22,7 @@ export const LABELS = {
   site: 'Site en ligne', database: 'Base de données', auth: 'Connexion aux comptes', tmdb: 'TMDB (affiches, où regarder)',
   notifications: 'Notifications', tvmaze: 'TVMaze (séries)', itunes: 'iTunes (films)', wikidata: 'Wikidata (films)',
   search: 'Recherche test', mymemory: 'MyMemory (traduction)', translation: 'Traduction test', db_size: 'Taille de la base',
-  errors: 'Erreurs récentes', cron: 'Tâches automatiques',
+  errors: 'Erreurs récentes', cron: 'Tâches automatiques', moteur: 'Serveur des calculs',
 };
 
 /** Exécute une vérification en mesurant le temps ; ne lève jamais d'erreur. null = test impossible ici. */
@@ -80,6 +80,12 @@ function tests(env, base) {
       if (!r.ok) throw new Error(`la fonction d’envoi répond HTTP ${r.status}`);
       const subs = await base.select('push_subscriptions?select=user_id&limit=10000');
       return { message: `fonction d’envoi OK, ${plural(subs.length, 'appareil abonné', 'appareils abonnés')}` };
+    },
+    moteur: async () => { // « Pour toi », statistiques, TMDB : absent tant que la fonction n'est pas déployée
+      const r = await get(`${env.SUPABASE_URL}/functions/v1/moteur`, { headers: { apikey: anon } });
+      if (r.status === 404) { await r.body?.cancel(); return null; }
+      if (!r.ok) throw new Error(`le serveur des calculs répond HTTP ${r.status}`);
+      return (await r.json())?.ok ? { message: 'serveur des calculs OK' } : { status: 'warning', message: 'réponse inattendue' };
     },
     tvmaze: async () => { const r = await get('https://api.tvmaze.com/search/shows?q=breaking%20bad'); if (!r.ok) throw new Error(`HTTP ${r.status}`); const d = await r.json(); return d.length ? {} : { status: 'warning', message: 'aucun résultat' }; },
     itunes: async () => { const r = await get('https://itunes.apple.com/search?term=inception&country=fr&media=movie&limit=3'); if (!r.ok) throw new Error(`HTTP ${r.status}`); await r.json(); return {}; },

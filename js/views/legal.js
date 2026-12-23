@@ -12,10 +12,11 @@
 // ============================================================================
 import { h } from '../utils.js';
 import * as config from '../config.js';
+import { surServeur } from '../serveur.js';
 import { backLink } from '../ui/cards.js';
 
 /** Date de la dernière mise à jour des textes. */
-export const LEGAL_UPDATED = '22 décembre 2026';
+export const LEGAL_UPDATED = '23 décembre 2026';
 export const LEGAL_PAGES = [['conditions', 'Conditions d’utilisation'], ['vie-privee', 'Vie privée'], ['mentions-legales', 'Mentions légales']];
 
 const ext = (href, text) => h('a', { class: 'link', href, target: '_blank', rel: 'noopener noreferrer' }, text);
@@ -76,11 +77,11 @@ function privacy() {
         'Des compteurs : nombre de visites par jour et par compte, et des totaux du site (visites, connexions, notes ajoutées).',
         'Des erreurs techniques ANONYMES (page, message d’erreur, navigateur), sans lien avec ton compte.',
       ]),
-      p('Jamais : publicité, revente, traceurs publicitaires, mesure d’audience par une autre entreprise. Ton adresse IP n’est pas enregistrée par le site, sauf dans un seul cas de sécurité : si quelqu’un utilise la « porte piège » anti-copie cachée dans le code (voir plus bas).')),
+      p('Jamais : publicité, revente, traceurs publicitaires, mesure d’audience par une autre entreprise. Ton adresse IP n’est pas enregistrée par le site, sauf dans un seul cas de sécurité : si quelqu’un essaie de forcer l’entrée du site ou de se servir d’une copie de son code (voir plus bas). Utiliser le site normalement ne déclenche jamais cela.')),
     section('Pourquoi',
       list([
         'Faire marcher le service que tu as demandé en créant ton compte (base légale : l’exécution du service, article 6.1.b du RGPD).',
-        'La sécurité du site : captcha anti-robots, limites anti-abus, erreurs techniques, porte piège (base légale : l’intérêt légitime de protéger le site, article 6.1.f).',
+        'La sécurité du site : captcha anti-robots, limites anti-abus, erreurs techniques, protection contre les copies du site, qui peut bloquer pour un temps l’adresse IP d’une personne sans compte (base légale : l’intérêt légitime de protéger le site, article 6.1.f).',
       ])),
     section('Qui voit quoi',
       list([
@@ -94,7 +95,8 @@ function privacy() {
         'Supabase (base de données et comptes) : données stockées dans l’Union européenne (Suède).',
         'GitHub (hébergement des pages du site) : États-Unis.',
         'Cloudflare Turnstile (captcha anti-robots, à la connexion et à l’inscription) : États-Unis.',
-        'Les sources de films (TMDB, Wikidata et Wikipédia, TVMaze, iTunes, Jikan, MyMemory) : ton navigateur les interroge directement quand tu cherches ou ouvres une fiche. Elles reçoivent ta recherche et ton adresse IP, comme n’importe quel site, mais rien de ton compte.',
+        `Les sources de films (${surServeur ? '' : 'TMDB, '}Wikidata et Wikipédia, TVMaze, iTunes, Jikan, MyMemory) : ton navigateur les interroge directement quand tu cherches ou ouvres une fiche. Elles reçoivent ta recherche et ton adresse IP, comme n’importe quel site, mais rien de ton compte.`,
+        ...(surServeur ? ['TMDB : c’est le serveur du site (Supabase) qui l’interroge à ta place. TMDB ne reçoit donc ni ton adresse IP, ni rien de ton compte. Les images, elles, sont chargées directement.'] : []),
         'Les bandes-annonces : le lecteur YouTube (Google, États-Unis), en mode sans cookie, chargé seulement quand tu touches « Bande-annonce ». Google reçoit alors ton adresse IP et la vidéo demandée.',
         'Les notifications passent par le service de ton appareil (Apple, Google ou Mozilla).',
       ]),
@@ -104,7 +106,7 @@ function privacy() {
         'Ton compte et tout ce qu’il contient : tant que tu le gardes. « Supprimer mon compte » efface tout, tout de suite (sauvegardes comprises).',
         'Notifications : 30 jours. Historique des envois : 60 jours.',
         'Compteurs de visites et erreurs techniques : 12 mois.',
-        'Traces de la porte piège (date, adresse IP, navigateur) : 90 jours.',
+        'Protection contre les copies (date, adresse IP et navigateur de la personne qui a essayé, adresse internet de la copie) : 90 jours.',
       ])),
     section('Sur ton appareil',
       p('Le site range sur ton appareil ta connexion, tes réglages, une copie de ta collection (pour s’ouvrir vite et marcher hors ligne) et les notes en attente d’envoi. Tout cela est strictement nécessaire au service que tu demandes : la loi n’exige donc pas de bandeau « cookies » (lignes directrices de la CNIL). Aucun cookie publicitaire ni de mesure d’audience.')),

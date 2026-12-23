@@ -19,12 +19,14 @@ const ok = (cond, label, extra = '') => { cond ? pass++ : fail++; console.log(`$
 let broken = new Set(); // noms d'hôtes ou de chemins en panne
 let calls = {};
 const realFetch = globalThis.fetch;
+let moteur = false; // serveur des calculs : absent tant qu'il n'est pas déployé
 globalThis.fetch = (url, init) => {
   const s = String(url);
   const key = s.includes('themoviedb') ? 'tmdb' : s.includes('config.js') ? 'config' : s.includes('/functions/v1/') ? 'functions'
     : s.includes('tvmaze') ? 'tvmaze' : s.includes('itunes') ? 'itunes' : s.includes('wikidata.org') ? 'wikidata' : s.includes('mymemory') ? 'mymemory' : s.includes('paulinmontane') ? 'site' : null;
   if (!key) return realFetch(url, init);
   calls[key] = (calls[key] || 0) + 1;
+  if (s.endsWith('/functions/v1/moteur')) return Promise.resolve(moteur ? new Response('{"ok":true}') : new Response('{}', { status: 404 }));
   if (broken.has(key)) return Promise.resolve(new Response('non', { status: 500 }));
   const body = {
     tmdb: '{}', config: `export const TMDB_API_KEY = '${'a'.repeat(32)}';`, functions: 'ok', tvmaze: '[1]', itunes: '{}',
@@ -51,7 +53,7 @@ const notes = () => JSON.parse(sql(`select coalesce(json_agg(json_build_object('
   ok(!isDue('site', ago(60), now) && isDue('site', ago(175), now), 'essentiel : toutes les 3 h');
   ok(!isDue('tvmaze', ago(200), now) && isDue('tvmaze', ago(355), now), 'les autres : toutes les 6 h');
   ok(isDue('tvmaze', ago(15, 'error'), now) && !isDue('tvmaze', ago(5, 'error'), now), 'en panne : repassé toutes les 15 min');
-  ok(ESSENTIAL.join() === 'site,database,auth,tmdb,notifications', 'essentiels : site, base, connexion, TMDB, notifications', ESSENTIAL);
+  ok(ESSENTIAL.join() === 'site,database,auth,tmdb,notifications,moteur', 'essentiels : site, base, connexion, TMDB, notifications, serveur des calculs', ESSENTIAL);
 }
 
 // ---------------------------------------------------------------- premier passage : tout va bien
@@ -64,6 +66,9 @@ const notes = () => JSON.parse(sql(`select coalesce(json_agg(json_build_object('
   ok(notes().length === 0, 'rien n’est annoncé quand tout va bien');
   const again = await runChecks(ENV, { retryDelay: 1 });
   ok(again.length === 0, 'juste après : rien à refaire', again.map((c) => c.check_name));
+  moteur = true;
+  const avec = await runChecks(ENV, { retryDelay: 1 });
+  ok(avec.length === 1 && avec[0].check_name === 'moteur' && avec[0].status === 'ok', 'serveur des calculs déployé : son test apparaît', avec);
 }
 
 // ---------------------------------------------------------------- panne, nouvel essai, retour

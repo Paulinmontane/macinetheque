@@ -1,6 +1,6 @@
 // ============================================================================
 //  Page Statistiques, V7 mission 3 : les panneaux des onglets
-//  (Temps, Notes, Goûts, Amis, Records). Les calculs sont dans js/stats/core.js ;
+//  (Temps, Notes, Goûts, Amis, Records). Les calculs viennent de js/moteur.js ;
 //  ici on ne fait que les afficher. Tout est en noir, blanc et gris (variables du thème).
 // ============================================================================
 import { formatRating } from '../rating.js';
@@ -9,9 +9,7 @@ import { state } from '../store.js';
 import { friendCompatRows } from '../friends.js';
 import { itemUrl } from '../ui/cards.js';
 import { barChart, rankList, heatmapChart, radarChart } from '../ui/charts.js';
-import {
-  calendarHeatmap, weekdayStats, longestStreak, peakTimes, recordsOf, peopleAndDecades, publicGap, monthName,
-} from '../stats/core.js';
+import { monthName } from '../stats/core.js';
 
 const WEEKDAYS_LONG = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 const WEEKDAYS_SHORT = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
@@ -28,11 +26,7 @@ const empty = (text) => h('p', { class: 'muted panel__empty' }, text);
 // ---------------------------------------------------------------------------
 //  Temps : calendrier, jours de la semaine, série de jours d'affilée
 // ---------------------------------------------------------------------------
-export function timeTab({ views, allViews, today }) {
-  const streak = longestStreak(views);
-  const peak = peakTimes(views);
-  const week = weekdayStats(views);
-  const calendar = calendarHeatmap(allViews, today, 53);
+export function timeTab({ p: { streak, peak, week, calendar, dated } }) {
   const tiles = h('div', { class: 'stiles' },
     tile('Plus longue série', streak.days ? plural(streak.days, 'jour') : '—', streak.days > 1 ? `d’affilée, du ${formatDate(streak.from, { short: true })} au ${formatDate(streak.to, { short: true })}` : streak.days ? 'un seul jour' : 'pas encore de série'),
     tile('Tu regardes surtout', peak.weekday != null ? `le ${WEEKDAYS_LONG[peak.weekday]}` : '—', peak.weekday != null ? `${formatTime(week[peak.weekday].minutes)} sur la période` : ''),
@@ -45,7 +39,7 @@ export function timeTab({ views, allViews, today }) {
     : empty('Rien de vu sur la période.');
   return [
     panel('Calendrier', h('p', { class: 'panel__sub' }, 'Les 12 derniers mois : un carré par jour, plus il est clair, plus tu as regardé.'),
-      allViews.some((v) => v.date) ? heatmapChart({ calendar, caption: 'Calendrier des 12 derniers mois', format: formatTime }) : empty('Aucune date de visionnage connue.')),
+      dated ? heatmapChart({ calendar, caption: 'Calendrier des 12 derniers mois', format: formatTime }) : empty('Aucune date de visionnage connue.')),
     tiles,
     panel('Par jour de la semaine', weekChart),
   ];
@@ -54,11 +48,10 @@ export function timeTab({ views, allViews, today }) {
 // ---------------------------------------------------------------------------
 //  Notes : toi contre le public (note TMDB)
 // ---------------------------------------------------------------------------
-export function publicPanel({ views, ratings }) {
+export function publicPanel({ p: { gap } }) {
   const box = panel('Toi contre le public');
   if (state.tmdb === false) return null; // migration TMDB pas collée : on ne montre pas ce panneau
   if (state.tmdb == null) { box.append(empty('Chargement des notes du public…')); return box; }
-  const gap = publicGap(views, ratings, state.items, state.tmdbRows);
   if (!gap) { box.append(empty('Pas encore assez d’œuvres avec la note du public (TMDB) pour comparer : il en faut au moins 5. Elles arrivent au fil de tes visites.')); return box; }
   const sign = gap.delta > 0 ? '+' : gap.delta < 0 ? '−' : '';
   const verdict = { genereux: 'Tu es plutôt généreux.', severe: 'Tu es plutôt sévère.', proche: 'Tu notes comme le public.' }[gap.verdict];
@@ -78,8 +71,7 @@ export function publicPanel({ views, ratings }) {
 // ---------------------------------------------------------------------------
 //  Goûts : radar des genres, réalisateurs, décennies
 // ---------------------------------------------------------------------------
-export function tastesTab({ s, views, ratings, rankPanel }) {
-  const more = peopleAndDecades(views, ratings, state.items);
+export function tastesTab({ p: { more }, s, rankPanel }) {
   const genres = s.genres.slice(0, 7);
   return [
     panel('Carte de tes genres', genres.length >= 3
@@ -96,10 +88,8 @@ export function tastesTab({ s, views, ratings, rankPanel }) {
 // ---------------------------------------------------------------------------
 //  Records
 // ---------------------------------------------------------------------------
-export function recordsTab({ views, ratings }) {
-  if (!views.length) return [empty('Rien de vu sur la période.')];
-  const r = recordsOf(views, ratings, state.items);
-  const peak = peakTimes(views);
+export function recordsTab({ p: { records: r, peak }, s }) {
+  if (!s.seen) return [empty('Rien de vu sur la période.')];
   const link = (w) => (w ? itemUrl(w) : null);
   const list = [
     r.longest && tile('Le plus long', r.longest.title, formatTime(r.longest.minutes), link(r.longest)),

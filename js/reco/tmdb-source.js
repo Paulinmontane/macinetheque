@@ -18,9 +18,7 @@ import { state, collection, loadTmdbRows, saveTmdbRows } from '../store.js';
 import { remembered, rememberedEach, isAbort } from '../utils.js';
 import { cleanKeywords } from './themes.js';
 import { publicScore } from './profile.js';
-
-/** Thèmes (mots-clés) d'une œuvre enregistrée, ou []. */
-export const keywordsOf = (item) => state.tmdbRows.get(item.id)?.keywords || [];
+import { knownTmdbIds } from './exclusions.js';
 
 export const SERIE_POOL = 12; // séries TMDB dont on charge la fiche (TVMaze limite le rythme)
 export const FILM_POOL = 36; // films TMDB dont on charge la fiche
@@ -180,9 +178,9 @@ function shuffled(list, rng) {
 }
 
 /** Mes œuvres préférées qui ont une fiche TMDB : [{ tmdb_id, type, title }], les mieux notées d'abord. */
-export function favouriteSeeds(profile, rng = Math.random, count = SEED_COUNT) {
+export function favouriteSeeds(tastes, rng = Math.random, count = SEED_COUNT) {
   const liked = collection()
-    .filter((entry) => entry.rating != null && entry.rating > (profile.center ?? 3) + 0.4 && state.tmdbRows.get(entry.item.id)?.tmdb_id)
+    .filter((entry) => entry.rating != null && entry.rating > (tastes.center ?? 3) + 0.4 && state.tmdbRows.get(entry.item.id)?.tmdb_id)
     .sort((a, b) => b.rating - a.rating || String(b.lastWatched).localeCompare(String(a.lastWatched)))
     .slice(0, count * 2)
     .map((entry) => ({ tmdb_id: state.tmdbRows.get(entry.item.id).tmdb_id, type: entry.item.type, title: entry.item.title }));
@@ -194,22 +192,15 @@ export function favouriteSeeds(profile, rng = Math.random, count = SEED_COUNT) {
   return shuffled([...liked, ...picked], rng).filter((seed) => !seen.has(`${seed.type}:${seed.tmdb_id}`) && seen.add(`${seed.type}:${seed.tmdb_id}`)).slice(0, count);
 }
 
-/** Identifiants TMDB (« film:550 », « serie:1396 » : films et séries ont leur propre numérotation) de tout ce que je connais déjà. */
-export function knownTmdbIds() {
-  const known = new Set();
-  for (const [itemId, row] of state.tmdbRows) { const item = state.items.get(itemId); if (row.tmdb_id && item) known.add(`${item.type}:${row.tmdb_id}`); }
-  for (const row of state.dismissed.values()) if (row.facets?.tmdb_id) known.add(`${row.type}:${row.facets.tmdb_id}`);
-  return known;
-}
-
 /**
  * Cherche des candidats chez TMDB.
- *   profile : mon profil (profile.js)     seeds : { genres, themes, cold } (seedsOf)
+ *   tastes : mes goûts (gouts() de js/moteur.js) : repère, graines { genres, themes, cold }, poids des genres
  *   options : { signal, rng, defaultGenres }
  * Renvoie { candidates, failures }. Ne lève pas d'erreur sauf annulation : TMDB en panne → { candidates: [], failures: 1 }.
  */
-export async function fetchTmdbCandidates(profile, seeds, { signal, rng = Math.random, defaultGenres = [] } = {}) {
+export async function fetchTmdbCandidates(tastes, { signal, rng = Math.random, defaultGenres = [] } = {}) {
   if (!tmdb.isEnabled() || tmdb.isDown()) return { candidates: [], failures: 0 };
+  const { graines: seeds, poids } = tastes;
   let failures = 0;
   const safe = async (promise) => { try { return await promise; } catch (error) { if (isAbort(error) && signal?.aborted) throw error; failures += 1; return []; } };
   const known = knownTmdbIds();
@@ -226,7 +217,7 @@ export async function fetchTmdbCandidates(profile, seeds, { signal, rng = Math.r
   };
 
   // a) les œuvres proches de mes œuvres préférées (une partie différente à chaque calcul)
-  const favourites = favouriteSeeds(profile, rng);
+  const favourites = favouriteSeeds(tastes, rng);
   const genreNames = seeds.cold || !seeds.genres.length ? defaultGenres : seeds.genres;
   const tasks = favourites.map((seed) => safe(tmdb.recommendations(seed.type, seed.tmdb_id, { signal })).then((list) => add(list, seed.title)));
   // b) les œuvres de mes thèmes préférés
@@ -250,9 +241,9 @@ export async function fetchTmdbCandidates(profile, seeds, { signal, rng = Math.r
   if (!pool.size) return { candidates: [], failures };
 
   // On ne charge la fiche que des plus prometteurs : cités par plusieurs de mes œuvres, de mes genres, bien notés.
-  const maxGenre = Math.max(0.05, ...[...profile.genres.values()].map((facet) => facet.w));
+  const maxGenre = Math.max(0.05, ...Object.values(poids.genres));
   const pre = (entry) => {
-    const genre = entry.genres.length ? entry.genres.reduce((sum, name) => sum + (profile.genres.get(name)?.w ?? 0) / maxGenre, 0) / entry.genres.length : 0;
+    const genre = entry.genres.length ? entry.genres.reduce((sum, name) => sum + (poids.genres[name] ?? 0) / maxGenre, 0) / entry.genres.length : 0;
     const quality = publicScore({ rating_public: entry.rating, votes_public: entry.votes }) ?? 6.5;
     return entry.hits * 0.8 + 1.5 * genre + (quality - 6.5) / 2 + popularityOf(entry.votes) * 0.5;
   };

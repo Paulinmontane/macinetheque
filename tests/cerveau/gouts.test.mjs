@@ -1,8 +1,8 @@
 // Tests du moteur de suggestions v2 (calculs purs, sans réseau) : profil, lissage, oubli,
 // retours, raisons vraies, variété (MMR), découverte 1 sur 8, profils fabriqués.
-//   node tests/reco/engine.test.mjs
-import { makeCatalog, viewers, history } from './fixtures.mjs';
-import * as P from '../../js/reco/profile.js';
+//   node tests/cerveau/gouts.test.mjs
+import { makeCatalog, viewers, history } from '../reco/fixtures.mjs';
+import * as P from '../../js/cerveau/gouts.js';
 
 let pass = 0; let fail = 0;
 const check = (name, cond, extra = '') => { if (cond) { pass += 1; console.log(`✅ ${name}`); } else { fail += 1; console.log(`❌ ${name} ${extra}`); } };

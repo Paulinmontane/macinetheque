@@ -10,9 +10,8 @@
 //       séries : TVMaze (autres séries de mes acteurs préférés) + les séries
 //                les plus connues, triées selon mes genres.
 //     Le résultat est gardé ~24 h dans Supabase pour une ouverture rapide.
-//  3. rank : classe les candidats avec le profil du moment (recalculé à
-//     chaque nouvelle note), en retirant ce que j'ai déjà vu, mis « à voir »
-//     ou refusé.
+//  3. Le classement (selon le profil du moment, recalculé à chaque nouvelle note, sans
+//     ce que j'ai déjà vu, mis « à voir » ou refusé) se demande à js/moteur.js (classer).
 //  3b.(V6 mission 3) AVEC une clé TMDB (js/config.js) : les œuvres enregistrées reçoivent leurs
 //     thèmes (mots-clés) et la note du public (js/reco/tmdb-source.js), de nouveaux candidats viennent
 //     de TMDB (œuvres proches, thèmes aimés, mieux notées de mes genres), et le score tient compte des
@@ -23,13 +22,14 @@
 // ============================================================================
 import * as wikidata from '../api/wikidata.js';
 import * as tvmaze from '../api/tvmaze.js';
-import { normalize, isAbort, remembered } from '../utils.js';
-import { state, collection, updateItem, readSuggestionsCache, writeSuggestionsCache, loadTmdbRows } from '../store.js';
-import { buildProfile, seedsOf, scoreCandidate, mmrOrder, withDiscoveries, withCorpus } from './profile.js';
+import { isAbort, remembered } from '../utils.js';
+import { state, updateItem, readSuggestionsCache, writeSuggestionsCache, loadTmdbRows } from '../store.js';
+import { attendre, gouts, noter } from '../moteur.js';
+import { isExcluded } from './exclusions.js';
 import * as tmdb from '../api/tmdb.js';
-import { ensureTmdb, fetchTmdbCandidates, keywordsOf, knownTmdbIds } from './tmdb-source.js';
+import { ensureTmdb, fetchTmdbCandidates } from './tmdb-source.js';
 import { mergeCandidates } from './merge.js';
-export { mergeCandidates }; // (calcul pur, gardé à part pour les tests)
+export { mergeCandidates, isExcluded };
 
 const CACHE_HOURS = 24;
 const FILM_POOL = 48; // nombre de films candidats dont on charge la fiche
@@ -42,20 +42,10 @@ const BIG_GENRES = new Set(['Drame', 'Comédie']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const keyOf = (item) => `${item.source}:${item.source_id}`;
 
-/** Mon profil de goûts du moment. */
-export function currentProfile() {
-  return buildProfile({
-    entries: collection(),
-    watchlist: [...state.watchlist.keys()].map((id) => state.items.get(id)).filter(Boolean),
-    dismissed: [...state.dismissed.values()],
-    keywordsOf, // thèmes TMDB des œuvres enregistrées (vide sans clé TMDB)
-    muted: state.prefs?.tasteMuted || null, // (V6 bonus) ce que j'ai retiré de ma « Carte des goûts »
-  });
-}
-
 /** TMDB est-il utilisable ? (clé en place, migration collée) — sinon le moteur d'avant. */
 export const tmdbActive = () => tmdb.isEnabled() && state.tmdb !== false;
-const seedsFor = (profile) => seedsOf(profile, wikidata.GENRE_IDS, { tmdb: tmdbActive() });
+/** Mes goûts du moment (js/moteur.js) : ce que j'aime le plus, pour chercher des œuvres proches. */
+const currentTastes = () => attendre(gouts({ tmdb: tmdbActive() }));
 
 // ---------------------------------------------------------------------------
 //  1. Réalisateurs / acteurs / identifiant Wikidata des œuvres enregistrées
@@ -136,26 +126,6 @@ async function completeCredits(signal, onProgress) {
 //  2. Recherche des œuvres candidates
 // ---------------------------------------------------------------------------
 
-/** Vrai si l'œuvre est déjà notée, déjà « à voir » ou déjà refusée. */
-let knownTmdb = { size: -1, set: new Set() }; // identifiants TMDB de mes œuvres (recalculé quand la table change)
-export function isExcluded(candidate) {
-  if (state.dismissed.has(keyOf(candidate))) return true;
-  if (candidate.tmdb_id) {
-    const size = state.tmdbRows.size + state.dismissed.size;
-    if (knownTmdb.size !== size) knownTmdb = { size, set: knownTmdbIds() };
-    if (knownTmdb.set.has(`${candidate.type}:${candidate.tmdb_id}`)) return true;
-  }
-  const title = normalize(candidate.title);
-  for (const item of state.items.values()) {
-    if (item.source === candidate.source && item.source_id === String(candidate.source_id)) return true;
-    if (candidate.wikidata_id && (item.wikidata_id === candidate.wikidata_id || (item.source === 'wikidata' && item.source_id === candidate.wikidata_id))) return true;
-    // même titre, même type, même année à un an près (ex. film enregistré depuis iTunes)
-    if (item.type === candidate.type && normalize(item.title) === title
-      && (!item.year || !candidate.year || Math.abs(item.year - candidate.year) <= 1)) return true;
-  }
-  return false;
-}
-
 /** Recherche facultative en panne : liste vide, sans compter comme une source manquante (une annulation reste une annulation). */
 function extraFailed(error) {
   if (isAbort(error)) throw error;
@@ -178,7 +148,7 @@ async function settle(tasks, signal) {
 }
 
 /** Films candidats (Wikidata). */
-async function fetchFilms(profile, seeds, signal) {
+async function fetchFilms(poids, seeds, signal) {
   const genreNames = seeds.cold || !seeds.genres.length ? DEFAULT_GENRES : seeds.genres;
   const { values, failures } = await settle([
     wikidata.filmsBySeeds('director', seeds.directors, signal, { minLinks: 10, limit: 50 }),
@@ -219,13 +189,13 @@ async function fetchFilms(profile, seeds, signal) {
 
   // On ne charge la fiche que des plus prometteurs : ceux liés à un réalisateur
   // ou un acteur aimé d'abord, puis les plus connus.
-  const weightOf = (map, id) => Math.max(0, map.get(id)?.w || 0);
+  const weightOf = (map, id) => Math.max(0, map[id]?.w || 0);
   const shortlist = [...found.values()]
     .filter((film) => !isExcluded({ source: 'wikidata', source_id: film.qid, wikidata_id: film.qid, type: 'film', title: '' }))
     .map((film) => ({
       ...film,
-      rough: 3 * [...film.directors].reduce((sum, id) => sum + weightOf(profile.directors, id), 0)
-        + 2 * [...film.actors].reduce((sum, id) => sum + weightOf(profile.actors, id), 0)
+      rough: 3 * [...film.directors].reduce((sum, id) => sum + weightOf(poids.directors, id), 0)
+        + 2 * [...film.actors].reduce((sum, id) => sum + weightOf(poids.actors, id), 0)
         + Math.min(film.links, 120) / 120,
     }))
     .sort((a, b) => b.rough - a.rough)
@@ -242,7 +212,7 @@ async function fetchFilms(profile, seeds, signal) {
       directors: fact.directors.slice(0, 3),
       // acteurs : ceux que j'aime et qui jouent dans ce film (la distribution
       // complète sera ajoutée si j'enregistre l'œuvre)
-      actors: [...film.actors].map((id) => ({ id, name: profile.actors.get(id)?.name || '' })),
+      actors: [...film.actors].map((id) => ({ id, name: poids.actors[id]?.name || '' })),
       runtime: fact.runtime, poster_url: fact.commonsImage, thumb_url: fact.commonsImage,
       summary_fr: null, summary_original: null, wiki: fact.wiki,
       popularity: Math.min(fact.links, 120) / 120,
@@ -252,7 +222,7 @@ async function fetchFilms(profile, seeds, signal) {
 }
 
 /** Séries candidates (TVMaze + séries les plus connues). */
-async function fetchSeries(profile, seeds, signal) {
+async function fetchSeries(poids, seeds, signal) {
   const series = new Map(); // identifiant TVMaze → série
   let failures = 0;
   const keep = (show, extra = {}) => {
@@ -282,9 +252,9 @@ async function fetchSeries(profile, seeds, signal) {
       const shows = await fromTvmaze(`acteur:${actorId}`, () => tvmaze.castCredits(actorId, signal));
       for (const show of shows) {
         if ((show.audienceRating || 0) < 6.5) continue; // « bien notées » seulement
-        keep(show, { actors: [{ id: actorId, name: profile.actors.get(actorId)?.name || '' }] });
+        keep(show, { actors: [{ id: actorId, name: poids.actors[actorId]?.name || '' }] });
         const known = series.get(show.source_id);
-        if (known && !known.actors.some((a) => a.id === actorId)) known.actors.push({ id: actorId, name: profile.actors.get(actorId)?.name || '' });
+        if (known && !known.actors.some((a) => a.id === actorId)) known.actors.push({ id: actorId, name: poids.actors[actorId]?.name || '' });
       }
     } catch (error) {
       if (isAbort(error)) throw error;
@@ -296,10 +266,11 @@ async function fetchSeries(profile, seeds, signal) {
   // b) les séries les plus connues, triées d'abord selon mes genres préférés
   try {
     const pool = await wikidata.popularSeries(signal);
-    const rough = pool
+    const wanted = pool
       .filter((serie) => !serie.forKids && !series.has(serie.tvmazeId)
-        && !isExcluded({ source: 'tvmaze', source_id: serie.tvmazeId, type: 'serie', title: serie.title, year: serie.year }))
-      .map((serie) => ({ serie, score: scoreCandidate({ ...serie, type: 'serie', popularity: Math.min(serie.links, 120) / 120 }, profile).score }))
+        && !isExcluded({ source: 'tvmaze', source_id: serie.tvmazeId, type: 'serie', title: serie.title, year: serie.year }));
+    const notes = await noter(wanted.map((serie) => ({ ...serie, type: 'serie', popularity: Math.min(serie.links, 120) / 120 })));
+    const rough = wanted.map((serie, i) => ({ serie, score: notes[i].score }))
       .sort((a, b) => b.score - a.score)
       .slice(0, SERIE_POOL);
     for (const { serie } of rough) {
@@ -360,7 +331,7 @@ export async function isCacheFresh(cached, signal) {
   if (!cached) return false;
   await ensureCredits(signal);
   if (tmdb.isEnabled()) await loadTmdbRows();
-  const seeds = seedsFor(currentProfile());
+  const { graines: seeds } = await currentTastes();
   const age = (Date.now() - new Date(cached.generatedAt).getTime()) / 3600000;
   return age < CACHE_HOURS && cached.seedsKey === seeds.key;
 }
@@ -422,8 +393,8 @@ async function compute() {
     await loadTmdbRows();
     if (tmdbActive()) await Promise.race([ensureTmdb((done, total) => step(`Analyse des thèmes de ta collection… ${done}/${total}`)), wait(6000)]);
   }
-  const profile = currentProfile();
-  const seeds = seedsFor(profile);
+  const tastes = await currentTastes();
+  const { graines: seeds, poids } = tastes;
 
   onStep('Recherche de films et de séries qui pourraient te plaire…');
   let films = [];
@@ -431,14 +402,14 @@ async function compute() {
   let tmdbList = [];
   let failures = 0;
   const all = () => mergeCandidates([films, series, tmdbList]);
-  const filmsJob = fetchFilms(profile, seeds, signal).catch((error) => {
+  const filmsJob = fetchFilms(poids, seeds, signal).catch((error) => {
     if (isAbort(error)) throw error;
     console.warn('[Suggestions] films indisponibles :', error.message);
     return { films: [], failures: 1 };
   }).then((result) => { films = withDetails(result.films); failures += result.failures; onUpdate({ candidates: all() }); });
-  const seriesJob = fetchSeries(profile, seeds, signal).then((result) => { series = withDetails(result.series); failures += result.failures; onUpdate({ candidates: all() }); });
+  const seriesJob = fetchSeries(poids, seeds, signal).then((result) => { series = withDetails(result.series); failures += result.failures; onUpdate({ candidates: all() }); });
   // TMDB (si la clé et la migration sont en place) : œuvres proches, thèmes aimés, mieux notées de mes genres
-  const tmdbJob = (tmdbActive() ? fetchTmdbCandidates(profile, seeds, { signal, defaultGenres: DEFAULT_GENRES }) : Promise.resolve({ candidates: [], failures: 0 }))
+  const tmdbJob = (tmdbActive() ? fetchTmdbCandidates(tastes, { signal, defaultGenres: DEFAULT_GENRES }) : Promise.resolve({ candidates: [], failures: 0 }))
     .catch((error) => { if (isAbort(error)) throw error; console.warn('[Suggestions] TMDB indisponible :', error.message); return { candidates: [], failures: 1 }; })
     .then((result) => { tmdbList = withDetails(result.candidates); failures += result.failures; if (tmdbList.length) onUpdate({ candidates: all() }); });
   await Promise.all([filmsJob, seriesJob, tmdbJob]);
@@ -456,28 +427,6 @@ export async function saveCache(seedsKey, candidates, generatedAt = new Date().t
   try {
     await writeSuggestionsCache(seedsKey, payload, generatedAt);
   } catch (error) { console.warn('[Suggestions] cache non enregistré :', error.message); }
-}
-
-
-// ---------------------------------------------------------------------------
-//  3. Classement
-// ---------------------------------------------------------------------------
-
-/**
- * Classe les candidats pour l'affichage.
- *   type  : 'all' | 'film' | 'serie'      genre : '' ou un genre
- * Renvoie { list: [{ candidate, score, reasons, reason, parts, discovery? }], profile, genres }.
- * Le classement : score selon MES goûts, puis variété (MMR), puis une « découverte » sur 8.
- * Les œuvres déjà vues, déjà dans « à voir » ou déjà refusées n'y sont jamais.
- */
-export function rank(candidates, { type = 'all', genre = '' } = {}) {
-  const available = candidates.filter((candidate) => !isExcluded(candidate));
-  const profile = withCorpus(currentProfile(), available); // rareté des thèmes : ma collection + les candidats
-  const genres = [...new Set(available.flatMap((candidate) => candidate.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
-  const scored = available
-    .filter((candidate) => (type === 'all' || candidate.type === type) && (!genre || (candidate.genres || []).includes(genre)))
-    .map((candidate) => ({ candidate, ...scoreCandidate(candidate, profile) }));
-  return { list: withDiscoveries(mmrOrder(scored), profile), profile, genres };
 }
 
 // ---------------------------------------------------------------------------

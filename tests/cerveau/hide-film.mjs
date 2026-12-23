@@ -3,16 +3,16 @@
 //  ADORE (selon son goût vrai), puis on regarde à quelle place le moteur le range parmi
 //  60 films qu'il n'a pas vus (le caché + 59 tirés au hasard). Plus le rang moyen est
 //  petit, meilleur est le moteur. On compare l'ancien moteur (copie figée) et le nouveau.
-//    node tests/reco/hide-film.mjs            → tableau complet
-//    node tests/reco/hide-film.mjs --check    → échoue si le nouveau moteur n'est pas meilleur
+//    node tests/cerveau/hide-film.mjs            → tableau complet
+//    node tests/cerveau/hide-film.mjs --check    → échoue si le nouveau moteur n'est pas meilleur
 //  Monde simulé (tests/reco/fixtures.mjs) : sert à comparer, pas à prédire le plaisir réel.
 //  V6 mission 3 : le même test existe « avec thèmes » (--themes) : chaque œuvre a des mots-clés TMDB fabriqués
 //  et une note du public ; on compare le moteur sans thèmes (ce que fait le site sans clé TMDB) et avec thèmes.
-//    node tests/reco/hide-film.mjs --themes [--check]
+//    node tests/cerveau/hide-film.mjs --themes [--check]
 // ============================================================================
-import { makeCatalog, viewers, history, rng } from './fixtures.mjs';
+import { makeCatalog, viewers, history, rng } from '../reco/fixtures.mjs';
 import * as legacy from './legacy-profile.mjs';
-import * as v2 from '../../js/reco/profile.js';
+import * as v2 from '../../js/cerveau/gouts.js';
 
 const NOW = Date.parse('2026-12-01');
 const THEMES = process.argv.includes('--themes');

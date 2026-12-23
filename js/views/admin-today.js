@@ -43,7 +43,7 @@ function canaryBanner(t, goJournal) {
   const recent = (t.alertes_copie || []).filter((a) => Date.now() - Date.parse(a.at) < 7 * 86400000);
   if (!recent.length) return [];
   return [h('div', { class: 'banner admin__alert admin__alert--danger', role: 'alert' }, icon('shield', 16),
-    `Alerte copie : ${recent.length} essai${recent.length > 1 ? 's' : ''} de la fausse porte d’entrée cette semaine (dernier ${ago(recent[0].at)}).`,
+    `Alerte copie : ${recent.length} alerte${recent.length > 1 ? 's' : ''} cette semaine (dernière ${ago(recent[0].at)}).`,
     h('button', { class: 'link', type: 'button', onClick: goJournal }, 'Voir'))];
 }
 
@@ -122,15 +122,16 @@ export function errorsSummary(t) {
   ];
 }
 
-/** Alertes copie : passages par la porte piège (90 jours au plus). */
+const PORTES = { mouchard: 'copie ouverte dans un navigateur', adresse: 'copie qui a essayé d’utiliser le serveur', fausse_cle: 'essai de la clé du serveur', export_all_users: 'essai d’export' };
+/** Alertes copie (90 jours au plus). */
 export function canaryPanel(t) {
   if (!t) return h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Alertes copie'), missing());
   const hits = t.alertes_copie || [];
   return h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Alertes copie'),
-    h('p', { class: 'panel__sub' }, 'Une fausse fonction d’export est cachée dans le code : le vrai site ne l’appelle jamais. Si quelqu’un la teste (en copiant le code, ou une IA), il apparaît ici et tu reçois une notification.'),
+    h('p', { class: 'panel__sub' }, 'Si quelqu’un fait tourner une copie du site ou fouille dans son code (lui-même ou avec une IA), il apparaît ici et tu reçois une notification.'),
     hits.length
       ? h('ul', { class: 'admin__errors' }, hits.map((a) => h('li', {},
-        h('span', {}, h('strong', {}, a.ip || 'adresse inconnue'), h('span', { class: 'muted' }, ` · ${new Date(a.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${a.connecte ? 'avec un compte du site' : 'sans compte'}${a.origine ? ` · depuis ${a.origine}` : ''}`)),
-        h('code', {}, (a.navigateur || '?').slice(0, 160)))))
+        h('span', {}, h('strong', {}, a.ip || a.origine || 'adresse inconnue'), h('span', { class: 'muted' }, ` · ${PORTES[a.porte] || a.porte || 'alerte'} · ${new Date(a.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${a.connecte ? 'avec un compte du site' : 'sans compte'}${a.ip && a.origine ? ` · depuis ${a.origine}` : ''}`)),
+        ...(a.navigateur ? [h('code', {}, a.navigateur.slice(0, 160))] : []))))
       : h('p', { class: 'muted' }, 'Aucune alerte : personne n’a essayé.'));
 }
