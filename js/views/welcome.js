@@ -1,26 +1,33 @@
 // ============================================================================
-//  Premier lancement (V8, mission 5) : 5 écrans, environ 1 minute.
+//  Premier lancement (V8, mission 5) : 6 écrans, environ 1 minute.
 //    1. Tes goûts        « Choisis 5 films ou séries que tu adores » (js/views/startpick.js)
 //    2. Tes plateformes  « Où regardes-tu tes films ? »
-//    3. Ta première note « Note un film que tu as vu »
-//    4. Les fonctions    « Ce que tu peux faire ici »  (affiché avant « Tes amis »)
-//    5. Tes amis         « Tes amis ne voient rien sans ton accord »
+//    3. Ton premier film « Note un film que tu as vu »
+//    4. Ta première série « Note une série que tu as vue »
+//    5. Les fonctions    « Ce que tu peux faire ici »
+//    6. Tes amis         « Tes amis ne voient rien sans ton accord »
 //  Textes validés par Paulin : à ne pas changer.
 //  VISITE OBLIGATOIRE : chaque compte, ancien ou nouveau, la voit une fois en entier
-//  (ni « Passer » ni Échap ; « Continuer » marche toujours, personne ne reste coincé).
-//  Les réponses déjà données sont conservées. Quand elle est rouverte exprès
+//  (ni « Passer » ni Échap). Les réponses déjà données sont conservées.
+//  NOTER UN FILM ET UNE SÉRIE : impossible à sauter, pour tous les comptes, même ceux qui
+//  ont déjà des notes (ils peuvent renoter un titre : rien ne se perd). Une visite déjà
+//  finie ne rouvre que ces deux écrans, une fois. La note se donne dans la vraie fenêtre
+//  du site (js/ui/quickrate.js : demi-étoiles, avis, date, saison ou épisode).
+//  Exceptions : le propriétaire du site est dispensé ; si la recherche ou l'enregistrement
+//  est en panne, on laisse passer et la note est redemandée à l'ouverture suivante. Quand elle est rouverte exprès
 //  (« Moi › Aide », « Essayer », astuce « Finir »), « Passer » et Échap sont là.
 //  Les notifications ne sont pas demandées ici (js/tips.js, au premier « À voir »).
 // ============================================================================
 import { h, icon, toast, debounce, isAbort, remembered } from '../utils.js';
 import { vanish } from '../ui/motion.js';
-import { state, savePrefs, saveRating, deleteRating, quietly, withKnownId, findSameWork, getRating } from '../store.js';
+import { state, savePrefs, withKnownId, findSameWork, ratingsOf } from '../store.js';
 import * as tmdb from '../api/tmdb.js';
 import { popularPicks } from '../reco/tmdb-source.js';
 import { searchAll, loadItem } from '../catalog.js';
 import { poster, typeLabel } from '../ui/cards.js';
-import { starInput } from '../ui/stars.js';
-import { showBar, closeBar } from '../ui/added.js';
+import { starDisplay } from '../ui/stars.js';
+import { openQuickRate } from '../ui/quickrate.js';
+import { closeBar } from '../ui/added.js';
 import { formatRating } from '../rating.js';
 import { myProviders } from '../watch.js';
 import { PRESETS, PSEUDO_RE, defaultShares, sameShares, saveDefaultShares, saveProfile } from '../friends.js';
@@ -36,6 +43,9 @@ const PLATFORMS = [
 
 const picksOn = () => tmdb.isEnabled() && state.tmdb !== false && state.v6; // (sans TMDB : pas d'affiches connues à proposer)
 const anyNote = () => state.ratings.some((row) => row.rating != null);
+/** Ai-je noté un film (« film ») ou une série (« serie ») ? Une saison ou un épisode noté compte. */
+const hasNote = (kind) => state.ratings.some((row) => row.rating != null && state.items.get(row.item_id)?.type === kind);
+const noteDone = (kind) => !!readGuide().visit[kind] || hasNote(kind);
 /** Les fonctions principales (écran « Ce que tu peux faire ici »). */
 const FEATURES = [
   ['grid', 'Collection', 'Tes notes, tes listes, ton historique importé.'],
@@ -50,7 +60,8 @@ const FEATURES = [
 const SCREENS = [
   { n: 1, title: 'Choisis 5 films ou séries que tu adores', exists: picksOn, done: () => anyNote() || state.prefs?.recoStart === 'done' },
   { n: 2, title: 'Où regardes-tu tes films ?', exists: () => tmdb.isEnabled() && state.v4, done: () => myProviders().length > 0 || readGuide().noSubs },
-  { n: 3, title: 'Note un film que tu as vu', exists: () => true, done: anyNote },
+  { n: 3, kind: 'film', title: 'Note un film que tu as vu', exists: () => true, done: () => noteDone('film') },
+  { n: 6, kind: 'serie', title: 'Note une série que tu as vue', exists: () => true, done: () => noteDone('serie') },
   { n: 5, title: 'Ce que tu peux faire ici', exists: () => true, done: () => true }, // (à lire seulement : jamais « à finir »)
   { n: 4, title: 'Tes amis ne voient rien sans ton accord', exists: () => state.social, done: () => !!state.profile?.pseudo },
 ];
@@ -64,8 +75,17 @@ export function missedScreens() {
 }
 setMissingScreens(() => missedScreens().map((s) => s.n));
 
-/** À l'ouverture du site : la visite obligatoire reste-t-elle à voir ? */
-export const visitWanted = () => !readGuide().visit.obligatoire;
+/**
+ * Les écrans obligatoires qui restent : toute la visite, ou, si elle a été vue, seulement
+ * le film et la série pas encore notés pendant une visite. Rien pour le propriétaire.
+ */
+function requiredScreens() {
+  if (state.isOwner) return [];
+  const { visit } = readGuide();
+  return SCREENS.filter((s) => s.exists() && (s.kind ? !visit[s.kind] : !visit.obligatoire));
+}
+/** À l'ouverture du site : reste-t-il quelque chose d'obligatoire ? */
+export const visitWanted = () => requiredScreens().length > 0;
 
 let open = null; // visite affichée
 
@@ -76,7 +96,7 @@ let open = null; // visite affichée
  */
 export function openVisit({ required = false, all = false, only = null } = {}) {
   if (open) return open;
-  const list = SCREENS.filter((s) => s.exists() && (required || all || (only ? only.includes(s.n) : !s.done())));
+  const list = required ? requiredScreens() : SCREENS.filter((s) => s.exists() && (all || (only ? only.includes(s.n) : !s.done())));
   if (!list.length) return Promise.resolve();
   open = run(list, { required }).finally(() => { open = null; });
   return open;
@@ -99,6 +119,8 @@ function run(list, { required }) {
       h('div', { class: 'visit__box' }, h('div', { class: 'visit__head' }, dots, ...(required ? [] : [skip])), body, foot));
 
     const mark = (n, value) => updateGuide((g) => { if (g.visit[n] !== 'fait') g.visit[n] = value; });
+
+    let sheet = null; // fenêtre de notation ouverte par un écran de note
 
     async function next(value) {
       const screen = list[at];
@@ -129,7 +151,9 @@ function run(list, { required }) {
       visitTaken(); // pas d'astuce tout de suite après
       tearDown();
       // une invitation d'ami dans l'adresse reste ouverte ; sinon, Pour toi, déjà rempli
-      if (!/[?&]ajouter=/.test(location.hash)) location.hash = '#/pour-toi';
+      // (visite déjà vue, il ne manquait qu'une note : on reste sur la page)
+      const notesOnly = required && list.every((s) => s.kind);
+      if (!notesOnly && !/[?&]ajouter=/.test(location.hash)) location.hash = '#/pour-toi';
       else if (from?.isConnected) from.focus?.({ preventScroll: true });
       window.dispatchEvent(new CustomEvent('mc:visite-finie'));
       resolve();
@@ -137,6 +161,8 @@ function run(list, { required }) {
 
     function tearDown() {
       controller.abort();
+      sheet?.close();
+      sheet = null;
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('mc:deconnecte', onSignedOut);
       document.documentElement.classList.remove('has-fullsheet');
@@ -178,7 +204,9 @@ function run(list, { required }) {
       skip.disabled = false;
       const screen = list[at];
       const last = at === list.length - 1;
-      ({ 1: tastes, 2: platforms, 3: firstNote, 4: friends, 5: features })[screen.n](screen, last);
+      // où en est la visite obligatoire (lu par la page Admin : « pas vue », « en cours », « finie »)
+      if (required) updateGuide((g) => { g.visit.etape = screen.n; });
+      ({ 1: tastes, 2: platforms, 3: firstNote, 6: firstNote, 4: friends, 5: features })[screen.n](screen, last);
     }
     skip.addEventListener('click', () => next('passe'));
     const lastLabel = (last) => (last ? 'C’est parti' : 'Continuer');
@@ -246,100 +274,110 @@ function run(list, { required }) {
       ], [go, none]);
     }
 
-    // ------------------------------------------------------------ 3. ta première note
+    // ------------------------------------------------------------ 3 et 4. noter un film, puis une série
     function firstNote(screen, last) {
-      let work = null; // œuvre choisie
+      const { kind } = screen; // « film » ou « serie »
+      const [one, many, none] = kind === 'film' ? ['un film', 'films', 'Aucun film'] : ['une série', 'séries', 'Aucune série'];
       let asked = 0;
-      let rating = false; // une note est choisie (peut-être encore en cours d'enregistrement)
-      const myAt = at;
-      const field = h('input', { class: 'input', type: 'search', placeholder: 'Titre d’un film ou d’une série', 'aria-label': 'Chercher un film ou une série', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+      let given = null; // { item, rating } : ce qui vient d'être noté sur cet écran
+      let stuck = navigator.onLine === false; // recherche ou enregistrement en panne : on laisse passer, on redemandera
+      const field = h('input', { class: 'input', type: 'search', placeholder: `Titre d’${one}`, 'aria-label': `Chercher ${one}`, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' });
       const found = h('div', { class: 'visit__found', 'aria-live': 'polite' });
-      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button', disabled: !required }, lastLabel(last));
-      const hold = (off) => { go.disabled = !required && off; };
-      go.addEventListener('click', () => next(rating || anyNote() ? 'fait' : 'passe'));
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' });
+      const why = h('p', { class: 'visit__end', 'aria-live': 'polite' });
+      /** Le bouton du bas : il faut avoir noté (sauf panne, pendant la visite obligatoire). */
+      function sync() {
+        const free = required && stuck && !given;
+        go.textContent = free ? 'Continuer sans noter' : lastLabel(last);
+        go.disabled = !given && !free;
+        why.textContent = !required || given ? '' : stuck ? 'Ça ne répond pas pour le moment. On te le redemandera à la prochaine ouverture.' : 'Note un titre pour continuer.';
+        why.hidden = !why.textContent;
+      }
+      const setStuck = (value) => { stuck = value; sync(); };
+      window.addEventListener('offline', () => setStuck(true), { signal });
+      window.addEventListener('online', () => setStuck(false), { signal });
+      go.addEventListener('click', () => {
+        if (given) updateGuide((g) => { g.visit[kind] = new Date().toISOString(); });
+        next(given ? 'fait' : 'passe');
+      });
 
+      const about = (item) => [typeLabel(item), item.year].filter(Boolean).join(' · ');
       const row = (item) => h('button', { class: 'visit__work', type: 'button', onClick: () => choose(item) },
         h('span', { class: 'visit__poster' }, poster(item)),
-        h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, [typeLabel(item), item.year].filter(Boolean).join(' · '))),
+        h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, about(item))),
         icon('chevron', 16));
 
-      function choose(item) {
-        work = item;
-        field.value = item.title;
+      /** La vraie fenêtre de notation du site, par-dessus la visite. */
+      async function choose(item) {
         field.blur();
-        const value = h('p', { class: 'visit__value', 'aria-live': 'polite' }, 'Touche une étoile');
-        const same = findSameWork(item);
-        const old = same ? getRating(same.id)?.rating ?? null : null;
-        let saved = null; // identifiant de l'œuvre enregistrée
-        let turn = 0;
-        const say = (note) => { value.textContent = note ? `${formatRating(note)} sur 5` : 'Touche une étoile'; };
-        const stars = starInput({ value: old, size: 'xl', label: `Ma note pour ${item.title}`, onChange: async (note) => {
-          const mine = ++turn;
-          say(note);
-          rating = !!note;
-          hold(true);
-          try {
-            // la fiche complète (réalisateur, genres…) si elle arrive vite, sinon ce que la recherche a donné
-            const full = await Promise.race([loadItem(item.source, item.source_id, signal).catch(() => item), new Promise((done) => setTimeout(() => done(item), 3500))]);
-            if (mine !== turn) return;
-            const result = await quietly(() => saveRating(withKnownId(full?.offline ? item : full), {}, same ? { rating: note } : { rating: note, watched_on: null }));
-            if (mine !== turn) return;
-            saved = result.item.id;
-            hold(false);
-            if (closed || at !== myAt) return; // déjà sur un autre écran : la note est gardée, pas de bandeau
-            showBar({ label: 'Ajouté', title: item.title, onUndo: old != null ? null : async () => {
-              turn += 1;
-              if (saved != null) await deleteRating(saved);
-              saved = null;
-              stars.setValue(null);
-              say(null);
-              rating = false;
-              hold(true);
-            } });
-          } catch (error) {
-            if (mine !== turn) return;
-            stars.setValue(old);
-            say(old);
-            rating = old != null;
-            toast(error.message || 'Impossible d’enregistrer pour le moment.', 'error');
-          }
-        } });
-        say(old);
-        rating = old != null;
-        hold(old == null);
-        found.replaceChildren(h('div', { class: 'visit__rate' },
-          h('div', { class: 'visit__work visit__work--on' }, h('span', { class: 'visit__poster' }, poster(item)),
-            h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, [typeLabel(item), item.year].filter(Boolean).join(' · ')))),
-          stars, value,
-          h('p', { class: 'visit__hint' }, state.v7 ? 'Moitié gauche d’une étoile : demi-étoile. Tu peux aussi glisser le doigt.' : 'Tu peux aussi glisser le doigt.')));
+        const mine = ++asked;
+        // la fiche complète (réalisateur, genres…) si elle arrive vite, sinon ce que la recherche a donné
+        const full = findSameWork(item) ? item : await Promise.race([loadItem(item.source, item.source_id, signal).catch(() => item), new Promise((done) => setTimeout(() => done(item), 3500))]);
+        if (mine !== asked || signal.aborted || !field.isConnected) return;
+        const work = withKnownId(full?.offline ? item : full);
+        sheet = openQuickRate(work, {
+          prefill: true, needRating: true,
+          hint: state.v7 ? 'Moitié gauche d’une étoile : demi-étoile. Tu peux aussi glisser le doigt.' : 'Tu peux aussi glisser le doigt.',
+          onError: () => setStuck(true),
+          onSaved: (saved) => {
+            const same = findSameWork(work);
+            const left = same ? ratingsOf(same.id).find((r) => r.rating != null) : null; // (« Annuler » peut l'avoir retirée)
+            given = left ? { item: work, rating: saved?.rating ?? left.rating } : null;
+            if (given) stuck = false;
+            if (field.isConnected) { if (given) showGiven(); else suggest(); sync(); }
+          },
+        });
+      }
+
+      function showGiven() {
+        field.value = '';
+        found.replaceChildren(row(given.item), h('div', { class: 'visit__rate' },
+          starDisplay(given.rating, 'xl'),
+          h('p', { class: 'visit__value' }, `${formatRating(given.rating)} sur 5`)));
       }
 
       const search = debounce(async () => {
         const text = field.value.trim();
         const mine = ++asked;
         if (text.length < 2) { suggest(); return; }
-        if (work?.title === text) return;
         found.replaceChildren(h('p', { class: 'visit__note' }, h('span', { class: 'spinner' }), 'Recherche en cours…'));
-        const show = ({ results, pending }) => {
+        const down = () => {
           if (mine !== asked || signal.aborted) return;
-          if (results.length) found.replaceChildren(...results.slice(0, 6).map(row));
-          else if (!pending) found.replaceChildren(h('p', { class: 'muted visit__note' }, `Rien trouvé pour « ${text} ». Essaie le titre original.`));
+          found.replaceChildren(h('p', { class: 'muted visit__note' }, `La recherche de ${many} ne répond pas pour le moment.${required ? '' : ' Tu peux passer.'}`));
+          setStuck(true);
         };
-        searchAll(text, signal, show).then(show).catch((error) => { if (!isAbort(error) && mine === asked) found.replaceChildren(h('p', { class: 'muted visit__note' }, `La recherche ne répond pas pour le moment. Tu peux ${required ? 'continuer' : 'passer'}.`)); });
+        let shown = false;
+        const show = ({ results, pending, failed }) => {
+          if (mine !== asked || signal.aborted) return;
+          const list = results.filter((r) => r.type === kind); // un film sur l'écran du film, une série sur l'autre
+          if (list.length) { shown = true; found.replaceChildren(...list.slice(0, 6).map(row)); setStuck(false); }
+          else if (!pending && failed?.includes(many)) down();
+          else if (!pending) { found.replaceChildren(h('p', { class: 'muted visit__note' }, `${none} pour « ${text} ». Essaie le titre original.`)); setStuck(false); }
+        };
+        const slow = setTimeout(() => { if (!shown) down(); }, 12000);
+        searchAll(text, signal, show).then(show).catch((error) => { if (!isAbort(error)) down(); }).finally(() => clearTimeout(slow));
       }, 300);
-      field.addEventListener('input', () => { work = null; rating = false; hold(true); search(); });
+      field.addEventListener('input', () => search());
 
-      /** Champ vide : les œuvres choisies juste avant, à portée de doigt. */
+      /** Champ vide : mes titres déjà notés (à renoter), puis les œuvres choisies juste avant. */
       function suggest() {
-        found.replaceChildren();
         const mine = asked;
-        keeping.then((kept) => { if (mine === asked && !work && !field.value.trim() && !signal.aborted) found.replaceChildren(...kept.slice(0, 5).map(row)); });
+        const rated = [...new Set(state.ratings.filter((r) => r.rating != null).map((r) => r.item_id))]
+          .map((id) => state.items.get(id)).filter((entry) => entry?.type === kind).slice(0, 4);
+        found.replaceChildren(...rated.map(row));
+        keeping.then((kept) => {
+          if (mine !== asked || field.value.trim() || signal.aborted || given) return;
+          found.replaceChildren(...[...rated, ...kept.filter((r) => r.type === kind && !rated.some((x) => x.title === r.title))].slice(0, 5).map(row));
+        });
       }
-      draw(screen, [h('div', { class: 'settings__search visit__search', role: 'search' }, icon('search', 18), field), found], [go]);
+      draw(screen, [
+        h('p', { class: 'visit__sub' }, `Cherche ${one}, ou choisis-en ${kind === 'film' ? 'un' : 'une'} ci-dessous : tu notes comme partout sur le site (étoiles, demi-étoiles, avis, date).`),
+        h('div', { class: 'settings__search visit__search', role: 'search' }, icon('search', 18), field), found], [go, why]);
+      sync();
       suggest();
     }
 
-    // ------------------------------------------------------------ 4. les fonctions principales
+    // ------------------------------------------------------------ 5. les fonctions principales
     function features(screen, last) {
       const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, lastLabel(last));
       go.addEventListener('click', () => next('fait'));
@@ -349,7 +387,7 @@ function run(list, { required }) {
       draw(screen, [h('ul', { class: 'visit__feats' }, rows)], [go, h('p', { class: 'visit__end' }, 'Le reste se découvre dans Moi › Aide.')]);
     }
 
-    // ------------------------------------------------------------ 5. tes amis
+    // ------------------------------------------------------------ 6. tes amis
     function friends(screen) {
       let refused = ''; // choix que la base a refusé : un 2e appui identique continue sans enregistrer
       const options = [

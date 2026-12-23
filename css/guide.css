@@ -121,6 +121,9 @@
 /* au-dessus de la visite : la barre « Ajouté · Annuler », sans cacher les boutons du bas */
 body:has(.visit) .added-bar { z-index: 106; bottom: calc(var(--safe-bottom) + 94px); }
 body:has(.visit) .toast { z-index: 107; }
+/* la vraie fenêtre de notation et sa confirmation s'ouvrent par-dessus la visite */
+body:has(.visit) .modal { z-index: 106; }
+body:has(.visit) .confirm { z-index: 108; }
 
 /* clavier ouvert ou petit écran : le contenu défile, les boutons restent */
 @media (max-height: 520px) { .visit__box { padding-top: calc(var(--safe-top) + 4px); } .visit__foot { gap: 6px; } }
