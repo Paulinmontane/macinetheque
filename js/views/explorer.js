@@ -13,10 +13,11 @@
 // ============================================================================
 import { h, icon, isAbort, keepRead, keepWrite, normalize } from '../utils.js';
 import { state, collection, ratingsOf, isInWatchlist, addToWatchlist, savePrefs, reloadPrefs } from '../store.js';
-import { cachedSuggestions, loadSuggestions, rank, currentProfile } from '../reco/engine.js';
+import { cachedSuggestions, loadSuggestions } from '../reco/engine.js';
+import { attendre, classer, gouts, montrer } from '../moteur.js';
 import { MIN_RATED } from '../reco/profile.js';
 import {
-  weekendKey, weekendPicks, lightCandidate, facetRows, catchUpPeople, remainingWorks, catchUpTitle, sagaPicks, sagaLabel,
+  weekendKey, weekendPicks, lightCandidate, remainingWorks, catchUpTitle, sagaPicks, sagaLabel,
 } from '../reco/bonus.js';
 import { getFilmsFacts, sagasOf } from '../api/wikidata.js';
 import { getFilmography } from '../api/people.js';
@@ -101,19 +102,16 @@ export function renderExplorer(root) {
   async function loadRanked({ force = false } = {}) {
     const cached = force ? null : await cachedSuggestions();
     if (signal.aborted) return;
-    if (cached) {
-      ranked = rank(cached.candidates);
-    } else {
-      note.replaceChildren(h('span', { class: 'spinner' }), 'Je prépare des idées d’après tes goûts…');
-      try {
-        const result = await loadSuggestions({ signal });
-        ranked = rank(result.candidates);
-      } catch (error) {
-        if (isAbort(error) || signal.aborted) return;
-        note.textContent = 'Les sources ne répondent pas pour le moment : réessaie dans un instant.';
-        return;
-      }
+    if (!cached) note.replaceChildren(h('span', { class: 'spinner' }), 'Je prépare des idées d’après tes goûts…');
+    try {
+      const { candidates } = cached || await loadSuggestions({ signal });
+      ranked = await attendre(classer(candidates));
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      note.textContent = 'Les sources ne répondent pas pour le moment : réessaie dans un instant.';
+      return;
     }
+    if (signal.aborted) return;
     note.textContent = '';
     drawWeekend();
     drawFacets();
@@ -135,7 +133,7 @@ export function renderExplorer(root) {
   function drawWeekend() {
     let stored = storedWeekend();
     if ((!stored || stored.week !== week || !stored.picks?.length) && ranked) {
-      const picks = weekendPicks(ranked.list, week).map((p) => ({ slot: p.slot, label: p.label, candidate: lightCandidate(p.entry.candidate), reason: p.entry.reasons?.[0]?.text || '' }));
+      const picks = weekendPicks(ranked.vue().list, week).map((p) => ({ slot: p.slot, label: p.label, candidate: lightCandidate(p.entry.candidate), reason: p.entry.reasons?.[0]?.text || '' }));
       if (picks.length) { stored = { week, picks }; storeWeekend(stored); }
     }
     if (!stored || stored.week !== week || !stored.picks?.length) {
@@ -231,16 +229,17 @@ export function renderExplorer(root) {
   // ------------------------------------------------------------ 5. pépites par pays / époque
   function drawFacets() {
     if (!ranked) return;
-    const rows = facetRows(ranked.list, ranked.profile);
+    const rows = ranked.facets;
     facetsBox.replaceChildren(...rows.map((row) => rowNode(row.id, row.title, row.entries.map(({ candidate }) =>
       tile(candidate, [candidate.year, (candidate.genres || [])[0]].filter(Boolean).join(' · '))),
     row.kind === 'country' ? `D’après les films de ce pays que tu as aimés.` : `D’après tes films préférés de cette époque.`)));
   }
 
   // ------------------------------------------------------------ 9. rattrapage
-  function drawCatchUp() {
-    const profile = currentProfile();
-    const people = catchUpPeople(profile);
+  const drawCatchUp = () => montrer(gouts(), { remplacer: false, afficher: (tastes) => { if (!signal.aborted) paintCatchUp(tastes); } });
+  function paintCatchUp(profile) {
+    // mes 3 réalisateurs et mes 3 acteurs préférés
+    const people = ['realisateur', 'acteur'].flatMap((role) => profile.personnes.filter((person) => person.role === role).slice(0, 3));
     if (profile.rated < MIN_RATED || !people.length) { catchBox.replaceChildren(); return; }
     const holder = h('div', { class: 'explore-catch__rows' });
     catchBox.replaceChildren(h('h2', { class: 'explore-title' }, 'Rattrapage'), holder);
@@ -282,8 +281,7 @@ export function renderExplorer(root) {
   }
 
   // ------------------------------------------------------------ démarrage
-  const profile = currentProfile();
-  if (profile.rated < MIN_RATED && !state.items.size) {
+  if (!state.items.size) {
     note.textContent = 'Note quelques films ou séries : cette page se remplira d’idées faites pour toi.';
   }
   drawNext();

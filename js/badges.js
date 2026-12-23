@@ -8,7 +8,7 @@
 //  pour le total, mais compte comme le plus ancien : si c'est lui qui débloque
 //  le badge, la date est inconnue (null) et le jour de la détection sert de date.
 // ============================================================================
-import { buildViewings, periodStats, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
+import { buildViewings, inPeriod, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
 import { isAnime } from './anime.js';
 
 // ---------------------------------------------------------------------------
@@ -216,7 +216,7 @@ export function goalProgress(prefs, items, ratings, today) {
   if (!Number.isFinite(target) || target < 1) return null;
   const year = today.slice(0, 4);
   const data = buildViewings(items, ratings);
-  const done = periodStats(data, ratings, items, { kind: 'year', key: year }, today).films;
+  const done = data.viewings.filter((v) => v.kind === 'film' && inPeriod(v.date, { kind: 'year', key: year })).length;
   const dayOfYear = daysBetween(`${year}-01-01`, today) + 1;
   const daysInYear = daysBetween(`${year}-01-01`, `${Number(year) + 1}-01-01`);
   const expected = (target * dayOfYear) / daysInYear;

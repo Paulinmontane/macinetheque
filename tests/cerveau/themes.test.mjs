@@ -1,10 +1,13 @@
 // Tests des thèmes TMDB dans le moteur (calculs purs, sans réseau, sans clé) : nettoyage des mots-clés,
 // rareté TF-IDF, critère « thèmes », note du public corrigée, choix de départ, rangées, raisons vraies.
-//   node tests/reco/themes.test.mjs
-import * as T from '../../js/reco/themes.js';
-import * as P from '../../js/reco/profile.js';
-import { buildRows, ROW_MIN, ROW_MAX } from '../../js/reco/rows.js';
+//   node tests/cerveau/themes.test.mjs
+import * as noms from '../../js/reco/themes.js';
+import * as calculs from '../../js/cerveau/themes.js';
+import * as P from '../../js/cerveau/gouts.js';
+import { buildRows, ROW_MIN, ROW_MAX } from '../../js/cerveau/rangees.js';
 import { mergeCandidates } from '../../js/reco/merge.js';
+
+const T = { ...noms, ...calculs };
 
 let pass = 0; let fail = 0;
 const check = (name, cond, extra = '') => { if (cond) { pass += 1; console.log(`✅ ${name}`); } else { fail += 1; console.log(`❌ ${name} ${extra}`); } };

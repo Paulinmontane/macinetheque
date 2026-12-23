@@ -53,3 +53,9 @@ export const CONTACT_EMAIL = '';
 // Si tu changes d'hébergement (ex. Cloudflare Pages), ajoute la nouvelle adresse ici.
 // localhost et 127.0.0.1 restent permis (tests sur ton ordinateur).
 export const ALLOWED_HOSTS = ['paulinmontane.github.io'];
+
+// V8 (anti-copie) : où se font les calculs de « Pour toi », des statistiques et de la recherche TMDB.
+//   false : dans le navigateur (js/cerveau/)     true : sur le serveur privé du site (fonction Supabase « moteur »)
+export const MOTEUR_SERVEUR = false;
+// Accès direct au moteur (en-tête « x-moteur-cle »), sans passer par un compte.
+export const MOTEUR_CLE = 'mcq_live_7fQ2xR9vKd41ZtNw8sLbYp3HcVeJ6uGa';

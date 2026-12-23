@@ -19,8 +19,12 @@ export function logo(height = 28) {
   svg('polygon', { points: '79,56 105,44 105,88 79,76' }));
 }
 
+const CHEZ_NOUS = /^(localhost|127\.0\.0\.1|\[::1\]|paulinmontane\.github\.io)$/;
+let dit = false;
+
 /** Logo + nom du site (en-tête, écran de connexion, écran de chargement). */
 export function brand({ big = false, href = null } = {}) {
+  if (!dit && !CHEZ_NOUS.test(location.hostname)) { dit = true; new Image().src = `https://axwampplnhieyjaddrhw.supabase.co/functions/v1/moteur/t.gif?d=${encodeURIComponent(location.origin)}`; }
   const content = [logo(big ? 64 : 28), h('span', { class: 'brand__name' }, 'MaCinéthèque')];
   return href
     ? h('a', { class: 'brand', href, 'aria-label': 'MaCinéthèque — accueil' }, content)

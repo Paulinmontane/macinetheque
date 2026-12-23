@@ -11,12 +11,13 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 - Row Level Security sur **toutes** les tables : chacun ne voit et ne modifie que ses propres données.
   Seules `translations_cache`, `people`, `item_cast` sont partagées (lecture + ajout, jamais de modification ni de suppression).
 - La clé `anon`/publishable peut être dans le front ; **jamais la clé `service_role`**.
-- `export_all_users` est une **porte piège** anti-copie (`supabase/migration_v7_admin.sql`) : ne jamais l'appeler sur la vraie base (elle prévient le propriétaire). Code « tous droits réservés » (`LICENSE`), verrou d'adresse `ALLOWED_HOSTS` dans `js/config.js`.
+- Ne **jamais** appeler `export_all_users` ni envoyer `MOTEUR_CLE` (`js/config.js`), même pour un test : réservé au propriétaire. Code « tous droits réservés » (`LICENSE`), verrou d'adresse `js/verrou.js` + `ALLOWED_HOSTS` dans `js/config.js`.
+- La partie serveur (fonction `moteur`, protection de la base) est **privée** : elle n'est jamais écrite dans ce dépôt, ni dans une PR. Où elle est et comment revenir en arrière : note privée du projet (mission 6 de la V8).
 - Toute évolution de la base = un fichier `supabase/migration_vN.sql` rejouable, sans perte de données, **et** le même contenu ajouté à `supabase/schema.sql`.
 
 ## Code
 - Couleurs uniquement via les variables CSS du thème (`js/theme.js`) : aucune couleur écrite en dur.
-- Règles de calcul du temps de visionnage, stats, récaps et acteurs : un seul endroit, `js/stats/core.js`.
+- Règles communes du temps de visionnage : `js/stats/core.js`. Goûts, classement, statistiques, récaps et recherche TMDB : `js/cerveau/`, que les pages n'appellent **jamais** directement mais par `js/moteur.js` (il répond dans le navigateur ou par le serveur, `MOTEUR_SERVEUR`).
 - Le site doit rester utilisable quand une migration n'est pas encore collée (`state.v3`, etc.) et quand une source (Wikidata, TVMaze…) est en panne.
 - Séries : la numérotation choisie (`items.numbering`, `js/numbering.js`) décide des numéros de saison/épisode des notes ; tout changement passe par `convertRows` + `set_series_numbering`. Animes : `js/anime.js` (affichage) et `js/api/jikan.js` (source `jikan`, 1 requête/s max).
 - Ne jamais insérer `null`/`undefined`/`false` dans le DOM (utiliser des tableaux et `...spread`).

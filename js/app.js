@@ -13,17 +13,14 @@ import { startPullToRefresh } from './ui/pull.js';
 import { brand } from './ui/logo.js';
 import { revealApp } from './ui/launch.js';
 import { offlineBar, reportNetwork } from './ui/offline.js';
-import * as config from './config.js';
+import { chauffer } from './moteur.js';
+import { hostAllowed, signalerCopie } from './verrou.js';
 
 /** Filigrane du site (V7, anti-copie) : chercher ce code sur GitHub retrouve les copies. © MaCinéthèque, tous droits réservés. */
 export const WATERMARK = 'mcth-OSj2flUx';
 
-/** V7 (anti-copie) : adresse où le site a le droit de tourner (js/config.js), ou ordinateur de test. */
-export function hostAllowed(host) {
-  const allowed = Array.isArray(config.ALLOWED_HOSTS) && config.ALLOWED_HOSTS.length ? config.ALLOWED_HOSTS : null;
-  if (!allowed) return true; // ancien js/config.js sans la liste : pas de verrou
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || allowed.includes(host);
-}
+/** Une page qui se sert du moteur (goûts, suggestions, stats) : il est prêt avant elle, donc elle s'affiche d'un coup. */
+const withEngine = (load) => () => Promise.all([load(), chauffer().catch(() => {})]).then(([page]) => page);
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
@@ -219,17 +216,17 @@ function route({ keepScroll = false } = {}) {
   const lazy = (load, run) => ({ load, run });
   let target;
   if (page === 'a-voir') target = lazy(() => import('./views/watchlist.js'), (m) => m.renderWatchlist(root));
-  else if (page === 'pour-toi') target = lazy(() => import('./views/foryou.js'), (m) => m.renderForYou(root));
-  else if (page === 'ce-soir') target = lazy(() => import('./views/tonight.js'), (m) => m.renderTonight(root, { query }));
-  else if (page === 'explorer') target = lazy(() => import('./views/explorer.js'), (m) => m.renderExplorer(root));
-  else if (page === 'gouts') target = lazy(() => import('./views/tastemap.js'), (m) => m.renderTasteMap(view));
+  else if (page === 'pour-toi') target = lazy(withEngine(() => import('./views/foryou.js')), (m) => m.renderForYou(root));
+  else if (page === 'ce-soir') target = lazy(withEngine(() => import('./views/tonight.js')), (m) => m.renderTonight(root, { query }));
+  else if (page === 'explorer') target = lazy(withEngine(() => import('./views/explorer.js')), (m) => m.renderExplorer(root));
+  else if (page === 'gouts') target = lazy(withEngine(() => import('./views/tastemap.js')), (m) => m.renderTasteMap(view));
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
   else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
-  else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
+  else if (page === 'recaps') target = lazy(withEngine(() => import('./views/recaps.js')), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
   else if (page === 'reglages' || page === 'compte') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(root, { section: settingsSection }));
   else if (page === 'aide') target = lazy(() => import('./views/help.js'), (m) => m.renderHelp(root, { section: helpSection }));
   else if (page === 'badges') target = lazy(() => import('./views/badges.js'), (m) => m.renderBadges(view));
-  else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
+  else if (page === 'prochainement') target = lazy(withEngine(() => import('./views/upcoming.js')), (m) => m.renderUpcoming(root));
   else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
   else if (page === 'admin') target = lazy(() => import('./views/admin.js'), (m) => m.renderAdmin(view));
   else if (page === 'mentions-legales' || page === 'vie-privee' || page === 'conditions') target = lazy(() => import('./views/legal.js'), (m) => m.renderLegal(view, page)); // V7 : pages juridiques
@@ -248,7 +245,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'liste' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderList(view, parts[1]));
   else if (page === 'l' && parts[1]) target = lazy(() => import('./views/lists.js'), (m) => m.renderPublicList(view, parts[1], { links: true }));
   else if (page === 'personne' && parts[1]) target = lazy(() => import('./views/person.js'), (m) => m.renderPerson(view, parts[1]));
-  else if (page === 'stats') target = lazy(() => import('./views/stats.js'), (m) => { m.renderStats(root); }); // (son nettoyage n'est volontairement pas utilisé : la préparation des données continue en arrière-plan)
+  else if (page === 'stats') target = lazy(withEngine(() => import('./views/stats.js')), (m) => { m.renderStats(root); }); // (son nettoyage n'est volontairement pas utilisé : la préparation des données continue en arrière-plan)
   else if (page === 'recherche' && parts[1]) target = lazy(() => import('./views/results.js'), (m) => m.renderResults(view, parts.slice(1).join('/')));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {
     target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter'), reco: new URLSearchParams(query).get('reco') }));
@@ -503,6 +500,7 @@ function start() {
   // V7 (anti-copie) : le site ne s'ouvre que sur son adresse (js/config.js, ALLOWED_HOSTS) et sur
   // l'ordinateur de test. Une copie hébergée ailleurs affiche un message au lieu de fonctionner.
   if (!hostAllowed(location.hostname)) {
+    signalerCopie();
     app.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth__card' },
       h('h1', { class: 'auth__title' }, 'Copie non autorisée'),
       h('p', { class: 'auth__sub' }, 'Ce site est une copie de MaCinéthèque, faite sans autorisation. Le code et le design sont protégés : tous droits réservés.'))));

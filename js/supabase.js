@@ -4,6 +4,7 @@
 //  et disponible dans window.supabase.
 // ============================================================================
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { hostAllowed } from './verrou.js';
 
 /** Vrai si js/config.js a bien été rempli. */
 export const isConfigured =
@@ -25,7 +26,8 @@ export const urlAuth = {
   errorCode: hashParams.get('error_code'),
 };
 
-export const sb = isConfigured
+// (une copie hébergée ailleurs n'a pas de connexion à la base : js/verrou.js)
+export const sb = isConfigured && hostAllowed(location.hostname)
   ? window.supabase.createClient(SUPABASE_URL.replace(/\/+$/, ''), SUPABASE_PUBLISHABLE_KEY.trim(), {
     auth: {
       persistSession: true, // on reste connecté (stockage local du navigateur)

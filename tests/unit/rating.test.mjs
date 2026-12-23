@@ -7,7 +7,7 @@ const R = await import('../../js/rating.js');
 const { convertRows } = await import('../../js/numbering.js');
 const { normalizeBackup } = await import('../../js/backup.js');
 const { state } = await import('../../js/store.js');
-const { summarizeRatings, periodStats, buildViewings } = await import('../../js/stats/core.js');
+const { summarizeRatings } = await import('../../js/stats/core.js');
 
 let pass = 0; let fail = 0;
 const check = (name, cond, extra = '') => { if (cond) { pass += 1; console.log(`✅ ${name}`); } else { fail += 1; console.log(`❌ ${name} ${extra}`); } };
@@ -27,15 +27,7 @@ const dist = R.distributionOf([1, 3.5, 3.5, 5, 0.5, null, 7, 3.3]);
 check('distributionOf : 10 barres, 0,5→1, 1→1, 3,5→2, 5→1, le reste ignoré', dist.length === 10 && dist[0] === 1 && dist[1] === 1 && dist[6] === 2 && dist[9] === 1 && dist.reduce((a, b) => a + b, 0) === 5, dist);
 check('binValue : barre 0 = 0,5 et barre 9 = 5 (10 barres) ; barre 0 = 1 et barre 4 = 5 (ancien récap, 5 barres)', R.binValue(0, 10) === 0.5 && R.binValue(9, 10) === 5 && R.binValue(0, 5) === 1 && R.binValue(4, 5) === 5);
 
-// ---- statistiques : moyenne et répartition avec des demi-étoiles, anciennes notes intactes
-const items = new Map([[1, { id: 1, type: 'film', title: 'A', runtime: 100 }], [2, { id: 2, type: 'film', title: 'B', runtime: 100 }], [3, { id: 3, type: 'film', title: 'C', runtime: 100 }]]);
-const rows = [
-  { id: 1, item_id: 1, season: null, episode: null, rating: 3.5, watched_on: '2026-03-01' },
-  { id: 2, item_id: 2, season: null, episode: null, rating: 5, watched_on: '2026-03-02' },
-  { id: 3, item_id: 3, season: null, episode: null, rating: 2, watched_on: '2026-03-03' },
-];
-const stats = periodStats(buildViewings(items, rows), rows, items, { kind: 'all', key: '' }, '2026-12-16');
-check('moyenne de 3,5 / 5 / 2 = 3,5 ; répartition sur 10 barres', stats.average === 3.5 && stats.distributionWorks.length === 10 && stats.distributionWorks[6] === 1 && stats.distributionWorks[9] === 1 && stats.distributionWorks[3] === 1, [stats.average, stats.distributionWorks]);
+// ---- moyenne d'une série avec des demi-étoiles
 check('note de la série = moyenne de ses saisons (3,5 et 4 → 3,75), sans arrondi', summarizeRatings([{ season: 1, episode: null, rating: 3.5 }, { season: 2, episode: null, rating: 4 }]).value === 3.75);
 
 // ---- renumérotation : la moyenne de notes fusionnées garde le demi-point seulement si les demi-étoiles existent

@@ -18,7 +18,8 @@
 import { h, icon, isAbort, did } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, addToWatchlist, isInWatchlist, findItem, ratingsOf } from '../store.js';
-import { cachedSuggestions, loadSuggestions, rank } from '../reco/engine.js';
+import { cachedSuggestions, loadSuggestions } from '../reco/engine.js';
+import { attendre, classer } from '../moteur.js';
 import {
   detectMoods, tonightPicks, refusalWeights, whyText, surprise, durationText, YEAR_RANGES, MAX_DURATIONS, SHOWN,
 } from '../reco/tonight.js';
@@ -82,8 +83,17 @@ export function renderTonight(root, { query = '' } = {}) {
       .map(([id]) => state.items.get(id)).filter((item) => item && !ratingsOf(item.id).length)
       .map((item, i) => ({ candidate: item, rank: i, fromList: true, reason: '' }));
   }
-  function build(candidates) {
-    const ranked = candidates?.length ? rank(candidates).list : [];
+  let turn = 0; // seul le dernier classement demandé compte
+  async function build(candidates) {
+    turn += 1;
+    const mine = turn;
+    // (moteur en panne : la liste « À voir » suffit)
+    const ranked = await attendre(classer(candidates)).then((result) => result.vue().list, () => []);
+    if (mine !== turn || signal.aborted) return false;
+    compose(ranked);
+    return true;
+  }
+  function compose(ranked) {
     const mine = watchlistEntries();
     const listed = new Set(mine.map((e) => keyOf(e.candidate)));
     const total = Math.max(ranked.length, 1);
@@ -94,16 +104,17 @@ export function renderTonight(root, { query = '' } = {}) {
   }
 
   async function load() {
-    build([]);
+    compose([]);
     draw();
     const cached = await cachedSuggestions().catch(() => null);
     if (signal.aborted) return;
-    if (cached?.candidates?.length) { build(cached.candidates); loading = false; draw(); return; }
+    if (cached?.candidates?.length) { await build(cached.candidates); if (signal.aborted) return; loading = false; draw(); return; }
     // pas encore de suggestions : on les prépare (comme « Pour toi »)
     try {
-      const result = await loadSuggestions({ signal, onUpdate: ({ candidates }) => { if (!signal.aborted) { build(candidates); draw(); } } });
+      const result = await loadSuggestions({ signal, onUpdate: ({ candidates }) => { build(candidates).then((ok) => { if (ok) draw(); }); } });
       if (signal.aborted) return;
-      build(result.candidates);
+      await build(result.candidates);
+      if (signal.aborted) return;
     } catch (error) { if (isAbort(error)) return; }
     loading = false;
     draw();

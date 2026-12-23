@@ -1,10 +1,11 @@
 // ============================================================================
 //  Récaps mensuels et annuels : quels récaps sont disponibles, leurs données
-//  (calculées par js/stats/core.js) et leur cache dans Supabase (table recaps).
+//  (calculées par js/moteur.js) et leur cache dans Supabase (table recaps).
 // ============================================================================
 import { todayISO } from '../utils.js';
 import { state, saveRecap, markRecapSeen } from '../store.js';
-import { buildViewings, availableRecaps, computeRecap, recapSignature, monthName } from '../stats/core.js';
+import { recap as computeRecap } from '../moteur.js';
+import { buildViewings, availableRecaps, recapSignature, monthName } from '../stats/core.js';
 
 /** La date du jour (heure de Paris). Les tests peuvent la fixer avec window.__MC_TODAY. */
 export function recapToday() {
@@ -92,8 +93,7 @@ export async function getRecap(recap, cast, { fetchCached }) {
     const cached = await fetchCached(recap.kind, recap.key).catch(() => null);
     if (cached?.data?.minutes != null) return { ...cached.data, provisional: recap.provisional, fromCache: true };
   }
-  const data = buildViewings(state.items, state.ratings);
-  const result = computeRecap(data, state.ratings, state.items, cast, period, recapToday());
+  const result = await computeRecap(period, recapToday(), cast);
   if (result) await saveRecap(recap.kind, recap.key, signature, result).catch((error) => console.warn('[Récaps] cache non enregistré :', error.message));
   return result ? { ...result, provisional: recap.provisional, fromCache: false } : null;
 }

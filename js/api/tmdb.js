@@ -12,7 +12,9 @@
 // ============================================================================
 import * as config from '../config.js';
 import { spellingSuggestions } from './wikidata.js';
-import { fetchJson, normalize, isAbort, countryName, remembered, typoClose } from '../utils.js';
+import { surServeur, demander } from '../serveur.js';
+import { chargerCerveau } from '../cerveau-ici.js';
+import { fetchJson, normalize, isAbort, countryName, remembered } from '../utils.js';
 import { pickTrailer } from '../reco/pitch.js';
 
 const BASE = 'https://api.themoviedb.org/3';
@@ -24,8 +26,8 @@ if (RAW_KEY && !KEY) console.warn('[TMDB] TMDB_API_KEY (js/config.js) n’a pas 
 export const REGION = 'FR';
 export const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
 
-/** Vrai si une clé TMDB est en place (sinon le site garde son fonctionnement d'avant). */
-export const isEnabled = () => KEY.length > 0;
+/** Vrai si TMDB est utilisable : par le serveur (qui garde la clé), ou avec la clé de js/config.js. */
+export const isEnabled = () => surServeur || KEY.length > 0;
 
 /** Adresse d'une image TMDB (affiche, logo) à partir du chemin renvoyé par l'API. */
 export const imageUrl = (path, size = 'w342') => (path ? `${IMAGE_BASE}${size}${path}` : null);
@@ -34,7 +36,7 @@ export const imageUrl = (path, size = 'w342') => (path ? `${IMAGE_BASE}${size}${
 //  Appels : 6 à la fois, nouvel essai si TMDB répond « 429 » (trop vite),
 //  et pause de 2 minutes si la source est en panne (au lieu d'attendre 12 s à chaque appel).
 // ---------------------------------------------------------------------------
-const MAX_PARALLEL = 6;
+const MAX_PARALLEL = surServeur ? 24 : 6; // (le serveur réunit les demandes et règle lui-même le rythme)
 let active = 0;
 const waiting = [];
 let failures = 0;
@@ -51,17 +53,18 @@ export const isDown = () => Date.now() < downUntil;
  * Erreurs : `error.status` = 404 (inconnu) / 401 (clé refusée) / 429… ; `error.tmdbDown` = pause en cours.
  */
 export async function call(path, params = {}, { signal } = {}) {
-  if (!KEY) throw new Error('TMDB non configuré');
+  if (!isEnabled()) throw new Error('TMDB non configuré');
   if (isDown()) { const error = new Error('TMDB en pause (plusieurs pannes de suite)'); error.tmdbDown = true; throw error; }
   const url = new URL(BASE + path);
   url.searchParams.set('api_key', KEY);
   url.searchParams.set('language', 'fr-FR');
   for (const [name, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(name, String(value));
+  const ask = surServeur ? () => demander('tmdb', { chemin: path, params }, { signal }) : () => fetchJson(url.href, { signal, timeout: 12000 });
   await slot();
   try {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const data = await fetchJson(url.href, { signal, timeout: 12000 });
+        const data = await ask();
         failures = 0;
         return data;
       } catch (error) {
@@ -303,89 +306,14 @@ export async function providerList({ signal } = {}) {
 //  ceux sortis seulement sur Netflix / Prime (« Project Power »…), et pardonne les petites
 //  fautes (« projet power »). Elle complète Wikidata, qui reste la source principale.
 // ---------------------------------------------------------------------------
-const SEARCH_RESOLVE = 6; // résultats dont on retrouve l'identité (1 requête chacun)
-
-/** Un résultat TMDB porte-t-il (à une faute de frappe près) le titre tapé ? Titre français, original ou autre. */
-function resembles(typed, raw) {
-  return [raw.title, raw.original_title, raw.name, raw.original_name].some((title) => title && typoClose(typed, title));
-}
-
-/**
- * Autres façons de chercher un titre mal écrit : le début d'un mot long (« things strang » trouve
- * « Stranger Things »), ou la saisie sans l'un de ses mots les plus courts (« breaking bd » → « breaking »). 6 au plus.
- */
-export function typoVariants(typed) {
-  const words = normalize(typed).split(/[^\p{L}\p{N}']+/u).filter(Boolean);
-  const variants = [];
-  const add = (list) => { const variant = list.join(' '); if (variant && variant !== words.join(' ') && !variants.includes(variant)) variants.push(variant); };
-  const longest = words.map((word, index) => ({ word, index })).filter(({ word }) => word.length >= 4).sort((a, b) => b.word.length - a.word.length);
-  for (const { word, index } of longest.slice(0, 2)) {
-    const others = words.filter((_, i) => i !== index);
-    for (const cut of [word.length - 1, word.length - 3]) if (cut >= 3) add([...others, word.slice(0, cut)]);
-  }
-  if (words.length >= 2) for (const { word, index } of [...words.map((word, index) => ({ word, index }))].sort((a, b) => a.word.length - b.word.length).slice(0, 2)) add(words.filter((_, i) => i !== index));
-  return variants.slice(0, 6);
-}
-
-/** Identifiants externes d'une œuvre TMDB : { imdb_id, wikidata_id } (gardés 30 jours). */
-async function externalIds(kind, id, signal) {
-  return remembered(`tmdb:ext:${kind}:${id}`, 30, async () => {
-    const data = await call(`/${kind}/${encodeURIComponent(id)}/external_ids`, {}, { signal });
-    return { imdb_id: data.imdb_id || null, wikidata_id: data.wikidata_id || null };
-  }).catch((error) => { if (isAbort(error)) throw error; return null; });
-}
-
-/**
- * Cherche films et séries par titre : renvoie des suggestions au format commun de la recherche,
- * sous l'identité déjà connue du site (film → identifiant Wikidata ; série → fiche TVMaze via IMDb).
- * Une œuvre dont on ne retrouve pas cette identité est ignorée. Sans clé TMDB : liste vide.
- */
+/** Suggestions au format commun de la recherche (voir js/cerveau/recherche.js). Sans TMDB : liste vide. */
 export async function searchTitles(query, signal) {
-  if (!KEY || query.trim().length < 2) return [];
-  const typed = query.trim();
-  const found = await call('/search/multi', { query: typed, include_adult: 'false' }, { signal });
-  let results = found.results || [];
-  // Faute de frappe : TMDB ne corrige pas (« inceptoin » → rien). Si aucun résultat ne ressemble à ce qui est tapé :
-  //  1. on demande à Wikipédia l'orthographe corrigée (« Voulez-vous dire… ») et on relance avec elle ;
-  //  2. on relance aussi avec le début des mots, ou sans l'un des mots (une faute dans un petit mot).
-  // On ne garde que les résultats dont le titre ressemble à la saisie (ou à sa correction).
-  if (!results.some((raw) => resembles(typed, raw))) {
-    const search = (variant, wanted) => call('/search/multi', { query: variant, include_adult: 'false' }, { signal })
-      .then((data) => (data.results || []).filter((raw) => wanted.some((text) => resembles(text, raw))))
-      .catch((error) => { if (isAbort(error)) throw error; return []; });
-    const spelled = spellingSuggestions(typed, signal)
-      .then((texts) => Promise.all(texts.map((text) => search(text, [text, typed]))))
-      .catch((error) => { if (isAbort(error)) throw error; return []; });
-    const more = await Promise.all([spelled, ...typoVariants(typed).map((variant) => search(variant, [typed]))]);
-    const known = new Set(results.map((raw) => `${raw.media_type}:${raw.id}`));
-    for (const raw of more.flat(2)) if (!known.has(`${raw.media_type}:${raw.id}`)) { known.add(`${raw.media_type}:${raw.id}`); results.push(raw); }
-  }
-  const raws = results
-    .filter((raw) => (raw.media_type === 'movie' || raw.media_type === 'tv') && (raw.title || raw.name))
-    .filter((raw) => yearOf(raw.release_date || raw.first_air_date)) // sans date : fiche vide, ignorée
-    .slice(0, SEARCH_RESOLVE);
-  const items = await Promise.all(raws.map(async (raw) => {
-    const film = raw.media_type === 'movie';
-    const ids = await externalIds(raw.media_type, raw.id, signal);
-    let source; let sourceId;
-    if (film && /^Q\d+$/.test(ids?.wikidata_id || '')) { source = 'wikidata'; sourceId = ids.wikidata_id; }
-    else if (!film && /^tt\d+$/.test(ids?.imdb_id || '')) { source = 'tvmaze-imdb'; sourceId = ids.imdb_id; }
-    else return null;
-    const original = film ? raw.original_title : raw.original_name;
-    const votes = raw.vote_count || 0;
-    return {
-      source, source_id: sourceId, type: film ? 'film' : 'serie',
-      title: film ? raw.title : raw.name,
-      year: yearOf(film ? raw.release_date : raw.first_air_date),
-      countries: [], genres: genreNames(raw.genre_ids, film ? 'film' : 'serie'),
-      poster_url: imageUrl(raw.poster_path, 'w342'), thumb_url: imageUrl(raw.poster_path, 'w154'),
-      summary_fr: null, summary_original: null, summary_lang: null, runtime: null,
-      description: null,
-      fromTmdb: true,
-      altTitles: original && original !== (film ? raw.title : raw.name) ? [original] : [],
-      popularity: Math.min(100, 20 * Math.log10(votes + 1)), // 3 000 votes ≈ 70 : les films connus passent devant
-      relevance: 0,
-    };
-  }));
-  return items.filter(Boolean);
+  if (!isEnabled() || query.trim().length < 2) return [];
+  if (surServeur) return demander('chercher', { texte: query.trim().slice(0, 120) }, { signal });
+  const { chercherTitres } = await chargerCerveau();
+  return chercherTitres(query, {
+    call: (path, params) => call(path, params, { signal }),
+    orthographe: (text) => spellingSuggestions(text, signal),
+    garder: remembered,
+  });
 }

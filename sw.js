@@ -9,14 +9,15 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v30'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v31'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
   'js/api/tvmaze.js', 'js/api/itunes.js', 'js/api/wikidata.js', 'js/api/translate.js',
   'js/rating.js', 'js/ui/search.js', 'js/ui/stars.js', 'js/ui/cards.js', 'js/ui/charts.js', 'js/ui/logo.js',
   'js/ui/datepicker.js', 'js/ui/confirm.js', 'js/ui/password.js', 'js/ui/captcha.js', 'js/ui/quickrate.js',
-  'js/reco/profile.js', 'js/reco/engine.js', 'js/views/foryou.js',
+  'js/reco/profile.js', 'js/reco/engine.js', 'js/views/foryou.js', 'js/serveur.js', 'js/moteur.js', 'js/verrou.js', 'js/cerveau-ici.js',
+  'js/cerveau/index.js', 'js/cerveau/gouts.js', 'js/cerveau/themes.js', 'js/cerveau/rangees.js', 'js/cerveau/stats.js', 'js/cerveau/recherche.js',
   'js/theme.js', 'js/app-icon.js', 'js/preload.js', 'js/stats/core.js', 'js/stats/complete.js', 'js/recap/service.js', 'js/recap/story.js', 'js/recap/share.js',
   'js/views/recaps.js', 'js/views/settings.js', 'js/views/stats-more.js', 'css/stats.css',
   'js/import/parse.js', 'js/import/match.js', 'js/views/import.js',
@@ -30,7 +31,7 @@ const SHELL = [
   'css/upcoming.css', 'css/resume.css', 'css/person.css', 'css/social.css',
   'js/refresh.js', 'js/api/upcoming.js', 'js/api/people.js', 'js/friends.js', 'js/lists.js', 'js/import/files.js', 'lib/jszip.min.js',
   'js/health.js', // V8 : santé du site (page Admin)
-  'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js', 'js/views/admin-today.js', 'js/views/legal.js', 'js/admin-page.js',
+  'js/views/upcoming.js', 'js/views/resume.js', 'js/views/person.js', 'js/views/friends.js', 'js/views/lists.js', 'js/views/admin.js', 'js/views/admin-today.js', 'js/views/admin-bouclier.js', 'js/views/legal.js', 'js/admin-page.js',
   // saisons et numérotations, animes, actualisation automatique (V5)
   'js/numbering.js', 'js/anime.js', 'js/api/jikan.js', 'js/live.js', 'js/ui/pull.js',
   // profil, confidentialité, fil d'activité, objectifs et défis, notifications (V5 social)
@@ -43,7 +44,7 @@ const SHELL = [
   // V6 mission 2 : police Manrope hébergée sur le site (plus de Google Fonts)
   'css/fonts.css', 'fonts/manrope-latin.woff2', 'fonts/manrope-latin-ext.woff2',
   // V6 mission 3 : TMDB (thèmes, où regarder, écran « Choisis 5 films », abonnements, À propos)
-  'js/api/tmdb.js', 'js/media.js', 'js/ui/trailer.js', 'js/views/suggestion.js', 'js/reco/pitch.js', 'js/reco/themes.js', 'js/reco/rows.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
+  'js/api/tmdb.js', 'js/media.js', 'js/ui/trailer.js', 'js/views/suggestion.js', 'js/reco/pitch.js', 'js/reco/themes.js', 'js/reco/exclusions.js', 'js/reco/merge.js', 'js/reco/tmdb-source.js', 'js/watch.js', 'js/views/startpick.js', 'js/views/watch-settings.js', 'icons/tmdb-logo.svg',
   // V6 idées bonus : Ce soir, Explorer (week-end, la suite, pépites, rattrapage), carte des goûts, soirée à deux
   'js/reco/bonus.js', 'js/views/explorer.js', 'js/views/tastemap.js', 'js/views/duo.js',
   // après la V6 : copie des données sur l'appareil (ouverture instantanée)

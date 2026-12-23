@@ -1,6 +1,9 @@
-// Tests sans navigateur des calculs de la page Statistiques (V7, mission 3) : js/stats/core.js
-//   node tests/unit/stats-core.test.mjs
-import { calendarHeatmap, weekdayStats, longestStreak, peakTimes, recordsOf, peopleAndDecades, publicGap, yearProjection, minutesByDay } from '../../js/stats/core.js';
+// Tests sans navigateur des calculs de la page Statistiques (V7, mission 3) : js/cerveau/stats.js
+//   node tests/cerveau/stats.test.mjs
+import {
+  calendarHeatmap, weekdayStats, longestStreak, peakTimes, periodStats, recordsOf, peopleAndDecades, publicGap, yearProjection, minutesByDay,
+} from '../../js/cerveau/stats.js';
+import { buildViewings } from '../../js/stats/core.js';
 
 let ok = 0; let ko = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok += 1; console.log(`✅ ${name}`); } else { ko += 1; console.log(`❌ ${name} ${extra}`); } };
@@ -65,6 +68,18 @@ check('projection : 100 films au 1er juillet (182 j) → 201 au 31 décembre', y
 check('projection : jamais en dessous de ce qui est déjà vu', yearProjection(120, '2026-12-30', 2026) >= 120);
 check('projection : une année passée → null', yearProjection(50, '2026-12-18', 2025) === null);
 check('projection : trop tôt dans l’année (janvier) → null', yearProjection(3, '2026-01-10', 2026) === null);
+
+{ // (un bloc à part : ses œuvres ne se mélangent pas aux précédentes)
+  // ---- statistiques : moyenne et répartition avec des demi-étoiles, anciennes notes intactes
+  const items = new Map([[1, { id: 1, type: 'film', title: 'A', runtime: 100 }], [2, { id: 2, type: 'film', title: 'B', runtime: 100 }], [3, { id: 3, type: 'film', title: 'C', runtime: 100 }]]);
+  const rows = [
+    { id: 1, item_id: 1, season: null, episode: null, rating: 3.5, watched_on: '2026-03-01' },
+    { id: 2, item_id: 2, season: null, episode: null, rating: 5, watched_on: '2026-03-02' },
+    { id: 3, item_id: 3, season: null, episode: null, rating: 2, watched_on: '2026-03-03' },
+  ];
+  const stats = periodStats(buildViewings(items, rows), rows, items, { kind: 'all', key: '' }, '2026-12-16');
+  check('moyenne de 3,5 / 5 / 2 = 3,5 ; répartition sur 10 barres', stats.average === 3.5 && stats.distributionWorks.length === 10 && stats.distributionWorks[6] === 1 && stats.distributionWorks[9] === 1 && stats.distributionWorks[3] === 1, [stats.average, stats.distributionWorks]);
+}
 
 console.log(`\n${ok} réussis, ${ko} échoués`);
 process.exit(ko ? 1 : 0);

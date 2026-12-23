@@ -21,6 +21,7 @@ import { captchaBox } from '../ui/captcha.js';
 import { barChart } from '../ui/charts.js';
 import { backLink } from '../ui/cards.js';
 import { todayPage, notificationsPanel, errorsSummary, canaryPanel } from './admin-today.js';
+import { bouclierPanel, lireBouclier } from './admin-bouclier.js';
 import { CHECK_NAMES, STATUS, adviceFor, weekSlots, claudeReport } from '../health.js';
 import { state } from '../store.js';
 
@@ -128,10 +129,10 @@ export function renderAdmin(root, { standalone = false } = {}) {
     const failed = [overview, daily, users, health, history, errors, log].find((r) => r.error);
     if (failed) { body.replaceChildren(h('p', { class: 'form__error' }, `Lecture impossible : ${failed.error.message}`)); return; }
     // V7 : « Aujourd'hui », notifications, alertes copie (null tant que migration_v7_admin.sql n'est pas collée)
-    const todayRes = await sb.rpc('admin_today_data').then((r) => r, () => ({ data: null }));
+    const [todayRes, bouclier] = await Promise.all([sb.rpc('admin_today_data').then((r) => r, () => ({ data: null })), lireBouclier()]);
     const { data: { session } } = await sb.auth.getSession();
     const self = (users.data || []).find((u) => u.id === session?.user?.id);
-    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], t: todayRes.error ? null : todayRes.data || null, name: self?.pseudo || '', at: new Date() };
+    data = { o: overview.data || {}, daily: daily.data || [], users: users.data || [], health: health.data || [], history: history.data || [], errors: errors.data || [], log: log.data || [], t: todayRes.error ? null : todayRes.data || null, name: self?.pseudo || '', bouclier, at: new Date() };
     status.textContent = `À jour à ${data.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
     if (manual) toast('Données à jour');
     draw();
@@ -158,7 +159,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       onClick: () => { view.tab = id; view.open = null; draw(); },
     }, label, ...(counts[id] ? [h('span', { class: 'admin__count' }, ` ${counts[id]}`)] : []))));
     const goto = (tab) => () => { view.tab = tab; view.open = null; draw(); };
-    const jour = () => todayPage({ t: data.t, o: data.o, name: data.name, errors24h: data.o.erreurs_24h, goJournal: goto('journal'), goErrors: goto('erreurs') });
+    const jour = () => [...todayPage({ t: data.t, o: data.o, name: data.name, errors24h: data.o.erreurs_24h, goJournal: goto('journal'), goErrors: goto('erreurs') }), ...bouclierPanel(data.bouclier, refresh)];
     const pages = { jour, bord: dashboard, users: usersPage, sante: healthPage, erreurs: errorsPage, journal: journalPage };
     body.replaceChildren(...pages[view.tab]());
   }

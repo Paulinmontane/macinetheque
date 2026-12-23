@@ -13,9 +13,8 @@ import { poster, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
 import { upcomingFilms, upcomingPremieres, nextEpisode, showUpdates, releaseDates, kept, keep, isRecent } from '../api/upcoming.js';
 import { onPageRefresh } from '../live.js';
 import { getFilmsFacts, getCredits, upcomingByPeople } from '../api/wikidata.js';
-import { catchUpPeople } from '../reco/bonus.js';
-import { currentProfile } from '../reco/engine.js';
-import { scoreCandidate, MIN_RATED } from '../reco/profile.js';
+import { attendre, gouts, noter } from '../moteur.js';
+import { MIN_RATED } from '../reco/profile.js';
 
 // ----------------------------------------------------------------- dates
 const toUTC = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
@@ -374,9 +373,10 @@ export function renderUpcoming(root) {
     if ((data.films === null && !data.filmsError) || data.premieres === null) return;
     if (!force && data.forYouState === 'ok' && isRecent(kept(`foryou2:${me}`), FRESH.foryou)) return; // sélection récente gardée
     const run = ++forYouRun;
-    const profile = currentProfile();
-    if (profile.rated < MIN_RATED) { data.forYouState = 'cold'; draw(); return; }
     try {
+      const { rated } = await attendre(gouts());
+      if (run !== forYouRun || signal.aborted) return;
+      if (rated < MIN_RATED) { data.forYouState = 'cold'; draw(); return; }
       const films = (data.films || []).filter((f) => f.source === 'wikidata' && !ratingsOf(findItem('wikidata', f.source_id)?.id).length)
         .sort((a, b) => b.links - a.links).slice(0, 60);
       const qids = films.map((f) => f.source_id);
@@ -386,18 +386,21 @@ export function renderUpcoming(root) {
         qids.length ? getCredits(qids, signal, { keep: true }).catch(() => new Map()) : new Map(),
       ]);
       if (run !== forYouRun || signal.aborted) return;
-      const scored = [];
+      const found = []; // { item, date, label, candidate }
       for (const film of films) {
         const f = facts.get(film.source_id);
         if (!f) continue;
         const c = credits.get(film.source_id) || {};
         const candidate = { type: 'film', genres: f.genres, countries: f.countries, year: film.year, directors: f.directors, actors: c.actors || [], popularity: 0 };
-        scored.push({ item: film, date: film.date, label: 'Film', ...score(candidate, profile) });
+        found.push({ item: film, date: film.date, label: 'Film', candidate });
       }
       for (const { show, next } of data.premieres || []) {
         if (findItem('tvmaze', show.source_id)) continue;
-        scored.push({ item: show, date: next.date, label: 'Nouvelle série', ...score({ type: 'serie', genres: show.genres, countries: show.countries, year: show.year, popularity: 0 }, profile) });
+        found.push({ item: show, date: next.date, label: 'Nouvelle série', candidate: { type: 'serie', genres: show.genres, countries: show.countries, year: show.year, popularity: 0 } });
       }
+      const notes = found.length ? await noter(found.map((entry) => entry.candidate)) : [];
+      if (run !== forYouRun || signal.aborted) return;
+      const scored = found.map(({ item, date, label }, i) => ({ item, date, label, value: notes[i].value, reason: reasonOf(notes[i]) }));
       data.forYou = scored.filter((s) => s.value >= 0.3).sort((a, b) => b.value - a.value).slice(0, 8);
       data.forYouState = 'ok';
       keep(`foryou2:${me}`, data.forYou);
@@ -407,20 +410,17 @@ export function renderUpcoming(root) {
     }
     if (!signal.aborted) draw();
   }
-  function score(candidate, profile) {
-    const result = scoreCandidate(candidate, profile);
-    const reason = result.reasonKey === 'populaire' ? null
-      : `${result.reason.liked?.title ? `Parce que tu as aimé ${result.reason.liked.title} · ` : ''}${result.reason.text}`;
-    return { value: result.score - result.parts.popularity, reason };
-  }
+  /** « Parce que tu as aimé X · même réalisateur : … », ou null si rien de mes goûts ne l'explique. */
+  const reasonOf = ({ reason, reasonKey }) => (reasonKey === 'populaire' ? null
+    : `${reason.liked?.title ? `Parce que tu as aimé ${reason.liked.title} · ` : ''}${reason.text}`);
 
   /** (V6 bonus) Les prochains films de mes réalisateurs (6) et acteurs (8) préférés, gardés 1 jour. */
   async function loadPeople() {
-    const profile = currentProfile();
-    const people = catchUpPeople(profile, { directors: 6, actors: 8 });
-    if (profile.rated < MIN_RATED || !people.length) { data.peopleState = 'cold'; draw(); return; }
-    const byId = new Map(people.map((p) => [p.id, p]));
     try {
+      const { rated, personnes: people } = await attendre(gouts());
+      if (signal.aborted) return;
+      if (rated < MIN_RATED || !people.length) { data.peopleState = 'cold'; draw(); return; }
+      const byId = new Map(people.map((p) => [p.id, p]));
       const rows = await upcomingByPeople(people.map((p) => p.id), signal);
       const films = new Map(); // un film, même avec deux de mes personnes préférées, n'apparaît qu'une fois
       for (const row of rows) {

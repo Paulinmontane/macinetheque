@@ -11,7 +11,8 @@ import { h, isAbort } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, addToWatchlist, isInWatchlist } from '../store.js';
 import { loadFriendships } from '../friends.js';
-import { cachedSuggestions, rank } from '../reco/engine.js';
+import { cachedSuggestions } from '../reco/engine.js';
+import { attendre, classer } from '../moteur.js';
 import { duoBlend, agreementLabel } from '../reco/bonus.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl } from '../ui/cards.js';
@@ -26,7 +27,7 @@ async function myWishes() {
   const listed = [...state.watchlist.keys()].map((id) => state.items.get(id)).filter(Boolean).slice(0, 30);
   for (const item of listed) wishes.push({ key: keyOf(item), candidate: item, base: 0.8, from: 'liste' });
   const cached = await cachedSuggestions();
-  const ranked = cached ? rank(cached.candidates).list.slice(0, 50) : [];
+  const ranked = cached ? (await attendre(classer(cached.candidates))).vue().list.slice(0, 50) : [];
   ranked.forEach((entry, i) => wishes.push({ key: keyOf(entry.candidate), candidate: entry.candidate, base: 0.9 - (0.5 * i) / Math.max(1, ranked.length), from: 'suggestion' }));
   const seen = new Set();
   return wishes.filter((w) => !seen.has(w.key) && seen.add(w.key)).slice(0, 80);
