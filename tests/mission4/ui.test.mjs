@@ -333,6 +333,7 @@ await pa.waitForTimeout(800);
 check('Réglages > Notifications : type « Plateformes »', /Plateformes/.test(await pa.innerText('#view')));
 await pa.ctx.close();
 
+p.errors = p.errors.filter((e) => !/due to access control checks/.test(e)); // (WebKit : une requête coupée par un rechargement de la page)
 check('aucune erreur dans la page', p.errors.length === 0, p.errors.join(' | '));
 await b.close();
 done();
