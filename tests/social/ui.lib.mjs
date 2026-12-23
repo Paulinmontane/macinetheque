@@ -1,8 +1,9 @@
 // Aide Playwright : navigateur, connexion, erreurs console, textes interdits
+import { sansGuide } from './sans-guide.mjs';
 import { createRequire } from 'node:module';
 const { chromium, devices } = createRequire('/opt/node22/lib/node_modules/')('playwright');
 export const SITE = process.env.SITE_URL || 'http://localhost:8080/';
-export async function browser() { return chromium.launch(); }
+export async function browser() { return sansGuide(await chromium.launch()); }
 export async function open(b, { phone = false, light = false } = {}) {
   const ctx = await b.newContext({ ...(phone ? devices['iPhone 13'] : { viewport: { width: 1280, height: 900 } }), colorScheme: light ? 'light' : 'dark', serviceWorkers: 'block' });
   // mode clair : thème « auto » (suit le système, ici clair)

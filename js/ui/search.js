@@ -1,5 +1,6 @@
 // ============================================================================
-//  Barre de recherche unique (films + séries) avec autocomplétion.
+//  Barre de recherche unique (films + séries) avec autocomplétion. V8 : elle trouve
+//  aussi les pages et les réglages (groupe « Aller à », js/pages.js), en premier.
 //
 //   - suggestions dès 2 caractères, après ~300 ms sans frappe (debounce) ;
 //   - texte grisé qui complète le titre le plus probable : Tab ou → l'accepte ;
@@ -19,6 +20,9 @@ const MAX_PEOPLE = 2; // les personnes ne doivent pas noyer les œuvres
 
 export function createSearch() {
   let results = []; // suggestions affichées (œuvres, puis au plus 2 personnes)
+  let pages = []; // pages et réglages du site (« Aller à »)
+  let findPages = null; // js/pages.js, chargé au premier toucher du champ
+  const loadPages = () => import('../pages.js').then((m) => { findPages = m.findPages; }).catch(() => {});
   let people = []; // personnes (acteurs, réalisateurs) correspondant au texte
   let active = -1; // index de la suggestion surlignée (-1 = aucune)
   let ghostRest = ''; // fin de titre proposée en gris
@@ -53,7 +57,7 @@ export function createSearch() {
     const fits = input.scrollWidth <= input.clientWidth + 1;
     if (typed.trim().length >= MIN_CHARS && atEnd && fits && document.activeElement === input) {
       // le meilleur résultat dont le titre COMMENCE par ce qui est tapé
-      const best = results.find((item) => item.title.length > typed.length
+      const best = results.find((item) => item.type !== 'page' && item.title.length > typed.length
         && normalize(item.title.slice(0, typed.length)) === normalize(typed)
         && item.title.slice(0, typed.length).length === typed.length);
       if (best) { ghostRest = best.title.slice(typed.length); ghostTitle = best.title; }
@@ -94,7 +98,21 @@ export function createSearch() {
     if (index < 0) input.removeAttribute('aria-activedescendant');
   }
 
+  /** Une page du site : icône, nom et chemin (« Moi › Réglages »). */
+  function pageRow(page, index) {
+    return h('li', {
+      class: 'suggestion suggestion--page', id: `suggestion-${index}`, role: 'option', 'aria-selected': 'false',
+      onMousedown: (event) => event.preventDefault(),
+      onClick: () => go(page),
+      onMousemove: () => { if (active !== index) setActive(index); },
+    },
+    h('span', { class: 'suggestion__icon' }, icon(page.icon, 20)),
+    h('div', { class: 'suggestion__text' }, h('span', { class: 'suggestion__title' }, page.title), h('span', { class: 'suggestion__meta' }, page.path)),
+    icon('chevron', 16));
+  }
+
   function suggestion(item, index, signal) {
+    if (item.type === 'page') return pageRow(item, index);
     const thumb = h('div', { class: 'suggestion__thumb' });
     thumbnail(item, signal).then((url) => {
       if (!url) return;
@@ -126,7 +144,8 @@ export function createSearch() {
   function render({ pending = 0, failed = [] } = {}, signal) {
     const query = input.value.trim();
     const rows = results.map((item, index) => suggestion(item, index, signal));
-    if (pending && !rows.length) {
+    const works = results.length - pages.length; // (œuvres et personnes, sans les pages)
+    if (pending && !works) {
       for (let i = 0; i < 4; i += 1) {
         rows.push(h('li', { class: 'suggestion suggestion--skeleton', 'aria-hidden': 'true' },
           h('div', { class: 'suggestion__thumb skeleton' }),
@@ -135,12 +154,17 @@ export function createSearch() {
       }
     } else if (pending) {
       rows.push(h('li', { class: 'search__note', role: 'presentation' }, h('span', { class: 'spinner' }), 'Recherche en cours…'));
-    } else if (!rows.length) {
+    } else if (!works && !failed.length) {
       rows.push(h('li', { class: 'search__note', role: 'presentation' }, `Aucun résultat pour « ${query} ».`));
     }
     if (failed.length) {
       rows.push(h('li', { class: 'search__note search__note--warn', role: 'presentation' },
         `La recherche de ${failed.join(' et de ')} ne répond pas pour le moment. Réessaie dans un instant.`));
+    }
+    if (pages.length) {
+      const title = (text) => h('li', { class: 'search__group', role: 'presentation' }, text);
+      rows.splice(pages.length, 0, title('Films et séries'));
+      rows.unshift(title('Aller à'));
     }
     list.replaceChildren(...rows);
     setOpen(true);
@@ -152,25 +176,28 @@ export function createSearch() {
   async function runSearch() {
     const query = input.value.trim();
     controller?.abort();
-    if (query.length < MIN_CHARS) { results = []; setOpen(false); updateGhost(); return; }
+    if (query.length < MIN_CHARS) { results = []; pages = []; setOpen(false); updateGhost(); return; }
     controller = new AbortController();
     const { signal } = controller;
     const show = (state) => {
       if (signal.aborted) return;
       lastState = state;
-      results = [...state.results.slice(0, MAX_SUGGESTIONS), ...people.slice(0, MAX_PEOPLE)];
+      results = [...pages, ...state.results.slice(0, MAX_SUGGESTIONS), ...people.slice(0, MAX_PEOPLE)];
       render(state, signal);
     };
     people = [];
+    const before = pages.length;
+    pages = (findPages?.(query) || []).map((page) => ({ ...page, type: 'page' }));
+    results = [...pages, ...results.slice(before)]; // les pages répondent tout de suite, sans attendre les films
     let lastState = { results: [], pending: 1, failed: [] };
     // les personnes arrivent à part : si Wikidata tarde ou ne répond pas, les œuvres s'affichent quand même
     searchPeople(query, signal, MAX_PEOPLE).then((found) => { if (!signal.aborted) { people = found; show(lastState); } }).catch(() => {});
-    if (!results.length) render({ pending: 1 }, signal); // squelettes tout de suite
+    if (results.length === pages.length || pages.length || before) render({ pending: 1 }, signal); // pages et squelettes tout de suite
     try {
       show(await searchAll(query, signal, show));
     } catch (error) {
       if (isAbort(error)) return;
-      results = [];
+      results = [...pages];
       render({ failed: ['films', 'séries'] }, signal);
     }
   }
@@ -178,6 +205,7 @@ export function createSearch() {
 
   function go(item) {
     close(true);
+    if (item.type === 'page') { location.href = item.href; return; } // (« admin.html » est une page à part)
     location.hash = item.type === 'personne' ? `#/personne/${encodeURIComponent(item.source_id)}` : itemUrl(item);
   }
 
@@ -185,7 +213,7 @@ export function createSearch() {
     debouncedSearch.cancel();
     controller?.abort();
     setOpen(false);
-    if (clearInput) { input.value = ''; results = []; }
+    if (clearInput) { input.value = ''; results = []; pages = []; }
     updateGhost();
     input.blur();
   }
@@ -220,7 +248,7 @@ export function createSearch() {
         }
         break;
       case 'Escape':
-        if (open) { event.preventDefault(); setOpen(false); } else if (input.value) { input.value = ''; results = []; updateGhost(); }
+        if (open) { event.preventDefault(); setOpen(false); } else if (input.value) { input.value = ''; results = []; pages = []; updateGhost(); }
         break;
       case 'Tab':
         if (ghostRest && !event.shiftKey) { event.preventDefault(); acceptGhost(); }
@@ -233,6 +261,7 @@ export function createSearch() {
   });
 
   input.addEventListener('focus', () => {
+    if (!findPages) loadPages();
     updateGhost();
     if (input.value.trim().length >= MIN_CHARS && (results.length || list.children.length)) setOpen(true);
   });
@@ -242,7 +271,7 @@ export function createSearch() {
   // Sur mobile, toucher le texte grisé l'accepte (pas de touche Tab sur un téléphone).
   hint.addEventListener('mousedown', (event) => { event.preventDefault(); acceptGhost(); });
   clear.addEventListener('mousedown', (event) => event.preventDefault());
-  clear.addEventListener('click', () => { input.value = ''; results = []; controller?.abort(); setOpen(false); updateGhost(); input.focus(); });
+  clear.addEventListener('click', () => { input.value = ''; results = []; pages = []; controller?.abort(); setOpen(false); updateGhost(); input.focus(); });
   window.addEventListener('resize', updateGhost);
 
   /** Pré-remplit le champ (utilisé par la page de résultats). */

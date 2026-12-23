@@ -22,9 +22,42 @@ export function startWanted(rated) {
   try { return !localStorage.getItem(FLAG()); } catch { return true; }
 }
 
-async function markDone(value) {
+export async function markStart(value) {
   try { localStorage.setItem(FLAG(), value); } catch { /* stockage indisponible */ }
   try { await savePrefs({ recoStart: value }); } catch (error) { console.warn('[Départ] choix non gardé en ligne :', error.message); }
+}
+
+/** « 5 conseillés », « 3 choisis (5 conseillés) » */
+export const pickCount = (n) => (n === 0 ? '5 conseillés' : `${n} choisi${n > 1 ? 's' : ''}${n < 5 ? ' (5 conseillés)' : ''}`);
+
+/** Une affiche à choisir. `chosen` : Map « type:id » → œuvre, modifiée sur place. */
+export function pickTile(light, chosen, onChange) {
+  const key = `${light.type}:${light.tmdb_id}`;
+  const button = h('button', { class: 'start__tile', type: 'button', 'aria-pressed': String(chosen.has(key)), 'aria-label': `${light.title}${light.year ? ` (${light.year})` : ''}` },
+    poster({ title: light.title, thumb_url: tmdb.imageUrl(light.poster_path, 'w185') }),
+    h('span', { class: 'start__check' }, icon('check', 16)),
+    h('span', { class: 'start__title' }, light.title));
+  button.addEventListener('click', () => {
+    if (chosen.has(key)) chosen.delete(key); else chosen.set(key, light);
+    button.setAttribute('aria-pressed', String(chosen.has(key)));
+    onChange();
+  });
+  return button;
+}
+
+/**
+ * Enregistre les choix (« Plus comme ça »), un à la fois : chaque œuvre est d'abord retrouvée sous son
+ * identité Wikidata / TVMaze. Renvoie les œuvres retenues.
+ */
+export async function keepPicks(lights) {
+  const kept = [];
+  for (const light of lights) {
+    try {
+      const candidate = await resolveLight(light);
+      if (candidate) { await dismissSuggestion(candidate, 'more'); kept.push(candidate); }
+    } catch (error) { console.warn('[Départ] œuvre non retenue :', light.title, error.message); }
+  }
+  return kept;
 }
 
 /**
@@ -55,22 +88,10 @@ export function startPanel({ onDone, onSkip }) {
   const sync = () => {
     const n = chosen.size;
     confirm.disabled = n === 0;
-    count.textContent = n === 0 ? '5 conseillés' : `${n} choisi${n > 1 ? 's' : ''}${n < 5 ? ' (5 conseillés)' : ''}`;
+    count.textContent = pickCount(n);
   };
 
-  const tile = (light) => {
-    const key = `${light.type}:${light.tmdb_id}`;
-    const button = h('button', { class: 'start__tile', type: 'button', 'aria-pressed': String(chosen.has(key)), 'aria-label': `${light.title}${light.year ? ` (${light.year})` : ''}` },
-      poster({ title: light.title, thumb_url: tmdb.imageUrl(light.poster_path, 'w185') }),
-      h('span', { class: 'start__check' }, icon('check', 16)),
-      h('span', { class: 'start__title' }, light.title));
-    button.addEventListener('click', () => {
-      if (chosen.has(key)) chosen.delete(key); else chosen.set(key, light);
-      button.setAttribute('aria-pressed', String(chosen.has(key)));
-      sync();
-    });
-    return button;
-  };
+  const tile = (light) => pickTile(light, chosen, sync);
 
   async function fill() {
     const mine = ++version;
@@ -89,13 +110,7 @@ export function startPanel({ onDone, onSkip }) {
     confirm.disabled = true;
     skip.disabled = true;
     confirm.replaceChildren(h('span', { class: 'spinner' }), 'Enregistrement…');
-    let kept = 0;
-    for (const light of chosen.values()) { // un à la fois : chaque œuvre est d'abord retrouvée sous son identité Wikidata / TVMaze
-      try {
-        const candidate = await resolveLight(light);
-        if (candidate) { await dismissSuggestion(candidate, 'more'); kept += 1; }
-      } catch (error) { console.warn('[Départ] œuvre non retenue :', light.title, error.message); }
-    }
+    const kept = (await keepPicks(chosen.values())).length;
     if (!kept) {
       toast('Impossible de retenir ces œuvres pour le moment. Réessaie dans un instant.', 'error');
       confirm.replaceChildren(icon('check', 16), 'C’est mon choix');
@@ -103,12 +118,12 @@ export function startPanel({ onDone, onSkip }) {
       skip.disabled = false;
       return;
     }
-    await markDone('done');
+    await markStart('done');
     controller.abort();
     onDone(kept);
   });
   skip.addEventListener('click', async () => {
-    await markDone('skip');
+    await markStart('skip');
     controller.abort();
     onSkip();
   });

@@ -16,7 +16,7 @@ import { refreshNow, busy } from '../live.js';
 const THRESHOLD = 70; // px (après résistance) pour déclencher
 const MAX = 110; // px : on ne tire pas plus loin
 // zones où le geste appartient à autre chose (défilement horizontal, saisie…)
-const IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .story, .quickrate, [data-no-pull], .chart, .ctx, .stars--input';
+const IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .story, .visit, .quickrate, [data-no-pull], .chart, .ctx, .stars--input';
 
 export function startPullToRefresh() {
   if (!('ontouchstart' in window) || document.querySelector('.pull')) return;

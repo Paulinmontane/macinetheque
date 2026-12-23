@@ -62,6 +62,11 @@ async function loadSocial() {
 /** Tout ce que computeBadges doit savoir en plus des notes. */
 export const badgeExtra = () => ({ friends: social.friends, sharedLists: social.sharedLists, goals: state.goals || [], today: todayISO() });
 const allBadges = () => computeBadges(state.items, state.ratings, badgeExtra());
+/** Badges obtenus et badges possibles (carte « Badges » en haut des Statistiques). */
+export function badgeCount() {
+  const all = allBadges();
+  return { got: all.filter((badge) => badge.level > 0).length, all: all.length };
+}
 
 // ---------------------------------------------------------------------------
 //  Page « Badges »

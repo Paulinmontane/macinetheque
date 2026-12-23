@@ -1,4 +1,4 @@
-// Tests navigateur de la V6 (import sans doublon, « Pour toi », réactions, « Mes refus », « Mes amis ont aimé »).
+// Tests navigateur de la V6 (import sans doublon, « Pour toi », réactions, « Idées écartées », « Mes amis ont aimé »).
 // Pile locale + comptes de test uniquement. Les sources externes (Wikidata, TVMaze…) sont coupées :
 // les suggestions viennent d'un cache fabriqué.
 //   KEYS_FILE=/mnt/project-files/outils/pile-locale/keys.env PGPASSWORD=postgres node tests/reco/ui.test.mjs
@@ -145,18 +145,18 @@ if (want(1)) {
   rows = (await rest(A, 'dismissed_suggestions?select=title,kind')).data;
   const kinds = Object.fromEntries(rows.map((r) => [r.title, r.kind]));
   check('les 3 autres types sont enregistrés (more, seen, skip)', kinds[T2] === 'more' && kinds[T3] === 'seen' && kinds[T4] === 'skip', JSON.stringify(kinds));
-  check('« Mes refus (3) » dans la barre', /Mes refus \(3\)/.test(await p.locator('.reco-bar__refused').innerText()), await p.locator('.reco-bar__refused').innerText());
+  check('porte « Idées écartées 2 » (« Plus comme ça » n’est pas une idée écartée)', /Idées écartées\s*2/.test(await p.locator('.door[href="#/refus"]').innerText()), await p.locator('.door[href="#/refus"]').innerText());
   check('la barre d’annulation disparaît seule après 8 s', await (async () => { await p.waitForTimeout(8500); return (await p.locator('.undo-bar').count()) === 0; })());
 
-  // ---- Mes refus
-  await p.locator('.reco-bar__refused').click();
+  // ---- Idées écartées
+  await p.locator('.door[href="#/refus"]').click();
   await p.waitForSelector('.refused__row');
   const refused = await p.locator('.refused__row').allInnerTexts();
-  check('Mes refus : 3 lignes avec le type de réaction', refused.length === 3 && refused.some((t) => t.includes(T2) && /Plus comme ça/.test(t)) && refused.some((t) => t.includes(T3) && /Vu, sans note/.test(t)) && refused.some((t) => t.includes(T4) && /Pas intéressé/.test(t)), JSON.stringify(refused));
+  check('Idées écartées : 3 lignes avec le type de réaction', refused.length === 3 && refused.some((t) => t.includes(T2) && /Plus comme ça/.test(t)) && refused.some((t) => t.includes(T3) && /Vu, sans note/.test(t)) && refused.some((t) => t.includes(T4) && /Pas intéressé/.test(t)), JSON.stringify(refused));
   await p.locator('.refused__row', { hasText: T4 }).locator('button').click();
   await p.waitForTimeout(800);
-  check('Mes refus : « Annuler le refus » retire la ligne et la base', (await p.locator('.refused__row').count()) === 2 && (await count(A, 'dismissed_suggestions')) === 2);
-  check('Mes refus : sans texte cassé ni erreur', !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));
+  check('Idées écartées : « Annuler le refus » retire la ligne et la base', (await p.locator('.refused__row').count()) === 2 && (await count(A, 'dismissed_suggestions')) === 2);
+  check('Idées écartées : sans texte cassé ni erreur', !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));
   await p.goto(`${SITE}#/pour-toi`);
   await p.waitForSelector('.reco');
   check('Pour toi : l’œuvre dont j’ai annulé le refus revient, pas celles encore refusées',
@@ -254,7 +254,7 @@ if (want(3)) {
   const rows = (await rest(A, 'dismissed_suggestions?select=title,kind')).data;
   check('sans migration V6 : le refus est quand même enregistré (sans type, « skip » par défaut)', rows.length === 1 && rows[0].title === 'Memento', JSON.stringify(rows));
   await p.goto(`${SITE}#/refus`); await p.waitForSelector('.refused__row');
-  check('sans migration V6 : Mes refus fonctionne', (await p.locator('.refused__row').count()) === 1 && /Pas intéressé/.test(await p.locator('.refused__row').innerText()));
+  check('sans migration V6 : Idées écartées fonctionne', (await p.locator('.refused__row').count()) === 1 && /Pas intéressé/.test(await p.locator('.refused__row').innerText()));
   await p.goto(`${SITE}#/amis-ont-aime`); await p.waitForTimeout(1500);
   check('sans migration V6 : Mes amis ont aimé fonctionne', (await p.locator('.reco').count()) >= 1 && (await p.locator('.react__toggle').count()) === 0);
   check('sans migration V6 : aucune erreur JavaScript', !p.errors.length && blocked > 0, `${p.errors.join('|')} bloqués=${blocked}`);
@@ -395,7 +395,7 @@ if (want(5)) {
   check('iPhone clair : Mes amis ont aimé sans débordement', (await overflow(p)) <= 1, String(await overflow(p)));
   await p.screenshot({ path: '/tmp/v6-amis-iphone.png' });
   await p.goto(`${SITE}#/refus`); await p.waitForTimeout(500);
-  check('iPhone clair : Mes refus (vide) sans débordement', (await overflow(p)) <= 1 && /Aucun refus/.test(await p.locator('#view').innerText()));
+  check('iPhone clair : Idées écartées (vide) sans débordement', (await overflow(p)) <= 1 && /Aucune idée écartée/.test(await p.locator('#view').innerText()));
   check('iPhone clair : aucun texte cassé ni erreur JavaScript', !(await badText(p)).length && !p.errors.length, (await badText(p)).join(',') + p.errors.join('|'));
   await p.context().close();
 }

@@ -45,7 +45,7 @@ export const KINDS = [
   { id: 'recos', potes: true, label: 'Recommandations', text: 'Un ami te recommande un film ou une série.' },
   { id: 'soiree', potes: true, label: 'Soirée ciné', text: 'Un ami te propose une soirée ciné, et le film gagnant du vote.' },
   { id: 'recaps', v4: 'recap', label: 'Récaps', text: 'Ton récap du mois ou de l’année est prêt.' },
-  { id: 'platforms', label: 'Plateformes', text: 'Une œuvre de ta liste « À voir » arrive sur une de tes plateformes (Réglages › Abonnements). Vérifié une fois par jour ; au-delà de 3 par jour, tout est regroupé.' },
+  { id: 'platforms', label: 'Plateformes', text: 'Une œuvre de ta liste « À voir » arrive sur une de tes plateformes (Réglages › Mes plateformes). Vérifié une fois par jour ; au-delà de 3 par jour, tout est regroupé.' },
   { id: 'goals', label: 'Objectifs', text: 'Objectif atteint, ou presque (3 jours avant la fin du mois ou de l’année).' },
   { id: 'streak', v8: true, label: 'Série de jours', text: 'Le soir, quand ta série de jours d’affilée s’arrêterait à minuit (à partir de 3 jours).' },
   { id: 'comeback', v8: true, label: 'Rappels de retour', text: 'Si tu n’es pas revenu : un rappel au bout de 24, 48 et 72 h, puis plus rien.' },

@@ -43,7 +43,7 @@ const NAV = [
   { href: '#/stats', label: 'Stats', icon: 'chart', match: ['stats', 'recaps'] },
   // V7 : « Moi » réunit les Réglages (tous les paramètres de l'appli, compte compris) et le Profil (ce que
   // mes amis voient de moi), en 2 onglets. Il remplace la roue dentée et le bonhomme de l'en-tête.
-  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'mentions-legales', 'vie-privee', 'conditions', 'classement'] },
+  { href: '#/reglages', label: 'Moi', icon: 'user', match: ['reglages', 'aide', 'compte', 'mon-profil', 'confidentialite', 'importer', 'listes', 'liste', 'badges', 'objectifs', 'admin', 'mentions-legales', 'vie-privee', 'conditions', 'classement'] },
 ];
 
 // Pages regroupées sous un même onglet : une barre de sous-onglets en haut de la page
@@ -51,7 +51,7 @@ const GROUPS = [
   { label: 'Pour toi', tabs: [['pour-toi', 'Suggestions'], ['ce-soir', 'Ce soir'], ['explorer', 'Explorer'], ['amis-ont-aime', 'Mes amis ont aimé'], ['a-voir', 'À voir'], ['prochainement', 'Prochainement']] },
   { label: 'Statistiques', tabs: [['stats', 'Statistiques'], ['recaps', 'Récaps']] },
   // « compte » et « confidentialite » (anciennes adresses) ouvrent l'onglet correspondant, à la bonne section
-  { label: 'Moi', tabs: [['reglages', 'Réglages'], ['profil', 'Profil']], alias: { compte: 'reglages', confidentialite: 'profil' } },
+  { label: 'Moi', tabs: [['reglages', 'Réglages'], ['profil', 'Profil'], ['aide', 'Aide']], alias: { compte: 'reglages', confidentialite: 'profil' } },
 ];
 // V7 : pages de « Mon profil » (#/profil/<id>) — un identifiant d'utilisateur, lui, est un long code
 const PROFILE_PAGES = ['favoris', 'partage', 'ami-par-ami', 'visibilite', 'fin-annee', 'bloques'];
@@ -156,8 +156,9 @@ function startMotion() {
 //    #/                     → collection        #/a-voir → liste à voir
 //    #/pour-toi             → suggestions       #/compte → compte
 //    #/stats, #/recaps      → onglet Stats       #/importer → import Netflix / Prime Video
-//    #/pour-toi, #/explorer, #/amis-ont-aime, #/a-voir, #/prochainement → onglet Pour toi   #/refus → mes refus   #/amis → amis
-//    #/gouts                → ma carte des goûts (V6 bonus)
+//    #/pour-toi, #/explorer, #/amis-ont-aime, #/a-voir, #/prochainement → onglet Pour toi   #/refus → idées écartées   #/amis → amis
+//    #/gouts                → mes goûts (V6 bonus)
+//    #/aide                 → découvertes, nouveautés, astuces (V8)
 //    #/recherche/<texte>    → résultats
 //    #/oeuvre/<source>/<id> → fiche d'une œuvre
 // ---------------------------------------------------------------------------
@@ -192,6 +193,7 @@ function route({ keepScroll = false } = {}) {
   // pas de sous-onglets, mais un lien retour (comme sur l'iPhone)
   const settingsSection = page === 'compte' ? 'compte' : page === 'reglages' ? (parts[1] || new URLSearchParams(query).get('section')) : null;
   const profileSection = page === 'confidentialite' ? 'partage' : myProfile && PROFILE_PAGES.includes(parts[1]) ? parts[1] : null;
+  const helpSection = page === 'aide' && parts[1] ? parts[1] : null; // V8 : page de l'Aide (Nouveautés, Astuces)
   const navKey = myProfile ? 'mon-profil' : page;
   // V7 : l'onglet touché s'allume tout de suite (comme sur l'iPhone), sans attendre que sa page soit chargée
   for (const node of document.querySelectorAll('.nav__link')) {
@@ -202,12 +204,12 @@ function route({ keepScroll = false } = {}) {
 
   // page d'un groupe (Pour toi, Statistiques, Moi) : sous-onglets + zone de la page
   let root = view;
-  const group = (page === 'profil' && !myProfile) || settingsSection || profileSection ? null : groupOf(page);
+  const group = (page === 'profil' && !myProfile) || settingsSection || profileSection || helpSection ? null : groupOf(page);
   if (group) {
     const current = group.alias?.[page] || page;
     root = h('div', { class: 'subview' });
     view.replaceChildren(
-      h('nav', { class: `segmented subnav${group.label === 'Moi' ? ' subnav--two' : ''}`, 'aria-label': group.label },
+      h('nav', { class: `segmented subnav${group.label === 'Moi' ? ' subnav--two' : group.label === 'Pour toi' ? ' subnav--six' : ''}`, 'aria-label': group.label },
         visibleTabs(group).map(([id, label]) => h('a', { class: 'segmented__btn subnav__link', href: `#/${id}`, 'aria-current': id === current ? 'page' : null }, label))),
       root);
   }
@@ -225,6 +227,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'refus') target = lazy(() => import('./views/dismissed.js'), (m) => m.renderDismissed(view));
   else if (page === 'recaps') target = lazy(() => import('./views/recaps.js'), (m) => m.renderRecaps(root, { open: new URLSearchParams(query).get('ouvrir') }));
   else if (page === 'reglages' || page === 'compte') target = lazy(() => import('./views/settings.js'), (m) => m.renderSettings(root, { section: settingsSection }));
+  else if (page === 'aide') target = lazy(() => import('./views/help.js'), (m) => m.renderHelp(root, { section: helpSection }));
   else if (page === 'badges') target = lazy(() => import('./views/badges.js'), (m) => m.renderBadges(view));
   else if (page === 'prochainement') target = lazy(() => import('./views/upcoming.js'), (m) => m.renderUpcoming(root));
   else if (page === 'importer') target = lazy(() => import('./views/import.js'), (m) => m.renderImport(view));
@@ -258,6 +261,7 @@ function route({ keepScroll = false } = {}) {
     window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
     shownHash = here;
     transitions?.afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer
+    window.dispatchEvent(new CustomEvent('mc:page', { detail: { redraw: keepScroll } })); // astuces (V8, js/tips.js)
   };
   const mount = (module) => {
     if (token !== routeToken) return; // on est déjà passé à une autre page
@@ -402,6 +406,16 @@ function startBackground() {
   import('./views/badges.js').then((m) => m.startBadges()).catch(() => {}); // badges : rattrapage silencieux, puis animation à chaque nouveau badge
   import('./alerts.js').then((m) => m.startPlatformAlerts()).catch(() => {}); // alertes de plateforme : une vérification par jour (V7)
   import('./push.js').then((m) => m.syncTimeZone()).catch(() => {}); // fuseau du téléphone, pour « rien la nuit » (V8)
+  startGuideSoon(); // premier lancement, « Quoi de neuf » et astuces (V8)
+}
+
+/**
+ * Tuto (V8, mission 5) : jamais décidé sur la copie de l'appareil (elle peut dater), seulement sur des
+ * données vérifiées. S'il ne se charge pas, le site marche sans.
+ */
+function startGuideSoon() {
+  const uid = state.user?.id;
+  import('./guidestart.js').then((m) => { if (state.user?.id === uid) return m.startGuide(); return null; }).catch((error) => logError(`Guide : ${error?.message || error}`));
 }
 
 /**
@@ -451,7 +465,11 @@ function applyRemoteTheme() {
 }
 
 /** Écran « Qu'est-ce que mon ami va voir ? » (chargé seulement quand il y a un nouvel ami). */
-function checkPendingPrivacy() { import('./views/privacy.js').then((m) => m.checkPendingPrivacy()).catch(() => {}); }
+function checkPendingPrivacy() {
+  if (document.querySelector('.visit')) return; // premier lancement (V8) d'abord : revu à sa fermeture
+  import('./views/privacy.js').then((m) => m.checkPendingPrivacy()).catch(() => {});
+}
+window.addEventListener('mc:visite-finie', () => setTimeout(() => checkPendingPrivacy(), 900));
 window.addEventListener('mc:friends', () => setTimeout(() => checkPendingPrivacy(), 400));
 
 /**

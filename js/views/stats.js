@@ -18,6 +18,7 @@ import { topCompatFriend as topFriend } from '../friends.js';
 import { shareStat } from '../recap/share.js';
 import { ensureStatsData } from '../stats/complete.js';
 import { goalCard } from './badges.js';
+import { statsDoors } from '../ui/doors.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
 
 // Visionnages calculés une seule fois par version des données : changer de
@@ -68,10 +69,12 @@ function filtered() {
   return out;
 }
 
+const STATS_SUB = 'Ton temps de visionnage, tes genres, tes acteurs préférés.';
+
 export function renderStats(root) {
   const controller = new AbortController();
   if (!collection().length) {
-    root.replaceChildren(pageHeader('Statistiques'), emptyState({
+    root.replaceChildren(pageHeader('Statistiques', STATS_SUB), statsDoors(), emptyState({
       iconName: 'chart', title: 'Pas encore de statistiques',
       text: 'Note quelques films ou épisodes, ou importe ton historique Netflix / Prime Video : tes chiffres et tes graphiques apparaîtront ici.',
       action: h('a', { class: 'btn', href: '#/importer' }, icon('download', 18), 'Importer Netflix / Prime Video'),
@@ -82,7 +85,7 @@ export function renderStats(root) {
   let cast = new Map(); // distribution des œuvres (chargée en arrière-plan)
   const progress = h('p', { class: 'reco-note stats-progress', 'aria-live': 'polite' });
   const body = h('div', { class: 'stats-body' });
-  root.replaceChildren(pageHeader('Statistiques'), progress, body);
+  root.replaceChildren(pageHeader('Statistiques', STATS_SUB), statsDoors(), progress, body);
 
   function draw() {
     if (!body.isConnected) return;

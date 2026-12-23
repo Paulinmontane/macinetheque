@@ -1,5 +1,6 @@
 // Test de la recherche avec TMDB (films Netflix, secours quand Wikidata ne répond pas, pas de doublon).
 // Tout est simulé : aucune vraie source, aucune donnée de Paulin. Lancer : node tests/search/tmdb.test.mjs
+import { sansGuide } from '../social/sans-guide.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,7 +55,7 @@ const tmdbFake = (extra = {}) => (url) => {
   return extra.others?.(url) ?? 'down';
 };
 
-const browser = await chromium.launch();
+const browser = sansGuide(await chromium.launch());
 try {
   // 1. Wikidata, iTunes et TVMaze en panne : le film Netflix est quand même trouvé
   let r = await run(browser, tmdbFake(), 'Project Power');

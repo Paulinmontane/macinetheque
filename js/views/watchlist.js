@@ -7,6 +7,7 @@ import { state, saveRating, removeFromWatchlist, addToWatchlist } from '../store
 import { swipeable } from '../ui/swipe.js';
 import { undoBar } from '../ui/reactions.js';
 import { card, lazyGrid, emptyState, pageHeader, itemUrl } from '../ui/cards.js';
+import { doorBack } from '../ui/doors.js';
 import { releaseDates } from '../api/upcoming.js';
 import { todayISO, isAbort } from '../utils.js';
 import * as watch from '../watch.js';
@@ -26,10 +27,12 @@ export function renderWatchlist(root) {
     .filter((entry) => entry.item)
     .sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt))); // ajouts récents d'abord
   let entries = all;
+  const back = doorBack('#/a-voir'); // ouverte par le raccourci de la Collection : le retour y ramène (V8)
 
   if (!entries.length) {
     root.replaceChildren(
-      pageHeader('À voir'),
+      ...(back ? [back] : []),
+      pageHeader('À voir', 'Ce que tu veux regarder plus tard.'),
       emptyState({
         iconName: 'bookmark',
         title: 'Ta liste à voir est vide',
@@ -133,7 +136,7 @@ export function renderWatchlist(root) {
   let drawn = null;
   const title = () => `${entries.length} œuvre${entries.length > 1 ? 's' : ''} en attente`;
   const head = h('div', {});
-  const paintHead = (text) => head.replaceChildren(pageHeader('À voir', text || title()));
+  const paintHead = (text) => head.replaceChildren(...(back ? [back] : []), pageHeader('À voir', text || title()));
 
   /** Dessine la grille (par paliers) avec les œuvres de `entries`. */
   function drawGrid() {

@@ -40,7 +40,7 @@ function isSeen(recap, row) {
   return new Date(row.seen_at) >= new Date(`${Number(recap.key) + 1}-01-01T00:00:00+01:00`);
 }
 
-/** « Ton année ciné » est une option (Réglages › Statistiques), désactivée tant qu'on ne l'a pas activée. */
+/** « Ton année ciné » est une option (Réglages › Ton année ciné), désactivée tant qu'on ne l'a pas activée. */
 export const yearRecapOn = () => state.prefs?.year_recap === true;
 
 /**

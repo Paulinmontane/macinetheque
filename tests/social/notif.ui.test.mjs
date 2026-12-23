@@ -1,4 +1,5 @@
 // Tests navigateur (Playwright) des notifications V5 : réglages, écran explicatif, centre, cloche, sw.js.
+import { sansGuide } from './sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { user, rest, rpc, check, done } from './lib.mjs';
@@ -57,7 +58,7 @@ async function login(page, u) {
 const bad = async (page, scope = 'body') => (await page.locator(scope).first().innerText()).match(/\b(null|undefined|NaN)\b|\[object /g) || [];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const b = await chromium.launch();
+const b = sansGuide(await chromium.launch());
 for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 'iPhone 13', phone: true, light: false }, { name: 'iPhone 13 clair', phone: true, light: true }, { name: 'ordinateur clair', phone: false, light: true }]) {
   const tag = `[${conf.name}]`;
   const u = await mkUser(`nui${conf.phone ? 'p' : 'd'}${conf.light ? 'l' : ''}`);

@@ -7,7 +7,7 @@
 //  dans Supabase, comme « vues » (sans note), à leur date de visionnage.
 //  Aucun service extérieur, aucun code à coller, aucun mot de passe demandé.
 // ============================================================================
-import { h, icon, toast, formatDate, formatNumber, isAbort, todayISO, debounce } from '../utils.js';
+import { h, icon, toast, formatDate, formatNumber, isAbort, todayISO, debounce, did } from '../utils.js';
 import { state, findSameWork, withKnownId, ratingsOf, importViewings, addToWatchlist, saveRating, trackEvent } from '../store.js';
 import { pageHeader, poster } from '../ui/cards.js';
 import { loadItem, thumbnail, searchAll } from '../catalog.js';
@@ -428,6 +428,7 @@ export function renderImport(root) {
     }
     dropJob();
     trackEvent('import');
+    if (job.films || job.episodes || job.already) did('import');
     doneStep(job);
   }
 

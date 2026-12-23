@@ -55,7 +55,7 @@ export function setAddMode(value) {
 // ---------------------------------------------------------------------------
 let bar = null; // { node, timer }
 
-function closeBar(immediate = false) {
+export function closeBar(immediate = false) {
   if (!bar) return;
   const { node, timer } = bar;
   bar = null;

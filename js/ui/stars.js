@@ -2,7 +2,7 @@
 //  Étoiles de notation (de 0,5 à 5, par demi-étoiles : règles dans js/rating.js).
 //  Sans la migration V7 (state.v7 faux), seules les étoiles entières sont proposées.
 // ============================================================================
-import { h, svg } from '../utils.js';
+import { h, svg, did } from '../utils.js';
 import { state } from '../store.js';
 import { RATING_MIN, RATING_MAX, RATING_STEP, formatRating, ratingFromFraction, splitRating } from '../rating.js';
 import { prefersReducedMotion } from './motion.js';
@@ -122,6 +122,7 @@ export function starInput({ value = null, onChange, label = 'Note', size = 'md',
     dragged = true;
     setTimeout(() => { dragged = false; }, 400);
     choose(done.note);
+    did('etoiles-glissees');
   };
   group.addEventListener('pointerup', endDrag);
   group.addEventListener('pointercancel', endDrag);

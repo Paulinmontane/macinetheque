@@ -9,7 +9,7 @@
 // ============================================================================
 import { sb } from './supabase.js';
 import { setRemoteCache } from './api/translate.js';
-import { todayISO } from './utils.js';
+import { todayISO, did } from './utils.js';
 import { roundHalf } from './rating.js';
 import { summarizeRatings, finishTransitions } from './stats/core.js';
 import { makeIndex } from './identity.js';
@@ -1003,6 +1003,7 @@ export const deleteRating = serial(async (itemId, season = null, episode = null)
  * sans imposer de note. Les épisodes déjà notés ou déjà vus ne sont pas touchés.
  */
 export const markSeasonSeen = serial(async (itemData, seasonNumber, episodes, date = todayISO()) => {
+  did('saison-vue');
   const item = await ensureItemNow(itemData);
   const before = beforeFinish(item);
   const rows = episodes
@@ -1112,6 +1113,7 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
 });
 
 export const addToWatchlist = serial(async (itemData) => {
+  did('a-voir');
   const item = await ensureItemNow(itemData);
   if (!state.watchlist.has(item.id)) {
     const saved = check(await sb.from('watchlist')

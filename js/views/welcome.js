@@ -1,0 +1,346 @@
+// ============================================================================
+//  Premier lancement (V8, mission 5) : 4 écrans, environ 1 minute.
+//    1. Tes goûts        « Choisis 5 films ou séries que tu adores » (js/views/startpick.js)
+//    2. Tes plateformes  « Où regardes-tu tes films ? »
+//    3. Ta première note « Note un film que tu as vu »
+//    4. Tes amis         « Tes amis ne voient rien sans ton accord »
+//  Textes validés par Paulin : à ne pas changer. « Passer » est sur chaque écran.
+//  S'ouvre tout seul une fois ; un écran déjà fait (compte existant) est sauté.
+//  « Moi › Aide › Revoir la visite de départ » rejoue tout.
+//  Les notifications ne sont pas demandées ici (js/tips.js, au premier « À voir »).
+// ============================================================================
+import { h, icon, toast, debounce, isAbort, remembered } from '../utils.js';
+import { state, savePrefs, saveRating, deleteRating, quietly, withKnownId, findSameWork, getRating } from '../store.js';
+import * as tmdb from '../api/tmdb.js';
+import { popularPicks } from '../reco/tmdb-source.js';
+import { searchAll, loadItem } from '../catalog.js';
+import { poster, typeLabel } from '../ui/cards.js';
+import { starInput } from '../ui/stars.js';
+import { showBar, closeBar } from '../ui/added.js';
+import { formatRating } from '../rating.js';
+import { myProviders } from '../watch.js';
+import { PRESETS, PSEUDO_RE, defaultShares, sameShares, saveDefaultShares, saveProfile } from '../friends.js';
+import { pickTile, pickCount, keepPicks, markStart } from './startpick.js';
+import { readGuide, updateGuide } from '../guide.js';
+import { setMissingScreens, visitTaken } from '../tips.js';
+
+/** Les 8 plateformes de l'écran 2 : identifiants TMDB en France (vérifiés le 23 décembre 2026). */
+const PLATFORMS = [
+  ['Netflix', 8], ['Prime Video', 119], ['Disney+', 337], ['Canal+', 381],
+  ['Apple TV+', 350], ['Max', 1899], ['Paramount+', 531], ['France.tv', 236],
+];
+
+const picksOn = () => tmdb.isEnabled() && state.tmdb !== false && state.v6; // (sans TMDB : pas d'affiches connues à proposer)
+const anyNote = () => state.ratings.some((row) => row.rating != null);
+/** Les écrans : existe-t-il ici ? est-il déjà fait ? */
+const SCREENS = [
+  { n: 1, title: 'Choisis 5 films ou séries que tu adores', exists: picksOn, done: () => anyNote() || state.prefs?.recoStart === 'done' },
+  { n: 2, title: 'Où regardes-tu tes films ?', exists: () => tmdb.isEnabled() && state.v4, done: () => myProviders().length > 0 || readGuide().noSubs },
+  { n: 3, title: 'Note un film que tu as vu', exists: () => true, done: anyNote },
+  { n: 4, title: 'Tes amis ne voient rien sans ton accord', exists: () => state.social, done: () => !!state.profile?.pseudo },
+];
+const todo = () => SCREENS.filter((s) => s.exists() && !s.done());
+
+/** Écrans passés et toujours pas faits : premières lignes de la page Découvertes. */
+export function missedScreens() {
+  const { visit } = readGuide();
+  if (!visit.fin) return [];
+  return todo().filter((s) => visit[s.n] !== 'fait').map(({ n, title }) => ({ n, title }));
+}
+setMissingScreens(() => missedScreens().map((s) => s.n));
+
+/** À l'ouverture du site : la visite est-elle à faire ? */
+export function visitWanted() {
+  if (readGuide().visit.fin) return false;
+  if (todo().length) return true;
+  updateGuide((g) => { g.visit.fin = new Date().toISOString(); }); // tout est déjà fait (compte existant) : rien à montrer
+  return false;
+}
+
+let open = null; // visite affichée
+
+/**
+ * Ouvre la visite. `all` : tous les écrans (« Revoir la visite ») ; `only` : seulement ces numéros.
+ * Renvoie une promesse tenue à la fermeture.
+ */
+export function openVisit({ all = false, only = null } = {}) {
+  if (open) return open;
+  const list = SCREENS.filter((s) => s.exists() && (all || (only ? only.includes(s.n) : !s.done())));
+  if (!list.length) return Promise.resolve();
+  open = run(list).finally(() => { open = null; });
+  return open;
+}
+
+function run(list) {
+  return new Promise((resolve) => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let at = 0;
+    let keeping = Promise.resolve([]); // choix de l'écran 1, enregistrés pendant qu'on continue
+    let closed = false;
+    const from = document.activeElement;
+
+    const dots = h('div', { class: 'visit__dots', role: 'img' });
+    const skip = h('button', { class: 'visit__skip', type: 'button' }, 'Passer');
+    const body = h('div', { class: 'visit__body' });
+    const foot = h('div', { class: 'visit__foot' });
+    const node = h('div', { class: 'visit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Premier lancement', tabindex: '-1' },
+      h('div', { class: 'visit__box' }, h('div', { class: 'visit__head' }, dots, skip), body, foot));
+
+    const mark = (n, value) => updateGuide((g) => { if (g.visit[n] !== 'fait') g.visit[n] = value; });
+
+    async function next(value) {
+      const screen = list[at];
+      closeBar(); // « Ajouté · Annuler » ne suit pas sur l'écran d'après
+      mark(screen.n, value);
+      if (screen.n === 1 && value === 'passe' && !state.prefs?.recoStart) markStart('skip');
+      if (at + 1 < list.length) { at += 1; paint(); return; }
+      await leave();
+    }
+
+    async function leave() {
+      if (closed) return;
+      closed = true;
+      // les choix de l'écran 1 comptent pour les premières suggestions : on les attend un peu
+      let waiting = true;
+      const kept = keeping.then(() => { waiting = false; });
+      await Promise.race([kept, new Promise((done) => setTimeout(done, 250))]);
+      if (waiting) {
+        skip.disabled = true;
+        foot.replaceChildren(h('p', { class: 'visit__wait', role: 'status' }, h('span', { class: 'spinner' }), 'On prépare tes suggestions…'));
+        await Promise.race([kept, new Promise((done) => setTimeout(done, 6000))]);
+      }
+      controller.abort();
+      updateGuide((g) => { g.visit.fin = new Date().toISOString(); }, { now: true });
+      visitTaken(); // pas d'astuce tout de suite après
+      document.removeEventListener('keydown', onKey, true);
+      document.documentElement.classList.remove('has-fullsheet');
+      node.classList.remove('is-visible');
+      setTimeout(() => node.remove(), 260);
+      for (const [el, was] of inert) el.inert = was;
+      // une invitation d'ami dans l'adresse reste ouverte ; sinon, Pour toi, déjà rempli
+      if (!/[?&]ajouter=/.test(location.hash)) location.hash = '#/pour-toi';
+      else if (from?.isConnected) from.focus?.({ preventScroll: true });
+      window.dispatchEvent(new CustomEvent('mc:visite-finie'));
+      resolve();
+    }
+
+    function onKey(event) {
+      if (event.key !== 'Escape' || document.querySelector('.modal, .confirm')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      for (const screen of list.slice(at)) mark(screen.n, 'passe'); // Échap : on quitte, tout reste dans Découvertes
+      if (list.slice(at).some((s) => s.n === 1) && !state.prefs?.recoStart) markStart('skip');
+      leave();
+    }
+
+    /** Titre, contenu et bas d'un écran. */
+    function draw(screen, content, actions) {
+      const title = h('h1', { class: 'visit__title', tabindex: '-1' }, screen.title);
+      body.replaceChildren(h('div', { class: 'visit__screen' }, title, ...content));
+      foot.replaceChildren(...actions);
+      body.scrollTop = 0;
+      title.focus({ preventScroll: true });
+    }
+
+    function paint() {
+      dots.setAttribute('aria-label', `Étape ${at + 1} sur ${list.length}`);
+      dots.replaceChildren(...list.map((_, i) => h('span', { class: `visit__dot${i === at ? ' is-on' : i < at ? ' is-past' : ''}` })));
+      skip.disabled = false;
+      const screen = list[at];
+      const last = at === list.length - 1;
+      ({ 1: tastes, 2: platforms, 3: firstNote, 4: friends })[screen.n](screen, last);
+    }
+    skip.addEventListener('click', () => next('passe'));
+    const lastLabel = (last) => (last ? 'C’est parti' : 'Continuer');
+
+    // ------------------------------------------------------------ 1. tes goûts
+    function tastes(screen, last) {
+      const chosen = new Map();
+      const count = h('p', { class: 'visit__count', 'aria-live': 'polite' });
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, lastLabel(last));
+      const sync = () => { count.textContent = pickCount(chosen.size); go.disabled = chosen.size === 0; };
+      const grid = h('div', { class: 'start__grid visit__grid' }, Array.from({ length: 9 }, () => h('div', { class: 'start__tile skeleton', 'aria-hidden': 'true' })));
+      const failed = () => grid.replaceChildren(h('p', { class: 'muted visit__note' }, 'Les affiches ne se chargent pas pour le moment. Touche « Passer » : tu pourras le faire plus tard.'));
+      popularPicks('', { signal }).then((picks) => {
+        if (signal.aborted) return;
+        if (picks.length) grid.replaceChildren(...picks.map((light) => pickTile(light, chosen, sync))); else failed();
+      }).catch((error) => { if (!isAbort(error)) failed(); });
+      go.addEventListener('click', () => {
+        const lights = [...chosen.values()];
+        go.disabled = true;
+        keeping = keepPicks(lights).then(async (kept) => { await markStart(kept.length ? 'done' : 'skip'); return kept; });
+        next('fait');
+      });
+      sync();
+      draw(screen, [h('p', { class: 'visit__sub' }, 'Pour te proposer de bonnes idées tout de suite. Tu peux en choisir plus ou moins.'), grid], [count, go]);
+    }
+
+    // ------------------------------------------------------------ 2. tes plateformes
+    function platforms(screen, last) {
+      const before = myProviders();
+      const known = new Set(PLATFORMS.map(([, id]) => id));
+      const others = before.filter((entry) => !known.has(entry.id)); // choisies dans les Réglages, hors de ces 8 : gardées
+      const chosen = new Set(before.filter((entry) => known.has(entry.id)).map((entry) => entry.id));
+      const logos = new Map(before.map((entry) => [entry.id, entry.logo || null]));
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, lastLabel(last));
+      const none = h('button', { class: 'btn btn--ghost btn--block visit__none', type: 'button' }, 'Je n’ai aucun abonnement');
+      const chips = PLATFORMS.map(([name, id]) => {
+        const button = h('button', { class: 'visit__chip', type: 'button', 'aria-pressed': String(chosen.has(id)) }, name);
+        button.addEventListener('click', () => {
+          if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
+          button.setAttribute('aria-pressed', String(chosen.has(id)));
+          go.disabled = !chosen.size;
+        });
+        return button;
+      });
+      remembered('tmdb:plateformes', 7, () => tmdb.providerList()).then((all) => {
+        for (const entry of all) if (known.has(entry.id) && entry.logo) logos.set(entry.id, entry.logo);
+      }).catch(() => {}); // (les logos ne servent qu'aux fiches et aux Réglages : les noms suffisent ici)
+      const save = (providers, noSubs) => {
+        updateGuide((g) => { g.noSubs = noSubs; });
+        savePrefs({ providers }).catch((error) => toast(error.message, 'error'));
+        next('fait');
+      };
+      go.disabled = !chosen.size;
+      go.addEventListener('click', () => save([...PLATFORMS.filter(([, id]) => chosen.has(id)).map(([name, id]) => ({ id, name, logo: logos.get(id) || null })), ...others], false));
+      none.addEventListener('click', () => save([], true));
+      draw(screen, [
+        h('p', { class: 'visit__sub' }, 'Pour t’indiquer où regarder chaque film. Tu pourras changer ça dans Réglages › Mes plateformes.'),
+        h('div', { class: 'visit__chips', role: 'group', 'aria-label': 'Mes plateformes' }, chips),
+      ], [go, none]);
+    }
+
+    // ------------------------------------------------------------ 3. ta première note
+    function firstNote(screen, last) {
+      let work = null; // œuvre choisie
+      let asked = 0;
+      const field = h('input', { class: 'input', type: 'search', placeholder: 'Titre d’un film ou d’une série', 'aria-label': 'Chercher un film ou une série', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+      const found = h('div', { class: 'visit__found', 'aria-live': 'polite' });
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button', disabled: true }, lastLabel(last));
+      go.addEventListener('click', () => next('fait'));
+
+      const row = (item) => h('button', { class: 'visit__work', type: 'button', onClick: () => choose(item) },
+        h('span', { class: 'visit__poster' }, poster(item)),
+        h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, [typeLabel(item), item.year].filter(Boolean).join(' · '))),
+        icon('chevron', 16));
+
+      function choose(item) {
+        work = item;
+        field.value = item.title;
+        field.blur();
+        const value = h('p', { class: 'visit__value', 'aria-live': 'polite' }, 'Touche une étoile');
+        const same = findSameWork(item);
+        const old = same ? getRating(same.id)?.rating ?? null : null;
+        let saved = null; // identifiant de l'œuvre enregistrée
+        let turn = 0;
+        const say = (note) => { value.textContent = note ? `${formatRating(note)} sur 5` : 'Touche une étoile'; };
+        const stars = starInput({ value: old, size: 'xl', label: `Ma note pour ${item.title}`, onChange: async (note) => {
+          const mine = ++turn;
+          say(note);
+          go.disabled = true;
+          try {
+            // la fiche complète (réalisateur, genres…) si elle arrive vite, sinon ce que la recherche a donné
+            const full = await Promise.race([loadItem(item.source, item.source_id, signal).catch(() => item), new Promise((done) => setTimeout(() => done(item), 3500))]);
+            if (mine !== turn) return;
+            const result = await quietly(() => saveRating(withKnownId(full?.offline ? item : full), {}, same ? { rating: note } : { rating: note, watched_on: null }));
+            if (mine !== turn) return;
+            saved = result.item.id;
+            go.disabled = false;
+            showBar({ label: 'Ajouté', title: item.title, onUndo: old != null ? null : async () => {
+              turn += 1;
+              if (saved != null) await deleteRating(saved);
+              saved = null;
+              stars.setValue(null);
+              say(null);
+              go.disabled = true;
+            } });
+          } catch (error) {
+            if (mine !== turn) return;
+            stars.setValue(old);
+            say(old);
+            toast(error.message || 'Impossible d’enregistrer pour le moment.', 'error');
+          }
+        } });
+        say(old);
+        go.disabled = old == null;
+        found.replaceChildren(h('div', { class: 'visit__rate' },
+          h('div', { class: 'visit__work visit__work--on' }, h('span', { class: 'visit__poster' }, poster(item)),
+            h('span', { class: 'visit__work-text' }, h('strong', {}, item.title), h('span', {}, [typeLabel(item), item.year].filter(Boolean).join(' · ')))),
+          stars, value,
+          h('p', { class: 'visit__hint' }, state.v7 ? 'Moitié gauche d’une étoile : demi-étoile. Tu peux aussi glisser le doigt.' : 'Tu peux aussi glisser le doigt.')));
+      }
+
+      const search = debounce(async () => {
+        const text = field.value.trim();
+        const mine = ++asked;
+        if (text.length < 2) { suggest(); return; }
+        if (work?.title === text) return;
+        found.replaceChildren(h('p', { class: 'visit__note' }, h('span', { class: 'spinner' }), 'Recherche en cours…'));
+        const show = ({ results, pending }) => {
+          if (mine !== asked || signal.aborted) return;
+          if (results.length) found.replaceChildren(...results.slice(0, 6).map(row));
+          else if (!pending) found.replaceChildren(h('p', { class: 'muted visit__note' }, `Rien trouvé pour « ${text} ». Essaie le titre original.`));
+        };
+        searchAll(text, signal, show).then(show).catch((error) => { if (!isAbort(error) && mine === asked) found.replaceChildren(h('p', { class: 'muted visit__note' }, 'La recherche ne répond pas pour le moment. Tu peux passer.')); });
+      }, 300);
+      field.addEventListener('input', () => { work = null; go.disabled = true; search(); });
+
+      /** Champ vide : les œuvres choisies juste avant, à portée de doigt. */
+      function suggest() {
+        found.replaceChildren();
+        const mine = asked;
+        keeping.then((kept) => { if (mine === asked && !work && !field.value.trim() && !signal.aborted) found.replaceChildren(...kept.slice(0, 5).map(row)); });
+      }
+      draw(screen, [h('div', { class: 'settings__search visit__search', role: 'search' }, icon('search', 18), field), found], [go]);
+      suggest();
+    }
+
+    // ------------------------------------------------------------ 4. tes amis
+    function friends(screen) {
+      const options = [
+        ['none', 'Tout privé', 'Personne ne voit rien. Tu partageras plus tard, ami par ami.'],
+        ['recommended', 'Recommandé', 'Tes favoris et tes stats, pas tes commentaires.'],
+        ['all', 'Tout partager', 'Tes amis voient tout. Réglable à tout moment.'],
+      ];
+      const now = defaultShares();
+      const start = options.find(([key]) => sameShares(now, PRESETS[key]))?.[0] ?? null; // réglage fait à la main : rien de coché, rien d'écrasé
+      const hint = h('p', { class: 'field__hint field__hint--error', 'aria-live': 'polite' });
+      const radios = options.map(([key, title, text]) => h('label', { class: 'visit__opt' },
+        h('input', { type: 'radio', name: 'visite-partage', value: key, checked: key === start || null }),
+        h('span', { class: 'visit__opt-text' }, h('strong', {}, title), h('small', {}, text))));
+      const pseudo = h('input', { class: 'input', type: 'text', id: 'visite-pseudo', maxlength: 24, value: state.profile?.pseudo || '', placeholder: 'Choisis un pseudo', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+      const go = h('button', { class: 'btn btn--primary btn--block visit__go', type: 'button' }, 'C’est parti');
+      pseudo.addEventListener('input', () => { hint.textContent = ''; });
+      pseudo.addEventListener('keydown', (event) => { if (event.key === 'Enter') go.click(); });
+      go.addEventListener('click', async () => {
+        const key = body.querySelector('input[name="visite-partage"]:checked')?.value || null;
+        const name = pseudo.value.trim();
+        if (name ? !PSEUDO_RE.test(name) : key && key !== 'none') {
+          hint.textContent = name ? 'Entre 3 et 24 caractères : lettres, chiffres, point, tiret ou tiret bas.' : 'Choisis un pseudo pour partager : c’est avec lui que tes amis te trouvent.';
+          pseudo.focus();
+          return;
+        }
+        go.disabled = true;
+        try {
+          if (name && name !== state.profile?.pseudo) await saveProfile({ pseudo: name });
+          if (key && state.profile?.pseudo && (key !== start || !readGuide().done['partage-choisi'])) await saveDefaultShares(PRESETS[key]);
+        } catch (error) { hint.textContent = error.message; go.disabled = false; return; }
+        next(state.profile?.pseudo ? 'fait' : 'passe'); // sans pseudo, l'écran reste à finir (Découvertes)
+      });
+      draw(screen, [
+        h('div', { class: 'visit__opts', role: 'radiogroup', 'aria-label': 'Ce que tes amis voient' }, radios),
+        h('label', { class: 'field visit__pseudo', for: 'visite-pseudo' }, h('span', { class: 'field__label' }, 'Ton pseudo'), pseudo), hint,
+      ], [go, h('p', { class: 'visit__end' }, 'Tu verras tes premières suggestions tout de suite.')]);
+    }
+
+    // le reste de la page ne se touche plus (clavier et lecteurs d'écran compris)
+    const inert = [...document.querySelectorAll('#app')].map((el) => [el, el.inert]);
+    for (const [el] of inert) el.inert = true;
+    document.addEventListener('keydown', onKey, true);
+    document.documentElement.classList.add('has-fullsheet');
+    document.body.append(node);
+    paint();
+    requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('is-visible')));
+  });
+}

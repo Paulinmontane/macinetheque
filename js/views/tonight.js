@@ -15,7 +15,7 @@
 //  (js/reco/engine.js, déjà calculées pour « Pour toi ») et de ma liste « À voir ».
 //  Rien n'est enregistré dans la base, sauf « À voir » ; les refus restent sur l'appareil.
 // ============================================================================
-import { h, icon, isAbort } from '../utils.js';
+import { h, icon, isAbort, did } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, addToWatchlist, isInWatchlist, findItem, ratingsOf } from '../store.js';
 import { cachedSuggestions, loadSuggestions, rank } from '../reco/engine.js';
@@ -196,7 +196,7 @@ export function renderTonight(root, { query = '' } = {}) {
     const who = friends.length
       ? h('div', { class: 'tn-mates' }, friends.map((f) => h('button', {
         class: 'tn-mate', type: 'button', 'aria-pressed': String(session.present.has(f.id)), 'aria-label': `${f.pseudo} est là`,
-        onClick: () => { if (session.present.has(f.id)) session.present.delete(f.id); else session.present.add(f.id); changed(); },
+        onClick: () => { if (session.present.has(f.id)) session.present.delete(f.id); else { session.present.add(f.id); did('entre-potes'); } changed(); },
       }, h('span', { class: 'tn-mate__av', 'aria-hidden': 'true' }, (f.pseudo[0] || '?').toLocaleUpperCase('fr')), h('span', { class: 'tn-mate__name' }, f.pseudo))))
       : h('p', { class: 'muted tn-note' }, 'Ajoute des amis (onglet Amis) pour préparer une soirée entre potes.');
     return [seg, h('p', { class: 'muted tn-note' }, 'Qui est là ce soir ? Le programme évite ce que l’un de vous a déjà vu (quand il partage ses notes) et croise vos goûts.'), who,

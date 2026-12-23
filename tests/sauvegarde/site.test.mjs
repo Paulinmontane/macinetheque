@@ -1,6 +1,7 @@
 // Après un retour complet de la base, le site affiche de nouveau tout.
 // Pile locale déjà lancée (up.sh) + compte de test.
 //   PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb PILE=…/pile-locale node tests/sauvegarde/site.test.mjs
+import { sansGuide } from '../social/sans-guide.mjs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -25,7 +26,7 @@ psql(['-c', `select * from sauvegarde_outils.restaurer('site_${run}')`]);
 
 const engines = [['webkit', webkit, 'iPhone 17 Pro', 'light'], ['webkit', webkit, 'iPhone 17 Pro', 'dark'], ['chromium', chromium, 'Galaxy S24', 'light'], ['chromium', chromium, null, 'dark']];
 for (const [name, engine, device, scheme] of engines) {
-  const b = await engine.launch(name === 'chromium' && process.env.PLAYWRIGHT_BROWSERS_PATH ? { executablePath: '/opt/pw-browsers/chromium' } : {});
+  const b = sansGuide(await engine.launch(name === 'chromium' && process.env.PLAYWRIGHT_BROWSERS_PATH ? { executablePath: '/opt/pw-browsers/chromium' } : {}));
   const ctx = await b.newContext({ ...(device ? devices[device] : { viewport: { width: 1280, height: 900 } }), colorScheme: scheme, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = [];

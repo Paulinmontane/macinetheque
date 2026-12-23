@@ -4,7 +4,7 @@
 //  La logique est dans js/backup.js ; ici, seulement l'affichage.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, formatDate, formatNumber, toast } from '../utils.js';
+import { h, formatDate, formatNumber, toast, did } from '../utils.js';
 import { state } from '../store.js';
 import { itemUrl } from '../ui/cards.js';
 import { findGaps, seasonsFromMeta, ORIGINAL } from '../numbering.js';
@@ -234,11 +234,12 @@ export function dataSection() {
   const exportJson = h('button', { class: 'btn', type: 'button' }, 'Exporter tout (JSON)');
   exportJson.addEventListener('click', async () => {
     exportJson.disabled = true;
+    did('export');
     try { download(`macinetheque-${stamp()}.json`, JSON.stringify(await buildExport(), null, 2)); } catch (error) { toast(`Export impossible : ${error.message}`, 'error'); }
     exportJson.disabled = false;
   });
   const exportCsv = h('button', { class: 'btn', type: 'button' }, 'Mes notes (CSV, Excel)');
-  exportCsv.addEventListener('click', async () => { download(`macinetheque-notes-${stamp()}.csv`, notesCsv(await buildExport()), 'text/csv'); });
+  exportCsv.addEventListener('click', async () => { did('export'); download(`macinetheque-notes-${stamp()}.csv`, notesCsv(await buildExport()), 'text/csv'); });
   const exportWatch = h('button', { class: 'btn', type: 'button' }, 'Ma liste à voir (CSV)');
   exportWatch.addEventListener('click', async () => { download(`macinetheque-a-voir-${stamp()}.csv`, watchlistCsv(await buildExport()), 'text/csv'); });
 

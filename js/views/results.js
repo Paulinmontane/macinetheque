@@ -8,13 +8,18 @@ import { searchAll, thumbnail } from '../catalog.js';
 import { card, grid, skeletonGrid, emptyState, pageHeader, poster, nearLoader } from '../ui/cards.js';
 import { findItem, getRating, state } from '../store.js';
 import { addToListButton } from './lists.js';
+import { findPages } from '../pages.js';
+import { pageRows } from '../ui/pagerows.js';
 
 export function renderResults(root, query) {
   const controller = new AbortController();
   const { signal } = controller;
   const body = h('div', {}, skeletonGrid(8));
   const note = h('p', { class: 'muted', hidden: true });
-  root.replaceChildren(pageHeader(`Résultats pour « ${query} »`), note, body);
+  const pages = findPages(query); // V8 : « Aller à » aussi ici, avant les films
+  root.replaceChildren(pageHeader(`Résultats pour « ${query} »`),
+    ...(pages.length ? [h('section', { class: 'goto', 'aria-label': 'Aller à' }, h('p', { class: 'settings__group-label' }, 'Aller à'), pageRows(pages)), h('p', { class: 'settings__group-label' }, 'Films et séries')] : []),
+    note, body);
   // (après la V6) les cartes déjà dessinées sont gardées d'une source à l'autre (pas d'affiche
   // redemandée) et les affiches ne sont chargées qu'à l'approche de l'écran
   const near = nearLoader();

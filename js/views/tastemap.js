@@ -1,5 +1,5 @@
 // ============================================================================
-//  « Ma carte des goûts » (idée bonus 8 de la V6, page #/gouts) : un petit récapitulatif visuel de ce
+//  « Mes goûts » (« Ma carte des goûts » jusqu'à la V8 ; idée bonus 8 de la V6, page #/gouts) : un petit récapitulatif visuel de ce
 //  qui pèse dans mes suggestions (genres, thèmes, réalisateurs, acteurs, pays, époques), calculé avec
 //  le MÊME profil que « Pour toi » (js/reco/profile.js). Chaque élément aimé peut être retiré
 //  (« Retirer ») : il ne compte plus du tout dans mes suggestions, jusqu'à ce que je le remette.
@@ -51,9 +51,9 @@ export function renderTasteMap(root) {
 
   function draw() {
     const profile = currentProfile(); // (sans ce que j'ai retiré)
-    const header = pageHeader('Ma carte des goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
+    const header = pageHeader('Mes goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
     if (profile.rated < MIN_RATED) {
-      root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Pas encore assez de notes', text: `Note au moins ${MIN_RATED} films ou séries : ta carte des goûts apparaîtra ici.`, action: h('a', { class: 'btn', href: '#/pour-toi' }, 'Voir mes suggestions') }));
+      root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Pas encore assez de notes', text: `Note au moins ${MIN_RATED} films ou séries : tes goûts apparaîtront ici, et tu pourras retirer ce qui ne te ressemble pas.`, action: h('a', { class: 'btn btn--primary', href: '#/pour-toi' }, 'Voir mes suggestions') }));
       return;
     }
     const sections = tasteMap(profile).filter((s) => s.liked.length || s.disliked.length);

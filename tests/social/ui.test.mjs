@@ -114,7 +114,7 @@ check('9 interrupteurs', (await pa.locator('#view .privacy__list .privacy__row')
 await pa.getByRole('button', { name: 'Recommandé', exact: true }).click();
 await pa.waitForTimeout(500);
 const prof = (await rest(A, `profiles?user_id=eq.${A.id}`)).data[0];
-check('« Recommandé » = notes + derniers visionnages', prof.share_notes && prof.share_recent && !prof.share_stats && !prof.share_comments);
+check('« Recommandé » = tes stats (tes favoris se voient déjà), pas tes notes ni tes commentaires (V8)', prof.share_stats && !prof.share_notes && !prof.share_recent && !prof.share_comments);
 await pa.goto(`${SITE}#/profil/ami-par-ami`); // V7 : « Ami par ami » a sa propre page
 await pa.waitForSelector('#view .privacy__friends');
 check('exception de Romain affichée', (await pa.locator('#view .privacy__friends').innerText()).includes('Exception'));
@@ -123,7 +123,7 @@ await pa.waitForSelector('#view [data-testid=preview]');
 await pa.click('#view [data-testid=preview]');
 await pa.waitForSelector('#view .profile__preview');
 txt = await pa.locator('#view').innerText();
-check('aperçu « comme un ami » fidèle (Terminés visible, pas les stats)', txt.includes('Terminés') && !txt.includes('Chiffres clés'), txt.slice(0, 600));
+check('aperçu « comme un ami » fidèle (Chiffres clés visibles, pas les notes)', txt.includes('Chiffres clés') && !txt.includes('Terminés'), txt.slice(0, 600));
 await pa.screenshot({ path: `${shots}/apercu-ordi.png`, fullPage: true });
 
 // ---- fil : A publie une activité, B la voit, réagit et commente

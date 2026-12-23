@@ -161,6 +161,7 @@ export async function checkPendingPrivacy() {
   if (/^#\/l\//.test(location.hash)) return;
   checking = true;
   try {
+    if (document.querySelector('.visit')) return; // premier lancement en cours (js/views/welcome.js)
     const pending = (await pendingPrivacy()).filter((p) => !skipped.has(p.user_id));
     for (const p of pending) {
       if (document.querySelector('.confirm, .badge-pop, .celebrate')) await new Promise((r) => setTimeout(r, 1500));
@@ -302,7 +303,7 @@ export function mountPrivacy(body, { extra = () => [], only = null } = {}) {
         h('p', { class: 'panel__sub privacy__note' }, 'Pour tous tes amis, catégorie par catégorie. Ce qui est privé reste invisible, même par l’adresse directe.'),
         summary,
         h('div', { class: 'privacy__quick' }, quick('Tout privé', 'none'), quick('Tout partager', 'all'), quick('Recommandé', 'recommended')),
-        h('p', { class: 'panel__sub' }, '« Recommandé » = tes notes et tes derniers visionnages seulement.'),
+        h('p', { class: 'panel__sub' }, '« Recommandé » = tes favoris et tes stats, pas tes notes ni tes commentaires.'),
         switches.node,
         h('a', { class: 'btn privacy__preview', href: '#/profil?apercu=tous', 'data-testid': 'preview' }, icon('eye', 18), 'Voir mon profil comme un ami'))],
       'ami-par-ami': () => [h('section', { class: 'panel', id: 'profil-ami-par-ami' },

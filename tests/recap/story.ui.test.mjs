@@ -5,6 +5,7 @@
 //  Priorité : iPhone 17 Pro (moteur de Safari, WebKit, s'il est installé), puis
 //  d'autres iPhone et des Android. Les touches sont de vrais appuis du doigt.
 // ============================================================================
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -52,7 +53,7 @@ for (const [label, device, colorScheme, engine] of CASES) {
   const useWebkit = engine === 'webkit' && hasWebkit;
   const name = useWebkit || engine !== 'webkit' ? label : label.replace('Safari', 'Chromium');
   const options = { ...(device ? devices[device] : { viewport: { width: 1280, height: 800 } }), colorScheme };
-  const browser = await (useWebkit ? webkit : chromium).launch();
+  const browser = sansGuide(await (useWebkit ? webkit : chromium).launch());
   const page = await browser.newPage(options);
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url); await page.waitForFunction(() => window.st);

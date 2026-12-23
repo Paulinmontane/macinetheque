@@ -98,6 +98,8 @@ const ICONS = {
   palette: 'M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.9-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3zM7.1 12h.8M8.6 7.5h.8M14.1 7h.8',
   data: 'M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M11.6 7.5h.8',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.3a2.6 2.6 0 1 1 3.7 2.4c-.8.4-1.2 1-1.2 1.9M11.6 17h.8',
+  gift: 'M4 11h16v9.5H4zM3 7.5h18V11H3zM12 7.5v13M12 7.5S11 3 8.3 3.5 8 7.5 12 7.5zM12 7.5S13 3 15.7 3.5 16 7.5 12 7.5z',
   warning: 'M12 4l9 16H3zM12 10v4M11.6 17h.8',
   ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
   bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5zM10 20.5a2.2 2.2 0 0 0 4 0',
@@ -429,3 +431,13 @@ export function toast(message, kind = 'info') {
  * de page. Sert aux liens « retour » : revenir en arrière dans l'historique quand on vient bien de là.
  */
 export const navTrail = { prev: null, current: null };
+
+/**
+ * V8 : « cette fonction vient d'être utilisée » (page Découvertes et astuces, js/guide.js).
+ * Appelable de partout, sans rien charger : js/guide.js lit la liste à son arrivée, puis écoute.
+ */
+export const didSoFar = [];
+export function did(id) {
+  didSoFar.push(id);
+  window.dispatchEvent(new CustomEvent('mc:fait', { detail: id }));
+}

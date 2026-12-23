@@ -4,6 +4,7 @@
 //   iPhone (moteur de Safari) : PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/v8notif/ui.test.mjs
 //   Android / ordinateur      : ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -29,7 +30,7 @@ for (let i = 1; i < 160; i += 6) h('site', 'ok', i);
 h('tvmaze', 'ok', 30); h('tvmaze', 'error', 2, 'HTTP 503'); h('site', 'warning', 50, 'lent');
 
 const prefsOf = async () => (await rest('service', `notification_prefs?user_id=eq.${A.id}`)).data[0];
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const errors = [];
 const device = () => (DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } });
 async function open({ sw = false, noV8 = false } = {}) {

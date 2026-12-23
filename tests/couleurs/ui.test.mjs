@@ -4,6 +4,7 @@
 //   iPhone (moteur de Safari) : PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/couleurs/ui.test.mjs
 //   Android / ordinateur      : ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, check, done } from '../social/lib.mjs';
 import { cutOthers } from '../tmdb/fake.mjs';
@@ -21,7 +22,7 @@ const A = await mk('paulin');
 await rest(A, 'items', { method: 'POST', body: { source: 'wikidata', source_id: `QC${run}`, type: 'film', title: 'Dune', year: 2021, genres: [], directors: [], actors: [], countries: [] } });
 const savedTheme = async () => (await rest(A, 'user_settings?select=theme')).data?.[0]?.theme || null;
 
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const errors = [];
 async function open({ stored = null, noSettings = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });
