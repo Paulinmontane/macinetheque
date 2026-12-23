@@ -128,7 +128,8 @@ async function openAddSheet(item) {
   };
 
   try {
-    const [lists, contained] = await Promise.all([fetchLists(), listIdsContaining(item.source, item.source_id)]);
+    const [all, contained] = await Promise.all([fetchLists(), listIdsContaining(item.source, item.source_id)]);
+    const lists = all.filter((list) => list.mine); // (la liste d'un ami se lit seulement : la base refuserait l'ajout)
     const input = h('input', { class: 'input', type: 'text', maxlength: 80, placeholder: 'Nouvelle liste…', 'aria-label': 'Nom de la nouvelle liste' });
     const create = h('form', { class: 'social__row', novalidate: true }, input, h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus', 16), 'Créer'));
     create.addEventListener('submit', async (event) => {
@@ -362,8 +363,9 @@ export function renderList(root, listId) {
         } }, icon('trash', 16), 'Supprimer')));
     // -------- ami : quitter la liste
     const leave = () => h('div', { class: 'settings__actions' }, h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: async (event) => {
-      event.currentTarget.disabled = true;
-      try { await removeMember(list.id, state.user.id); toast('Tu ne vois plus cette liste'); location.hash = '#/listes'; } catch (error) { toast(`Impossible : ${error.message}`, 'error'); }
+      const button = event.currentTarget;
+      button.disabled = true;
+      try { await removeMember(list.id, state.user.id); toast('Tu ne vois plus cette liste'); location.hash = '#/listes'; } catch (error) { button.disabled = false; toast(`Impossible : ${error.message}`, 'error'); }
     } }, 'Ne plus voir cette liste'));
 
     body.replaceChildren(

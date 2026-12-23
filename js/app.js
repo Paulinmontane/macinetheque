@@ -30,6 +30,7 @@ let leaveView = null; // fonction de nettoyage de la page affichée
 let recovering = urlAuth.type === 'recovery'; // arrivé par un lien « mot de passe oublié »
 let loadingUser = null; // identifiant du compte en cours de chargement
 let justSignedIn = false; // connexion à l'instant (compteur « connexions » du jour)
+let shownFor = null; // identifiant du compte pour lequel cette page a déjà affiché le site
 let early = null; // { id, ready } : affichage depuis la copie de l'appareil lancé avant la réponse de Supabase
 const scrollMemory = new Map(); // position de défilement de chaque page-liste
 
@@ -339,6 +340,10 @@ async function onSession(session, event = null) {
     return;
   }
   rememberEmail(session.user.email); // pour « Email oublié ? » et la prochaine connexion sur cet appareil
+  // Un AUTRE compte que celui déjà affiché dans cette page (téléphone partagé, autre onglet) : on repart d'une page
+  // neuve, pour que rien de gardé en mémoire (amis, badges, tuto…) ne passe d'un compte à l'autre.
+  // (seulement si la session est bien enregistrée sur l'appareil : sinon la recharger la perdrait)
+  if (shownFor && shownFor !== session.user.id && storedUser()?.id === session.user.id) { showLoading(); location.reload(); return; }
   // ouverture instantanée lancée au démarrage (start) : on attend qu'elle ait fini, puis on vérifie la copie
   // (Supabase peut prévenir deux fois de suite au démarrage : les deux attendent le même affichage, une seule vérification)
   if (early && early.id === session.user.id) {
@@ -380,6 +385,7 @@ function showApp() {
   // une visite comptée au plus une fois par session (simple compteur du jour)
   try { if (!sessionStorage.getItem('macinetheque:visite')) { sessionStorage.setItem('macinetheque:visite', '1'); trackEvent('visit'); } } catch { /* navigation privée */ }
   if (justSignedIn) { trackEvent('login'); justSignedIn = false; }
+  shownFor = state.user.id;
   const splash = app.querySelector('.splash'); // écran de démarrage (logo) : il s'effacera en douceur
   showShell();
   route();

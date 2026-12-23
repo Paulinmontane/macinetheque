@@ -512,6 +512,24 @@ const NEXT = '2026-12-04';
   }
 }
 
+// ---------------------------------------------------------------------------
+//  V8 mission 7 : très gros compte (la base ne renvoie jamais plus de 1 000 lignes à la fois)
+// ---------------------------------------------------------------------------
+{
+  const u = await mkUser('immense'); await subscribe(u);
+  const show = `9${String(Date.now()).slice(-7)}`;
+  const item = (await rest(u, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'tvmaze', source_id: show, type: 'serie', title: 'Feuilleton' } })).data[0];
+  const back = (n) => new Date(Date.parse(`${DAY}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+  // 1 150 épisodes vus ; les 3 derniers jours de la série de jours sont dans les toutes dernières lignes
+  const seen = Array.from({ length: 1150 }, (_, i) => ({ user_id: u.id, item_id: item.id, season: 1 + Math.floor(i / 50), episode: 1 + (i % 50), watched_on: i < 1147 ? back(60 + (i % 40)) : back(1150 - i) }));
+  for (let i = 0; i < seen.length; i += 500) { const r = await rest(u, 'ratings', { method: 'POST', body: seen.slice(i, i + 500) }); if (r.status !== 201) throw new Error(JSON.stringify(r.data)); }
+  tvmaze.set(show, [{ season: 23, number: 50, name: 'Déjà vu', airdate: back(1) }]);
+  await cron(at(DAY, 18, 2), [u]);
+  ok((await rows(u, '&kind=eq.series')).length === 0, '1 150 épisodes vus : le dernier, déjà vu, n’est pas annoncé', await rows(u, '&kind=eq.series'));
+  const n = await rows(u, '&kind=eq.streak');
+  ok(n.length === 1 && /3 jours/.test(`${n[0].title} ${n[0].body}`), '… et la série de 3 jours est bien vue', n);
+}
+
 phone.close();
 console.log(`\n${pass} réussis, ${fail} échoués`);
 process.exit(fail ? 1 : 0);

@@ -10,7 +10,9 @@
 //  Qui le voit est décidé par la base (catégorie « activity » des choix de
 //  partage, js/views/privacy.js) : publier ne montre rien à personne tant que
 //  je n'ai pas choisi de partager mon activité.
-//  Un même événement n'est enregistré qu'une fois (index unique côté base).
+//  Un même événement n'est enregistré qu'une fois (index unique côté base) :
+//  une note corrigée met à jour la ligne déjà publiée (migration_v8_potes.sql),
+//  une note retirée l'efface.
 // ============================================================================
 import { sb } from './supabase.js';
 import { state } from './store.js';
@@ -38,6 +40,21 @@ export async function publishActivity(kind, item = null, extra = {}) {
   try {
     // déjà publié (même œuvre, même saison…) : la base refuse le doublon, on l'ignore
     const { error } = await sb.from('activity').insert(row);
-    if (error && !/duplicate|23505/i.test(error.message)) console.warn('[Activité]', error.message);
+    if (error && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) console.warn('[Activité]', error.message);
+    // note corrigée : mes amis voient la nouvelle, sans nouvelle ligne ni nouvelle notification
+    else if (error && kind === 'rated') await myRated(sb.from('activity').update({ rating: row.rating }), row);
+  } catch (error) { console.warn('[Activité]', error?.message); }
+}
+
+/** Ma ligne « a noté » pour cette œuvre. */
+const myRated = (query, { source, source_id }) => query
+  .eq('user_id', state.user.id).eq('kind', 'rated').eq('source', source).eq('source_id', String(source_id));
+
+/** La note de l'œuvre est retirée : « a noté » disparaît du fil (avec ses réactions). Ne lève jamais d'erreur. */
+export async function retractRating(item) {
+  if (!state.social || !state.user || !item?.source) return;
+  try {
+    const { error } = await myRated(sb.from('activity').delete(), item);
+    if (error) console.warn('[Activité]', error.message);
   } catch (error) { console.warn('[Activité]', error?.message); }
 }

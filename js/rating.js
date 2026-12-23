@@ -42,9 +42,11 @@ export function splitRating(value) {
 /**
  * Note correspondant à une position dans une étoile (0 = bord gauche, 1 = bord droit).
  *   n : numéro de l'étoile (1 à 5), halves : demi-étoiles autorisées ?
+ * Pile au milieu = étoile entière. Le navigateur arrondit la position du doigt au pixel : sans la petite
+ * marge (1 pixel sur une étoile de 44), le milieu donnait 3,5 ou 4 au hasard (iPhone SE).
  */
 export function ratingFromFraction(n, fraction, halves = true) {
-  return halves && fraction < 0.5 ? n - 0.5 : n;
+  return halves && fraction < 0.48 ? n - 0.5 : n;
 }
 
 // ---------------------------------------------------------------------------

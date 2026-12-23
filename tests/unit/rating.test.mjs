@@ -20,7 +20,7 @@ check('formatRating : 4 → « 4 », 3,5 → « 3,5 », 0,5 → « 0,5 »', R.fo
 check('splitRating : 3,5 → 3 pleines + moitié ; 4 → 4 pleines ; 0,5 → 0 + moitié ; null → rien',
   JSON.stringify([R.splitRating(3.5), R.splitRating(4), R.splitRating(0.5), R.splitRating(null)]) === JSON.stringify([{ full: 3, half: true }, { full: 4, half: false }, { full: 0, half: true }, { full: 0, half: false }]));
 check('ratingFromFraction : moitié gauche → demi-étoile, moitié droite → entière ; sans demi-étoiles toujours entière',
-  R.ratingFromFraction(4, 0.2) === 3.5 && R.ratingFromFraction(4, 0.5) === 4 && R.ratingFromFraction(4, 0.9) === 4 && R.ratingFromFraction(4, 0.1, false) === 4 && R.ratingFromFraction(1, 0.1) === 0.5);
+  R.ratingFromFraction(4, 0.2) === 3.5 && R.ratingFromFraction(4, 0.47) === 3.5 && R.ratingFromFraction(4, 0.499) === 4 && R.ratingFromFraction(4, 0.5) === 4 && R.ratingFromFraction(4, 0.9) === 4 && R.ratingFromFraction(4, 0.1, false) === 4 && R.ratingFromFraction(1, 0.1) === 0.5);
 
 // ---- répartition : 10 barres, une par demi-étoile ; ancien format de récap (5 barres) lu comme avant
 const dist = R.distributionOf([1, 3.5, 3.5, 5, 0.5, null, 7, 3.3]);

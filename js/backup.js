@@ -12,7 +12,7 @@
 //    une règle claire (la plus récente par défaut) après une sauvegarde de sécurité.
 // ============================================================================
 import { sb } from './supabase.js';
-import { state, findSameWork, withKnownId, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings } from './store.js';
+import { state, findSameWork, withKnownId, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings, readPages } from './store.js';
 import { todayISO } from './utils.js';
 import { validRating } from './rating.js';
 import { makeIndex } from './identity.js';
@@ -23,7 +23,8 @@ export const VERSION = 4;
 export const MAX_FILE_BYTES = 60 * 1024 * 1024; // au-delà, ce n'est pas une sauvegarde de MaCinéthèque
 
 /** Colonnes qui n'appartiennent pas à l'œuvre elle-même (identifiants propres à un compte). */
-const OWN_ONLY = ['user_id'];
+// (« pending » et « base » : note donnée hors ligne, pas encore envoyée ; propres à cet appareil)
+const OWN_ONLY = ['user_id', 'pending', 'base'];
 const withoutOwner = (row) => Object.fromEntries(Object.entries(row).filter(([key]) => !OWN_ONLY.includes(key)));
 
 // ---------------------------------------------------------------------------
@@ -35,8 +36,8 @@ async function readLists() {
   const { data: lists, error } = await sb.from('lists').select('id, name, description, emoji, visibility').eq('user_id', state.user.id);
   if (error || !lists?.length) return [];
   const byList = new Map();
-  const all = await sb.from('list_items').select('list_id, source, source_id, type, title, year, poster_url, position, added_at')
-    .in('list_id', lists.map((l) => l.id)).order('position');
+  const all = await readPages(() => sb.from('list_items').select('list_id, source, source_id, type, title, year, poster_url, position, added_at')
+    .in('list_id', lists.map((l) => l.id)).order('position').order('id'));
   for (const row of all.data || []) {
     const { list_id, ...rest } = row;
     if (!byList.has(list_id)) byList.set(list_id, []);
@@ -232,6 +233,7 @@ export const STRATEGIES = {
   file: { label: 'Prendre celle du fichier', hint: 'Le fichier remplace ce qui est différent.' },
 };
 const FIELDS = ['rating', 'comment', 'watched_on'];
+const FILL_ONLY = ['seen_with', 'seen_where']; // « avec qui, où » (V8) : ajoutés s'ils manquent, jamais remplacés
 const same = (a, b) => (a ?? null) === (b ?? null);
 
 /**
@@ -255,7 +257,8 @@ export function mergeNote(mine, theirs, strategy = 'recent') {
     merged[field] = fileWins ? b : a;
     conflicts.push({ field, mine: a, theirs: b, take: fileWins ? 'file' : 'mine' });
   }
-  return { merged, conflicts, fills, changed: FIELDS.some((f) => !same(merged[f], mine[f] ?? null)) };
+  if (state.potes) for (const field of FILL_ONLY) if (!mine[field]?.length && theirs[field]?.length) { merged[field] = theirs[field]; fills.push(field); }
+  return { merged, conflicts, fills, changed: fills.length > 0 || FIELDS.some((f) => !same(merged[f], mine[f] ?? null)) };
 }
 
 /**
@@ -389,7 +392,7 @@ export async function applyBackup(data, onProgress = () => {}, { strategy = 'rec
       }));
       if (fresh.length) result.added += (await importViewings(withKnownId(base), fresh)).added;
       for (const { n, merged } of w.rows.filter((r) => r.kind === 'update')) {
-        await saveRating(withKnownId(base), { season: n.season, episode: n.episode }, { rating: merged.rating, comment: merged.comment, watched_on: merged.watched_on });
+        await saveRating(withKnownId(base), { season: n.season, episode: n.episode }, merged);
         result.updated += 1;
       }
       if (w.watch) { await addToWatchlist(withKnownId(base)); result.watch += 1; }

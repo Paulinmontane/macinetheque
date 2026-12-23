@@ -402,6 +402,17 @@ if (want(5) && PHONE) {
   await wait(p, 900);
   const card0 = await p.evaluate(() => { const c = document.querySelector('#view .recos .swipe__card'); return { t: getComputedStyle(c).transform, anims: c.getAnimations().length, title: c.querySelector('.reco__title')?.textContent }; });
   check('glissement trop court → la carte revient à sa place, rien d’enregistré', card0.title === t2 && (card0.t === 'none' || /matrix\(1, 0, 0, 1, 0, 0\)/.test(card0.t)) && card0.anims === 0 && (await dismissedCount()) === d0 + 1, JSON.stringify(card0));
+  // la base ne répond pas : la carte revient et le site le dit
+  await p.route('**/rest/v1/dismissed_suggestions*', (route) => (route.request().method() === 'GET' ? route.fallback() : route.abort()));
+  const avant = p.errors.length;
+  y = await cardY(0);
+  await swipe(p, [W * 0.7, y], [W * 0.05, y + 4], { steps: 12 });
+  const dit = await p.waitForSelector('.confirm--error', { timeout: 5000 }).then(() => true, () => false);
+  await p.unroute('**/rest/v1/dismissed_suggestions*');
+  check('glisser sans réseau → « Échec de l’enregistrement », la carte est revenue', dit && (await titleOf(0)) === t2 && (await dismissedCount()) === d0 + 1);
+  if (dit) await p.getByRole('button', { name: 'Fermer' }).click();
+  await wait(p, 500);
+  p.errors.splice(avant, p.errors.length, ...p.errors.slice(avant).filter((e) => !/Load failed|Failed to fetch/.test(e))); // (la panne est voulue)
   // un défilement vertical sur une carte ne la fait pas glisser
   y = await cardY(1);
   await swipe(p, [W * 0.5, y + 40], [W * 0.56, y - 140], { steps: 10 });

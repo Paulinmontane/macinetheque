@@ -3,7 +3,7 @@
 //  Les règles d'accès (propriétaire, ami invité) sont vérifiées par la base.
 // ============================================================================
 import { sb } from './supabase.js';
-import { state } from './store.js';
+import { state, readPages } from './store.js';
 
 function check({ data, error }) {
   if (error) {
@@ -84,7 +84,7 @@ export async function fetchList(id) {
   // réseau au lieu de deux l'un après l'autre (sur un téléphone en 4G lent, 150 ms gagnées)
   const [listRes, items, members] = await Promise.all([
     sb.from('lists').select('*').eq('id', id).maybeSingle(),
-    sb.from('list_items').select('*').eq('list_id', id).order('position').order('id'),
+    readPages(() => sb.from('list_items').select('*').eq('list_id', id).order('position').order('id')),
     sb.from('list_members').select('user_id').eq('list_id', id),
   ]);
   const list = check(listRes);

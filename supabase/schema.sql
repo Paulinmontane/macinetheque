@@ -4126,6 +4126,7 @@ notify pgrst, 'reload schema';
 --       movie_night_members), lues et écrites SEULEMENT par les fonctions
 --       ci-dessous : personne ne voit le vote d'un autre avant le résultat.
 --    4. Deux types de notifications de plus : « recos » et « soiree ».
+--    5. Fil d'activité : corriger une note corrige aussi la ligne déjà publiée.
 --
 --  Sans ce fichier, le site marche comme avant : ces options restent cachées
 --  (le site demande potes_ready()).
@@ -4438,7 +4439,17 @@ revoke all on function public.nights_finish_due() from public, anon, authenticat
 grant execute on function public.nights_finish_due() to service_role;
 
 -- ----------------------------------------------------------------------------
--- 5. Le site demande : ce fichier est-il collé ? (en dernier : tout le reste est prêt)
+-- 5. Fil d'activité : une note corrigée se corrige aussi dans le fil de mes amis
+--    (la même ligne : ses réactions restent, aucune nouvelle notification).
+-- ----------------------------------------------------------------------------
+revoke update on public.activity from authenticated;
+grant update (rating) on public.activity to authenticated; -- (la note, rien d'autre)
+drop policy if exists "activité : corriger la sienne" on public.activity;
+create policy "activité : corriger la sienne" on public.activity for update to authenticated
+  using ((select auth.uid()) = user_id and kind = 'rated') with check ((select auth.uid()) = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 6. Le site demande : ce fichier est-il collé ? (en dernier : tout le reste est prêt)
 -- ----------------------------------------------------------------------------
 create or replace function public.potes_ready() returns boolean language sql immutable set search_path = '' as $$ select true $$;
 revoke all on function public.potes_ready() from public, anon;
