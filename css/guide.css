@@ -112,6 +112,10 @@
 .visit__opt input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
 .visit__opt-text { display: grid; gap: 2px; }
 .visit__opt-text small { color: var(--muted); font-size: 0.86rem; line-height: 1.35; }
+.visit__feats { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
+.visit__feat { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.visit__feat:first-child { border-top: 0; }
+.visit__feat-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line); color: var(--title); }
 .visit__pseudo { display: grid; gap: 6px; }
 
 /* au-dessus de la visite : la barre « Ajouté · Annuler », sans cacher les boutons du bas */

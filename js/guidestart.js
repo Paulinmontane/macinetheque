@@ -1,6 +1,6 @@
 // ============================================================================
 //  Démarrage du tuto (V8, mission 5), une fois les données vérifiées :
-//    1. nouveau compte, ou écran du premier lancement pas encore fait → la visite ;
+//    1. visite obligatoire pas encore vue en entier (tous les comptes) → la visite ;
 //    2. sinon, une mise à jour pas encore montrée → « Quoi de neuf » ;
 //    3. dans tous les cas, l'écoute des astuces.
 //  (chargé à la demande par js/app.js : il ne retarde pas l'ouverture du site)
@@ -38,7 +38,7 @@ export async function startGuide() {
     const fresh = !state.ratings.length && !state.watchlist.size; // compte tout neuf : tout est nouveau, pas de « Quoi de neuf »
     if (!(await quiet(120, { typing: false })) || !same()) return;
     if (fresh) markNewsSeen();
-    await openVisit();
+    await openVisit({ required: true });
     return; // « Quoi de neuf » attend la prochaine ouverture
   }
   if (newsWanted()) {
