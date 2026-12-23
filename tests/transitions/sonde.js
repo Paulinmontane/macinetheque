@@ -7,6 +7,7 @@
 //    - coupures     : une fenêtre est retirée alors qu'on la voyait encore, ou apparaît d'un coup ;
 //    - page vide    : la page n'a plus rien d'affiché pendant une ou plusieurs images ;
 //    - restes       : calque, voile ou style oublié à la fin ;
+//    - glides       : nombre de blocs qui ont glissé ;
 //    - reponse      : temps entre l'appui et le premier changement dans la page.
 // ============================================================================
 (() => {
@@ -30,6 +31,16 @@
     cache.set(el, o);
     return o;
   };
+  // heure de fin prévue du départ de chaque fenêtre (elle ou son panneau) : retirée avant, elle est coupée
+  const ends = (a, t) => {
+    const layer = t.closest?.(OVERLAY); if (!layer || (t !== layer && t.parentElement !== layer)) return;
+    const last = (a.startTime ?? document.timeline.currentTime) + Number(a.effect.getComputedTiming().endTime);
+    if (Number.isFinite(last)) s.ends.set(layer, Math.max(s.ends.get(layer) || 0, last));
+  };
+  document.addEventListener('transitionrun', (event) => {
+    if (!s || !event.target.getAnimations) return;
+    for (const a of event.target.getAnimations()) if (a.transitionProperty) ends(a, event.target);
+  }, true);
   function sample() {
     const W = window.innerWidth; const H = window.innerHeight;
     const moving = new Set();
@@ -38,6 +49,8 @@
       const prop = a.transitionProperty || '';
       if (prop && !/transform|translate|scale|width|height|top|left|bottom|grid|padding|margin/.test(prop)) continue;
       moving.add(t);
+      ends(a, t);
+      if (/^mc-glide/.test(a.id)) s.glides.add(t);
     }
     const isMoving = (el) => { for (let n = el; n; n = n.parentElement) if (moving.has(n)) return true; return false; };
     const cache = new Map(); const marks = new Map(); const seen = new Map(); let inView = 0;
@@ -70,14 +83,17 @@
   const observer = new MutationObserver((records) => {
     if (!s) return;
     if (s.tap != null && s.first == null && records.some((r) => !(r.target.closest?.('.topbar .icon-btn') && r.type === 'attributes') && !(r.type === 'attributes' && /is-pressing/.test(`${r.oldValue || ''}${r.target.className}`)))) s.first = Math.round(performance.now() - s.t0 - s.tap);
+    // le dernier relevé date d'une image : sur une machine lente la fenêtre y est encore visible, on vérifie
+    // donc aussi que son animation de départ est allée jusqu'au bout
+    const now = document.timeline.currentTime;
     for (const r of records) {
-      for (const n of r.removedNodes) if (n.nodeType === 1 && s.layers.has(n)) { const l = s.layers.get(n); if (l.op > 0.06 && l.shown > 0.04) s.cuts.push(`${describe(n)} retirée encore visible (opacité ${l.op.toFixed(2)}, ${Math.round(l.shown * 100)} % à l’écran)`); }
+      for (const n of r.removedNodes) if (n.nodeType === 1 && s.layers.has(n)) { const l = s.layers.get(n); if (l.op > 0.06 && l.shown > 0.04 && !(now >= s.ends.get(n) - 20 && now < s.ends.get(n) + 400)) s.cuts.push(`${describe(n)} retirée encore visible (opacité ${l.op.toFixed(2)}, ${Math.round(l.shown * 100)} % à l’écran)`); }
     }
   });
   for (const type of ['pointerup', 'click']) document.addEventListener(type, () => { if (s && s.tap == null) s.tap = performance.now() - s.t0; }, true);
   window.__trans = {
     start(el = null) {
-      s = { t0: performance.now(), frames: [], layers: new Map(), cuts: [], tap: null, first: null, el, key: el ? baseKey(el) : null, hash: location.hash };
+      s = { t0: performance.now(), frames: [], layers: new Map(), glides: new Set(), ends: new Map(), cuts: [], tap: null, first: null, el, key: el ? baseKey(el) : null, hash: location.hash };
       observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true, attributeOldValue: true });
       s.frames.push(sample());
       s.known = new Set(s.layers.keys());
@@ -88,7 +104,7 @@
       s.frames.push(sample());
       cancelAnimationFrame(s.raf);
       const { frames, layers, cuts, el, key, known } = s;
-      const out = { moved: location.hash !== s.hash, first: s.first, jumps: [], blinks: [], cuts: [...cuts], pops: [], empty: 0, loading: 0, left: [], redrawn: false, frames: frames.length };
+      const out = { moved: location.hash !== s.hash, first: s.first, jumps: [], blinks: [], cuts: [...cuts], pops: [], empty: 0, loading: 0, left: [], redrawn: false, frames: frames.length, glides: s.glides.size };
       const a = frames[0]; const z = frames[frames.length - 1];
       // une page qui défile en douceur (retour en haut…) n'est pas un saut
       const scrolls = frames.slice(1).map((f, i) => f.y - frames[i].y);

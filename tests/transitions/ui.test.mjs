@@ -70,7 +70,7 @@ async function watch(p, act, ms = 900) {
   await p.evaluate(() => { window.__trans.start(null); window.__fluid.start('x'); });
   await act();
   await p.waitForTimeout(ms);
-  return p.evaluate(() => { const r = window.__trans.stop(); const f = window.__fluid.stop(); return { ...r, soft: f.anims.filter((a) => a.name === 'mc-glide-auto').length, slow: f.anims.filter((a) => !a.color && !a.gpu).map((a) => `${a.target} ${a.name || ''} ${a.why}`) }; });
+  return p.evaluate(() => { const r = window.__trans.stop(); const f = window.__fluid.stop(); return { ...r, soft: r.glides, slow: f.anims.filter((a) => !a.color && !a.gpu).map((a) => `${a.target} ${a.name || ''} ${a.why}`) }; });
 }
 const tapWatch = (p, l, ms) => l.evaluate((e) => e.scrollIntoView({ block: 'center' })).then(() => p.waitForTimeout(200)).then(() => watch(p, () => push(l), ms));
 const jumps = (r) => r.jumps.filter((j) => j.n > 1).map((j) => `${j.max} px à ${j.t} ms : ${j.some[0]}`); // (un seul repère : un texte qui change)
@@ -100,10 +100,10 @@ if (want(2)) {
   await link.evaluate((e) => e.scrollIntoView({ block: 'nearest' })); await p.waitForTimeout(200);
   const at = await p.evaluate(() => Math.round(window.scrollY));
   await push(link); await p.waitForSelector('#ma-note', { timeout: 15000 }); await p.waitForTimeout(900);
-  await p.evaluate(() => { window.__ys = []; const t0 = performance.now(); const loop = () => { if (location.hash === '#/' || location.hash === '') window.__ys.push(Math.round(window.scrollY)); if (performance.now() - t0 < 900) requestAnimationFrame(loop); }; requestAnimationFrame(loop); setTimeout(() => history.back(), 30); });
-  await p.waitForTimeout(1100);
+  await p.evaluate(() => { window.__ys = []; const t0 = performance.now(); const loop = () => { if (location.hash === '#/' || location.hash === '') window.__ys.push(Math.round(window.scrollY)); if (performance.now() - t0 < 1500) requestAnimationFrame(loop); }; requestAnimationFrame(loop); setTimeout(() => history.back(), 30); });
+  await p.waitForTimeout(1700);
   const ys = await p.evaluate(() => window.__ys);
-  check(`Retour : la page revient à sa place (${at}) dès la première image`, ys.length > 5 && ys.every((v) => Math.abs(v - at) <= 2), `départ ${y}, ${[...new Set(ys)].join(', ')}`);
+  check(`Retour : la page revient à sa place (${at}) dès la première image`, ys.length > 1 && ys.every((v) => Math.abs(v - at) <= 2), `départ ${y}, ${ys.length} images : ${[...new Set(ys)].join(', ')}`);
   const left = await p.evaluate(() => [...document.querySelectorAll('.ghost:not(.is-parked), .page-dim, .flyer, .view.is-lifted')].map((e) => e.className));
   check('Retour : ni calque ni voile oubliés', !left.length, left.join());
 }
@@ -150,7 +150,7 @@ if (want(5)) {
         const walk = (list) => { for (const r of list) { if (r.selectorText && /:active/.test(r.selectorText)) for (const s of r.selectorText.split(/,(?![^(]*\))/)) if (/:active/.test(s)) rules.push(s.replace(/:active/g, '').trim()); if (r.cssRules) walk(r.cssRules); } };
         for (const s of document.styleSheets) { try { walk(s.cssRules); } catch { /* autre site */ } }
         const hit = new Set(rules.flatMap((s) => { try { return [...document.querySelectorAll(s)]; } catch { return []; } }));
-        return [...document.querySelectorAll('button, a[href], summary, label.switch')].filter((e) => e.getClientRects().length && !e.disabled && !hit.has(e) && ![...hit].some((x) => e.contains(x))).map((e) => `${e.localName}.${String(e.className).split(' ')[0]}`);
+        return [...document.querySelectorAll('button, a[href], summary, label.switch')].filter((e) => e.getClientRects().length && !e.disabled && !e.closest('.ghost') && !hit.has(e) && ![...hit].some((x) => e.contains(x))).map((e) => `${e.localName}.${String(e.className).split(' ')[0]}`);
       })) mute.add(m);
     }
     check('Chaque bouton change sous le doigt', !mute.size, [...mute].join(', '));

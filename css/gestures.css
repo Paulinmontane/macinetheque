@@ -37,13 +37,14 @@ html, body { overscroll-behavior-y: none; }
   a.tile:active, button.tile:active { transform: scale(0.97); }
   /* V8 (mission 8) : TOUT ce qui se touche répond au doigt, tout de suite, même quand la suite attend le réseau.
      Pastilles et cartes : elles s'enfoncent. Liens, lignes et petits boutons sans cadre : ils pâlissent. */
-  .chipbtn:active, .tn-chip:active, .tn-mood:active, .start__tile:active, .subs__item:active, .explore-map:active, .door-card:active, .perso__design:active, .stats-tab:active { transform: scale(0.97); }
+  .chipbtn:active, .tn-chip:active, .tn-mood:active, .start__tile:active, .subs__item:active, .explore-map:active, .door-card:active, .perso__design:active, .stats-tab:active, .recap-card:active { transform: scale(0.97); }
+  .taste__remove:active { transform: scale(0.88); }
   .link:active, .back:active, .brand:active, .privacy-badge:active, .perso__link:active, .ww__toggle:active, .nset__name:active, .pw__eye:active,
-  .lrowlink:active, .lrow__title:active, .lrow__poster:active, .switch:active,
+  .lrowlink:active, .lrow__title:active, .lrow__poster:active, .lrow__handle:active, .rank-row__link:active, .nitem:active, .switch:active,
   #view summary:active, #view a:not([class]):active, #view button:not([class]):active { opacity: 0.55; }
 }
 /* au lâcher, le bouton revient en douceur (poids nul : une transition déjà écrite ailleurs reste prioritaire) */
-:where(.chipbtn, .tn-chip, .tn-mood, .start__tile, .subs__item, .door-card, .perso__design, .stats-tab, .link, .brand, .privacy-badge, .perso__link, .ww__toggle, .nset__name, .pw__eye, .lrowlink, .lrow__title, .lrow__poster, .switch, #view summary) {
+:where(.chipbtn, .tn-chip, .tn-mood, .start__tile, .subs__item, .door-card, .perso__design, .stats-tab, .link, .brand, .privacy-badge, .perso__link, .ww__toggle, .nset__name, .pw__eye, .lrowlink, .lrow__title, .lrow__poster, .rank-row__link, .nitem, .recap-card, .taste__remove, .switch, #view summary) {
   transition: transform 0.16s var(--ease), opacity 0.16s var(--ease);
 }
 /* appui long en cours : l'affiche s'enfonce doucement (le menu s'ouvre à 0,42 s) */

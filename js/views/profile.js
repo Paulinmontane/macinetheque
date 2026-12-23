@@ -12,6 +12,7 @@ import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js'
 import { vanish } from '../ui/motion.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
+import { showThenRefresh } from '../remember.js';
 import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import { openQuickRate } from '../ui/quickrate.js';
