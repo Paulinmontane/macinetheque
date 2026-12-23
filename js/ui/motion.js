@@ -296,8 +296,11 @@ export function vanish(node, { max = 700 } = {}) {
   const running = node.isConnected && node.getAnimations ? node.getAnimations({ subtree: true }).filter((a) => 'transitionProperty' in a && mine(a.effect?.target)) : [];
   const gone = () => { node.remove(); };
   if (!running.length) { gone(); return Promise.resolve(); }
+  // La fenêtre pâlit tout entière : une fois à zéro, plus rien ne se voit. On n'attend pas son panneau, qui peut
+  // bouger plus longtemps : invisible, elle bloquerait les boutons du dessous.
+  const fade = running.filter((a) => a.effect.target === node && a.transitionProperty === 'opacity');
   return Promise.race([
-    Promise.all(running.map((a) => a.finished.catch(() => {}))),
+    Promise.all((fade.length ? fade : running).map((a) => a.finished.catch(() => {}))),
     new Promise((ok) => { setTimeout(ok, max); }),
   ]).then(gone);
 }
