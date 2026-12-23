@@ -212,8 +212,6 @@
 /* Prochainement : de tes réalisateurs et acteurs préférés */
 .up-people__hint { font-size: 0.84rem; margin: 0 0 10px; }
 
-/* Sous-onglets de « Pour toi » : 5 onglets sur téléphone, on fait défiler plutôt que d'écraser */
-@media (max-width: 480px) { .subnav { grid-auto-columns: max-content; } }
 .explore-note:empty { display: none; }
 
 /* ---- V8 mission 3 : bande-annonce et feuille d'une suggestion ---- */

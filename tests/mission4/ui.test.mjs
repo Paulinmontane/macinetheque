@@ -220,6 +220,11 @@ await pB.locator('.lrow__want').first().click();
 await pB.waitForTimeout(1500);
 check('B : « À voir » → « Dans « À voir » »', /Dans « À voir »/.test(await pB.locator('.lrow__want').first().innerText()), await pB.locator('.lrow__want').first().innerText());
 await shot(pB, 'liste-recue');
+// « Ajouter à une liste » : seulement les miennes (la liste d'un ami se lit, la base refuserait l'ajout)
+await pB.evaluate(async () => { const { addToListButton } = await import('/js/views/lists.js'); const bouton = addToListButton({ source: 'tvmaze', source_id: '1', type: 'serie', title: 'Essai' }); document.body.append(bouton); bouton.click(); bouton.remove(); });
+await pB.waitForSelector('.picker .social__row', { timeout: 10000 });
+check('B : « Ajouter à une liste » ne propose pas la liste reçue', (await pB.locator('.picker__row').count()) === 0 && /pas encore de liste/.test(await pB.innerText('.picker')), await pB.innerText('.picker'));
+await pB.keyboard.press('Escape');
 check('B : aucune erreur', pB.errors.length === 0, pB.errors.join(' | '));
 await pB.ctx.close();
 

@@ -9,6 +9,7 @@
 // ============================================================================
 import { h, icon, did } from '../utils.js';
 import { spring, play, release, tracker, rubber, frameMeter, EASE_IN } from './motion.js';
+import { showFailed } from './confirm.js';
 
 const EDGE = 22; // px : bords de l'écran réservés au geste retour du système
 
@@ -96,8 +97,9 @@ export function swipeable(card, { left = null, right = null } = {}) {
         await action.run();
         did('carte-glissee');
       } catch {
-        // échec (réseau…) : la carte revient
+        // échec (réseau…) : la carte revient, et on le dit (sinon le geste semble ignoré)
         settle(out, 0, 0).then(reset);
+        showFailed();
       }
     });
   };

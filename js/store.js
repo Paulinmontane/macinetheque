@@ -829,6 +829,12 @@ function afterFinish(item, before) {
   import('./ui/celebrate.js').then(({ celebrateFinish }) => celebrateFinish(item, t)).catch((error) => console.warn('[Célébration]', error?.message));
 }
 
+/** La note de l'œuvre entière vient d'être retirée : elle disparaît aussi du fil de mes amis. */
+function ratingRemoved(item, season, previous) {
+  if (season != null || previous?.rating == null || !item) return;
+  import('./activity.js').then(({ retractRating }) => retractRating(item)).catch(() => {});
+}
+
 /**
  * Crée ou modifie une note. `target` = { season, episode } (vides pour l'œuvre).
  * `patch` peut contenir rating, comment, watched_on, runtime — chacun est
@@ -882,6 +888,7 @@ async function saveRatingNow(itemData, target, patch) {
   }
   emit();
   afterFinish(item, before);
+  if (saved.rating == null) ratingRemoved(item, season, current);
   return { item, rating: saved, removedFromWatchlist };
 }
 
@@ -1017,6 +1024,7 @@ export const deleteRating = serial(async (itemId, season = null, episode = null)
   const saved = savedRow(current); // (null : note donnée hors ligne, la base ne la connaît pas encore)
   if (saved) check(await sb.from('ratings').delete().eq('id', saved.id));
   dropPending(itemId, { season, episode }); // sinon elle reviendrait au retour du réseau
+  ratingRemoved(state.items.get(itemId), season, saved);
   state.ratings = state.ratings.filter((row) => row !== current);
   await cleanupItem(itemId);
   emit();

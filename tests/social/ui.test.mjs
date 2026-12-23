@@ -142,6 +142,22 @@ await pb.waitForTimeout(800);
 check('commentaire publié et affiché', (await pb.locator('#view .feed__comments').innerText()).includes('Trop bien la fin'));
 await pb.screenshot({ path: `${shots}/fil-iphone.png`, fullPage: true });
 
+// ---- fil : une note corrigée se corrige chez l'ami (même ligne, réaction gardée), une note retirée disparaît
+const noter = (rating) => pa.evaluate(async ([id, r]) => { const s = await import('/js/store.js'); await s.saveRating(s.state.items.get(id), {}, { rating: r }); }, [film.id, rating]);
+const mesNotes = async () => { await pa.waitForTimeout(700); return (await rest(A, 'activity?kind=eq.rated&select=id,rating,title')).data; };
+await noter(2);
+const [premiere] = await mesNotes();
+await rest(B, 'activity_reactions', { method: 'POST', body: { activity_id: premiere?.id, user_id: B.id, emoji: 'coeur' } });
+await noter(4.5);
+const corrigees = await mesNotes();
+check('fil : note corrigée de 2 à 4,5 → la même ligne, avec la nouvelle note', premiere?.rating === 2 && corrigees.length === 1 && corrigees[0].id === premiere.id && corrigees[0].rating === 4.5, JSON.stringify({ premiere, corrigees }));
+await rest(A, `activity?id=eq.${premiere.id}`, { method: 'PATCH', body: { title: 'Autre titre' } });
+await rest(B, `activity?id=eq.${premiere.id}`, { method: 'PATCH', body: { rating: 1 } });
+const intacte = (await mesNotes())[0];
+check('fil : je ne corrige que la note, et personne ne corrige à ma place', intacte.title === 'Dune' && intacte.rating === 4.5, JSON.stringify(intacte));
+await noter(null);
+check('fil : note retirée → la ligne disparaît', (await mesNotes()).length === 0);
+
 // ---- mode clair + iPhone : pages principales sans erreur ni « null »
 const pl = await open(b, { phone: true, light: true });
 await login(pl, A);
