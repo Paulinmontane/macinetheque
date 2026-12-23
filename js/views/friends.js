@@ -8,6 +8,7 @@ import { h, icon, EMOJI_ICONS, toast, formatNumber, formatDate, debounce } from 
 import { state } from '../store.js';
 import { SITE_URL } from '../supabase.js';
 import { onPageRefresh } from '../live.js';
+import { showThenRefresh } from '../remember.js';
 import { poster, itemUrl, typeLabel, emptyState, pageHeader } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import {
@@ -96,12 +97,12 @@ export function renderFriends(root, { query = '' } = {}) {
   if (state.potes) fillRecoLine(recos);
 
   const pseudoNow = () => state.profile?.pseudo || '';
-  const reload = () => draw();
+  const reload = () => draw({ early: false, force: true });
 
   /** Envoie une demande d'ami et dit clairement ce qui s'est passé. */
   async function send(pseudo, input) {
     const text = pseudo.trim();
-    if (!text) return;
+    if (!text) { input?.focus(); return; } // (rien d'écrit : le curseur va dans le champ)
     try {
       const result = await friendRequest(text);
       const messages = {
@@ -317,132 +318,144 @@ export function renderFriends(root, { query = '' } = {}) {
     return row;
   }
 
-  async function draw() {
-    try {
-      const ships = await loadFriendships();
-      const { incoming, outgoing } = ships;
-      const [feed, choices, following, sharing] = await Promise.all([
-        state.social ? friendsFeed().catch(() => null) : friendsActivity().catch(() => []),
-        state.social ? loadFriendShares().catch(() => new Map()) : Promise.resolve(new Map()),
-        state.social ? loadFollowing().catch(() => []) : Promise.resolve([]),
-        state.social ? sharedWithMe(ships.friends.map((f) => f.id)).catch(() => null) : Promise.resolve(null),
-      ]);
-      // V7 : en haut l'ami qui me partage tout, tout en bas celui qui ne me partage rien (puis par pseudo)
-      const sharedBy = (p) => sharing?.get(p.id) ?? 0;
-      const friends = sharing
-        ? [...ships.friends].sort((a, b) => sharedBy(b) - sharedBy(a) || a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity: 'base' }))
-        : ships.friends;
-      if (!alive) return;
-      const act = (label, fn, cls = 'btn btn--small') => {
-        const button = h('button', { class: cls, type: 'button' }, label);
-        button.addEventListener('click', async () => {
-          button.disabled = true;
-          try { await fn(); } catch (error) { toast(`Action impossible : ${error.message}`, 'error'); }
-          if (alive) reload();
-        });
-        return button;
-      };
-      const confirmRemove = (person) => act('Retirer', async () => {
-        if (!confirm(`Retirer ${person.pseudo} de tes amis ?`)) return;
-        await friendRemove(person.id);
-        toast(`${person.pseudo} retiré de tes amis`);
-      }, 'btn btn--small btn--ghost');
-      const confirmBlock = (person) => act('Bloquer', async () => {
-        if (!confirm(`Bloquer ${person.pseudo} ? Vous ne serez plus amis et cette personne ne pourra plus te trouver ni te demander en ami.`)) return;
-        await blockUser(person.id);
-        toast(`${person.pseudo} est bloqué`);
-      }, 'btn btn--small btn--ghost');
-      // rappel de ce que chaque ami voit de moi
-      const seesLine = (person) => {
-        if (!state.social) return '';
-        const choice = choices.get(person.id);
-        if (!choice) return 'Ne voit rien de toi (à choisir)';
-        return `De toi, ${sharesSummary(choice.shares || defaultShares())}`;
-      };
-      // ce que l'ami me partage (V7, en petit)
-      const sharesLine = (person) => {
-        if (!sharing) return '';
-        const n = sharedBy(person);
-        return n >= CATEGORY_KEYS.length ? 'Te partage tout' : n ? `Te partage ${n} catégorie${n > 1 ? 's' : ''} sur ${CATEGORY_KEYS.length}` : 'Ne te partage rien';
-      };
-      /** Ligne d'un ami (V7, aérée) : toute la ligne ouvre son profil ; « … » montre Retirer / Bloquer. */
-      const friendRow = (p) => {
-        const actions = h('div', { class: 'friend-row__menu', hidden: true }, confirmRemove(p), ...(state.social ? [confirmBlock(p)] : []));
-        const more = h('button', { class: 'icon-btn friend-row__more', type: 'button', 'aria-label': `Plus d’actions pour ${p.pseudo}`, 'aria-expanded': 'false' }, icon('more', 20));
-        more.addEventListener('click', () => { const open = actions.hidden; actions.hidden = !open; more.setAttribute('aria-expanded', String(open)); });
-        const line = sharesLine(p);
-        const sees = seesLine(p);
-        return h('li', { class: 'friend-row', dataset: { shared: String(sharedBy(p)) } },
-          h('div', { class: 'friend-row__main' },
-            h('a', { class: 'friend-row__link', href: state.social ? `#/profil/${p.id}` : `#/ami/${p.id}` },
-              h('span', { class: 'person__avatar', 'aria-hidden': 'true' }, initialsOf(p.pseudo)),
-              h('span', { class: 'friend-row__text' },
-                h('strong', { class: 'friend-row__name' }, p.pseudo),
-                ...(line ? [h('span', { class: 'friend-row__line' }, line)] : []),
-                ...(sees ? [h('span', { class: `friend-row__sees${choices.get(p.id) ? '' : ' is-pending'}` }, sees)] : [])),
-              icon('chevron', 16)),
-            more),
-          actions);
-      };
-      const activity = state.social ? (feed || []) : feed;
+  /** Tout ce que la page montre, lu en une fois. */
+  async function read() {
+    const ships = await loadFriendships();
+    const [feed, choices, following, sharing] = await Promise.all([
+      state.social ? friendsFeed().catch(() => null) : friendsActivity().catch(() => []),
+      state.social ? loadFriendShares().catch(() => new Map()) : Promise.resolve(new Map()),
+      state.social ? loadFollowing().catch(() => []) : Promise.resolve([]),
+      state.social ? sharedWithMe(ships.friends.map((f) => f.id)).catch(() => null) : Promise.resolve(null),
+    ]);
+    return { ships, feed, choices, following, sharing };
+  }
 
-      body.replaceChildren(
-        ...(pseudoNow() ? [] : [pseudoPanel()]),
-        ...(pseudoNow() ? [invitedPanel()].filter(Boolean) : []),
-        ...(incoming.length ? [h('section', { class: 'panel' },
-          h('h2', { class: 'panel__title' }, `Demandes reçues (${incoming.length})`),
-          h('ul', { class: 'people' }, incoming.map((p) => personRow(p,
-            act('Accepter', async () => { await friendAccept(p.id); toast(`${p.pseudo} est maintenant ton ami`); checkPendingPrivacy(); }, 'btn btn--small btn--primary'),
-            act('Refuser', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
-        h('section', { class: 'panel friends__list' },
-          h('div', { class: 'panel__head' },
-            h('h2', { class: 'panel__title' }, `Mes amis${friends.length ? ` (${friends.length})` : ''}`),
-            // simple raccourci (V7) vers « Ce que tes amis voient », dans l'onglet Profil de « Moi »
-            h('a', { class: 'link link--small friends__privacy', href: state.social ? '#/confidentialite' : '#/profil' }, icon('lock', 14), 'Confidentialité')),
-          ...(sharing && friends.length > 1 ? [h('p', { class: 'privacy__note' }, 'Ceux qui te partagent le plus en premier.')] : []),
-          friends.length
-            ? h('ul', { class: 'friend-rows' }, friends.map(friendRow))
-            : h('p', { class: 'muted' }, 'Pas encore d’ami. Ajoute-en un avec son pseudo ou envoie-lui ton lien d’invitation.')),
-        ...(pseudoNow() ? [invitePanel()] : []),
-        ...(outgoing.length ? [h('section', { class: 'panel' },
-          h('h2', { class: 'panel__title' }, 'Demandes envoyées'),
-          h('ul', { class: 'people' }, outgoing.map((p) => personRow(p, h('span', { class: 'muted' }, 'En attente'), act('Annuler', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
-        ...(following.length ? [h('section', { class: 'panel' },
-          h('h2', { class: 'panel__title' }, `Je suis (${following.length})`),
-          h('ul', { class: 'people' }, following.map((p) => personRow(p,
-            h('a', { class: 'btn btn--small', href: `#/profil/${p.id}` }, 'Profil'),
-            act('Ne plus suivre', () => unfollow(p.id), 'btn btn--small btn--ghost')))))] : []),
-        ...(state.social ? [h('section', { class: 'panel' },
-          h('h2', { class: 'panel__title' }, 'Fil de mes amis'),
-          h('p', { class: 'panel__sub' }, 'Ce que tes amis (et les personnes que tu suis) ont choisi de partager, sur 30 jours.'),
-          feed === null ? h('p', { class: 'muted' }, 'Fil indisponible pour le moment.')
-            : activity.length ? h('ul', { class: 'activity feed' }, activity.map(feedRow))
-              : h('p', { class: 'muted' }, 'Rien pour l’instant. Le fil se remplit quand tes amis notent, commencent ou terminent quelque chose.'))]
-          : (activity.length ? [h('section', { class: 'panel' },
-            h('h2', { class: 'panel__title' }, 'Activité de mes amis'),
-            h('p', { class: 'panel__sub' }, 'Leurs dernières notes partagées (30 derniers jours).'),
-            h('ul', { class: 'activity' }, activity.slice(0, 15).map((a) => h('li', { class: 'activity__row' },
-              h('a', { class: 'activity__poster', href: itemUrl(a), 'aria-hidden': 'true', tabindex: '-1' }, poster(a)),
-              h('div', { class: 'activity__text' },
-                h('span', {}, h('strong', {}, a.pseudo), ' a noté '),
-                h('a', { href: itemUrl(a) }, a.title)),
-              starDisplay(a.rating)))))] : [])),
-        h('p', { class: 'muted friends__foot' }, h('a', { href: state.social ? '#/confidentialite' : '#/profil' }, 'Choisir ce que mes amis voient de moi'), ' · ', h('a', { href: '#/listes' }, 'Mes listes')));
-      // lien « commentaire » d'une notification : on montre la discussion
-      if (!scrolledToThread && params.get('activite')) {
-        scrolledToThread = true;
-        document.getElementById(`activite-${params.get('activite')}`)?.scrollIntoView({ block: 'center' });
-      }
-    } catch (error) {
+  function paint({ ships, feed, choices, following, sharing }) {
+    if (!alive) return;
+    const { incoming, outgoing } = ships;
+    // V7 : en haut l'ami qui me partage tout, tout en bas celui qui ne me partage rien (puis par pseudo)
+    const sharedBy = (p) => sharing?.get(p.id) ?? 0;
+    const friends = sharing
+      ? [...ships.friends].sort((a, b) => sharedBy(b) - sharedBy(a) || a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity: 'base' }))
+      : ships.friends;
+    const act = (label, fn, cls = 'btn btn--small') => {
+      const button = h('button', { class: cls, type: 'button' }, label);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { await fn(); } catch (error) { toast(`Action impossible : ${error.message}`, 'error'); }
+        if (alive) reload();
+      });
+      return button;
+    };
+    const confirmRemove = (person) => act('Retirer', async () => {
+      if (!confirm(`Retirer ${person.pseudo} de tes amis ?`)) return;
+      await friendRemove(person.id);
+      toast(`${person.pseudo} retiré de tes amis`);
+    }, 'btn btn--small btn--ghost');
+    const confirmBlock = (person) => act('Bloquer', async () => {
+      if (!confirm(`Bloquer ${person.pseudo} ? Vous ne serez plus amis et cette personne ne pourra plus te trouver ni te demander en ami.`)) return;
+      await blockUser(person.id);
+      toast(`${person.pseudo} est bloqué`);
+    }, 'btn btn--small btn--ghost');
+    // rappel de ce que chaque ami voit de moi
+    const seesLine = (person) => {
+      if (!state.social) return '';
+      const choice = choices.get(person.id);
+      if (!choice) return 'Ne voit rien de toi (à choisir)';
+      return `De toi, ${sharesSummary(choice.shares || defaultShares())}`;
+    };
+    // ce que l'ami me partage (V7, en petit)
+    const sharesLine = (person) => {
+      if (!sharing) return '';
+      const n = sharedBy(person);
+      return n >= CATEGORY_KEYS.length ? 'Te partage tout' : n ? `Te partage ${n} catégorie${n > 1 ? 's' : ''} sur ${CATEGORY_KEYS.length}` : 'Ne te partage rien';
+    };
+    /** Ligne d'un ami (V7, aérée) : toute la ligne ouvre son profil ; « … » montre Retirer / Bloquer. */
+    const friendRow = (p) => {
+      const actions = h('div', { class: 'friend-row__menu', hidden: true }, confirmRemove(p), ...(state.social ? [confirmBlock(p)] : []));
+      const more = h('button', { class: 'icon-btn friend-row__more', type: 'button', 'aria-label': `Plus d’actions pour ${p.pseudo}`, 'aria-expanded': 'false' }, icon('more', 20));
+      more.addEventListener('click', () => { const open = actions.hidden; actions.hidden = !open; more.setAttribute('aria-expanded', String(open)); });
+      const line = sharesLine(p);
+      const sees = seesLine(p);
+      return h('li', { class: 'friend-row', dataset: { shared: String(sharedBy(p)) } },
+        h('div', { class: 'friend-row__main' },
+          h('a', { class: 'friend-row__link', href: state.social ? `#/profil/${p.id}` : `#/ami/${p.id}` },
+            h('span', { class: 'person__avatar', 'aria-hidden': 'true' }, initialsOf(p.pseudo)),
+            h('span', { class: 'friend-row__text' },
+              h('strong', { class: 'friend-row__name' }, p.pseudo),
+              ...(line ? [h('span', { class: 'friend-row__line' }, line)] : []),
+              ...(sees ? [h('span', { class: `friend-row__sees${choices.get(p.id) ? '' : ' is-pending'}` }, sees)] : [])),
+            icon('chevron', 16)),
+          more),
+        actions);
+    };
+    const activity = state.social ? (feed || []) : feed;
+
+    body.replaceChildren(
+      ...(pseudoNow() ? [] : [pseudoPanel()]),
+      ...(pseudoNow() ? [invitedPanel()].filter(Boolean) : []),
+      ...(incoming.length ? [h('section', { class: 'panel' },
+        h('h2', { class: 'panel__title' }, `Demandes reçues (${incoming.length})`),
+        h('ul', { class: 'people' }, incoming.map((p) => personRow(p,
+          act('Accepter', async () => { await friendAccept(p.id); toast(`${p.pseudo} est maintenant ton ami`); checkPendingPrivacy(); }, 'btn btn--small btn--primary'),
+          act('Refuser', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
+      h('section', { class: 'panel friends__list' },
+        h('div', { class: 'panel__head' },
+          h('h2', { class: 'panel__title' }, `Mes amis${friends.length ? ` (${friends.length})` : ''}`),
+          // simple raccourci (V7) vers « Ce que tes amis voient », dans l'onglet Profil de « Moi »
+          h('a', { class: 'link link--small friends__privacy', href: state.social ? '#/confidentialite' : '#/profil' }, icon('lock', 14), 'Confidentialité')),
+        ...(sharing && friends.length > 1 ? [h('p', { class: 'privacy__note' }, 'Ceux qui te partagent le plus en premier.')] : []),
+        friends.length
+          ? h('ul', { class: 'friend-rows' }, friends.map(friendRow))
+          : h('p', { class: 'muted' }, 'Pas encore d’ami. Ajoute-en un avec son pseudo ou envoie-lui ton lien d’invitation.')),
+      ...(pseudoNow() ? [invitePanel()] : []),
+      ...(outgoing.length ? [h('section', { class: 'panel' },
+        h('h2', { class: 'panel__title' }, 'Demandes envoyées'),
+        h('ul', { class: 'people' }, outgoing.map((p) => personRow(p, h('span', { class: 'muted' }, 'En attente'), act('Annuler', () => friendRemove(p.id), 'btn btn--small btn--ghost')))))] : []),
+      ...(following.length ? [h('section', { class: 'panel' },
+        h('h2', { class: 'panel__title' }, `Je suis (${following.length})`),
+        h('ul', { class: 'people' }, following.map((p) => personRow(p,
+          h('a', { class: 'btn btn--small', href: `#/profil/${p.id}` }, 'Profil'),
+          act('Ne plus suivre', () => unfollow(p.id), 'btn btn--small btn--ghost')))))] : []),
+      ...(state.social ? [h('section', { class: 'panel' },
+        h('h2', { class: 'panel__title' }, 'Fil de mes amis'),
+        h('p', { class: 'panel__sub' }, 'Ce que tes amis (et les personnes que tu suis) ont choisi de partager, sur 30 jours.'),
+        feed === null ? h('p', { class: 'muted' }, 'Fil indisponible pour le moment.')
+          : activity.length ? h('ul', { class: 'activity feed' }, activity.map(feedRow))
+            : h('p', { class: 'muted' }, 'Rien pour l’instant. Le fil se remplit quand tes amis notent, commencent ou terminent quelque chose.'))]
+        : (activity.length ? [h('section', { class: 'panel' },
+          h('h2', { class: 'panel__title' }, 'Activité de mes amis'),
+          h('p', { class: 'panel__sub' }, 'Leurs dernières notes partagées (30 derniers jours).'),
+          h('ul', { class: 'activity' }, activity.slice(0, 15).map((a) => h('li', { class: 'activity__row' },
+            h('a', { class: 'activity__poster', href: itemUrl(a), 'aria-hidden': 'true', tabindex: '-1' }, poster(a)),
+            h('div', { class: 'activity__text' },
+              h('span', {}, h('strong', {}, a.pseudo), ' a noté '),
+              h('a', { href: itemUrl(a) }, a.title)),
+            starDisplay(a.rating)))))] : [])),
+      h('p', { class: 'muted friends__foot' }, h('a', { href: state.social ? '#/confidentialite' : '#/profil' }, 'Choisir ce que mes amis voient de moi'), ' · ', h('a', { href: '#/listes' }, 'Mes listes')));
+    // lien « commentaire » d'une notification : on montre la discussion
+    if (!scrolledToThread && params.get('activite')) {
+      scrolledToThread = true;
+      document.getElementById(`activite-${params.get('activite')}`)?.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  /**
+   * Affiche la page : à l'ouverture, d'abord ce qu'on savait déjà (js/remember.js), puis la réponse de la base.
+   * « force » : après une action (accepter, retirer…), on redessine toujours.
+   */
+  async function draw(options) {
+    try { await showThenRefresh('amis', read, paint, options); } catch (error) {
       if (!alive) return;
       console.error(error);
       body.replaceChildren(emptyState({ iconName: 'user', title: 'Amis indisponibles', text: `Impossible de charger tes amis : ${error.message}`,
         action: h('button', { class: 'btn', type: 'button', onClick: reload }, 'Réessayer') }));
     }
   }
-  draw();
+  // (lien vers une discussion : la page doit d'abord être à jour, puis elle défile jusqu'à elle)
+  draw(params.get('activite') ? { early: false, force: true } : { early: true });
   // actualisation : relit demandes, amis et activité (toutes les minutes si la page est visible)
-  onPageRefresh(() => draw(), { every: 60 * 1000 });
+  onPageRefresh(() => draw({ early: false }), { every: 60 * 1000 });
   return () => { alive = false; };
 }
 

@@ -104,7 +104,7 @@
     const name = (n) => (n && n.nodeType === 1 ? `${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''}${n.classList.length ? `.${[...n.classList].slice(0, 2).join('.')}` : ''}` : n ? '#texte' : '?');
     // (un bloc qui GLISSE exprès vers sa nouvelle place (glide, ui/motion.js) ne saute pas à l'écran, même si
     //  Chromium compte parfois son déplacement : vérifié image par image. Ces entrées-là sont mises de côté.)
-    const gliding = (node) => !!node?.getAnimations?.().some((a) => a.id === 'mc-glide');
+    const gliding = (node) => { for (let n = node?.nodeType === 1 ? node : node?.parentElement; n; n = n.parentElement) if (n.getAnimations().some((a) => /^mc-glide/.test(a.id))) return true; return false; };
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         const sources = e.sources || [];

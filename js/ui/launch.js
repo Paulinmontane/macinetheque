@@ -9,7 +9,7 @@
 //  (voir startMotion dans js/app.js) : ils ne retardent pas le démarrage.
 // ============================================================================
 import { h, did } from '../utils.js';
-import { play, release, prefersReducedMotion, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
+import { play, release, liteMotion, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
 
 // Android / Chrome / ordinateur : la proposition « Installer l'appli » du navigateur est gardée pour le
 // bouton de Réglages > Appli (sans bandeau imposé en bas de l'écran). Écoutée dès le démarrage :
@@ -33,7 +33,7 @@ export function revealApp(splash) {
   const layer = h('div', { class: 'launch', 'aria-hidden': 'true' }, splash);
   document.body.append(layer);
   const done = () => layer.remove();
-  if (prefersReducedMotion()) { play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: EASE_OUT }).then(done, done); return; }
+  if (liteMotion()) { play(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: EASE_OUT }).then(done, done); return; }
   const logo = splash.querySelector('.brand') || splash;
   const meter = frameMeter('ouverture');
   Promise.all([

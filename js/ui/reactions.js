@@ -5,6 +5,7 @@
 //  Les calculs (effet de chaque réaction sur mes goûts) sont dans js/reco/profile.js.
 // ============================================================================
 import { h, icon } from '../utils.js';
+import { vanish } from './motion.js';
 import { state, dismissSuggestion, undoDismiss } from '../store.js';
 
 export const REACTIONS = [
@@ -40,9 +41,7 @@ export function closeUndo() {
   clearTimeout(undoTimer);
   const node = undoNode;
   undoNode = null;
-  if (!node) return;
-  node.classList.remove('is-visible');
-  setTimeout(() => node.remove(), 250);
+  vanish(node);
 }
 
 /**

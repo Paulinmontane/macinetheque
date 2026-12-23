@@ -24,6 +24,11 @@ const withEngine = (load) => () => Promise.all([load(), chauffer().catch(() => {
 // Les autres pages (stats, fiche d'une œuvre, amis, réglages…) sont chargées à la demande, au premier
 // passage : le site démarre avec ~40 % du code seulement (voir « pagesLentes » plus bas pour le préchargement).
 
+// V8 (mission 8) : c'est le site qui remet chaque page à sa place (scrollMemory, plus bas), jamais le navigateur.
+// Sinon, à chaque « retour », Safari défile d'abord la page QUITTÉE jusqu'à la position de la page d'avant et
+// l'affiche ainsi pendant une image : la fiche sautait juste avant de repartir.
+try { history.scrollRestoration = 'manual'; } catch { /* rien */ }
+
 const app = document.getElementById('app');
 let view = null; // zone centrale où s'affichent les pages
 let leaveView = null; // fonction de nettoyage de la page affichée
@@ -137,11 +142,12 @@ function showShell() {
 let transitions = null; // js/ui/transitions.js, une fois chargé
 let motionLoading = null;
 function startMotion() {
-  motionLoading ||= Promise.all([import('./ui/transitions.js'), import('./ui/gestures.js')]).then(([moduleT, moduleG]) => {
+  motionLoading ||= Promise.all([import('./ui/transitions.js'), import('./ui/gestures.js'), import('./ui/fluide.js')]).then(([moduleT, moduleG, moduleF]) => {
     transitions = moduleT;
     // la page déjà affichée devient le point de départ de la prochaine transition
     if (view) moduleT.initTransitions({ view, tabOf: tabOfHash, shown: location.hash.startsWith('#/') ? location.hash : '#/' });
     moduleG.startGestures();
+    moduleF.startFluide(); // V8 (mission 8) : après un appui, les blocs glissent au lieu de sauter
   }).catch((error) => {
     motionLoading = null; // (réessayé au prochain affichage)
     logError(`Gestes et transitions : ${error?.message || error}`);

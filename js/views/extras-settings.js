@@ -31,7 +31,12 @@ export function goalSection() {
     save.disabled = false;
   });
   clear.addEventListener('click', async () => {
-    try { await savePrefs({ goal: null }); input.value = ''; toast('Objectif retiré'); } catch (error) { toast(error.message, 'error'); }
+    // la case se vide aussitôt, sans attendre la réponse ; si l'enregistrement échoue, le nombre revient
+    const before = input.value;
+    input.value = '';
+    clear.disabled = true;
+    try { await savePrefs({ goal: null }); toast('Objectif retiré'); } catch (error) { input.value ||= before; toast(error.message, 'error'); }
+    clear.disabled = false;
   });
   return h('section', { class: 'panel' },
     h('h2', { class: 'panel__title' }, 'Objectif de l’année'),

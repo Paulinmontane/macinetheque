@@ -90,3 +90,6 @@ a.stile:active { background: var(--surface-2); }
 .story__nav-btn:disabled { opacity: 0.35; }
 .story__nav-pos { color: var(--faint); font-size: 0.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .story__big--name { font-size: clamp(2.2rem, 11vw, 3.4rem); overflow-wrap: anywhere; }
+/* chiffres de la période d'avant, le temps que les nouveaux arrivent (V8, mission 8) */
+.stats-body > * { transition: opacity 0.2s var(--ease) 0.15s; }
+.stats-body > .is-late { opacity: 0.45; pointer-events: none; }

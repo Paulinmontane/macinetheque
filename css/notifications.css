@@ -110,7 +110,8 @@
 }
 
 /* ---------------------------------------------------------------- écran explicatif (plein écran) */
-.nexplain-open, .nexplain-open body { overflow: hidden; }
+html.nexplain-open { overflow: hidden; }
+html.nexplain-open body { overflow: visible; } /* (voir .has-fullsheet, css/social.css) */
 .nexplain {
   position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; overflow-y: auto; overscroll-behavior: contain;
   padding: calc(24px + var(--safe-top)) var(--gutter) calc(24px + var(--safe-bottom));

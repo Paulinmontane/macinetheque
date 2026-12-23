@@ -11,6 +11,7 @@
 //    - exception = choix propre à un ami (ex. « Jorys voit tout »).
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state } from '../store.js';
 import { emptyState } from '../ui/cards.js';
 import { onPageRefresh } from '../live.js';
@@ -85,8 +86,7 @@ function fullSheet(content, { label, onClose = () => {} }) {
   function close() {
     if (!node.isConnected) return;
     document.removeEventListener('keydown', onKey);
-    node.classList.remove('is-visible');
-    setTimeout(() => node.remove(), 220);
+    vanish(node);
     sheetOpen = false;
     document.documentElement.classList.remove('has-fullsheet');
     onClose();

@@ -5,6 +5,7 @@
 import { sb } from './supabase.js';
 import { state, readPages } from './store.js';
 import { fetchPseudos } from './friends.js';
+import { forget } from './remember.js';
 
 function check({ data, error }) {
   if (error) {
@@ -62,6 +63,7 @@ export async function createList({ name, description = '', emoji = '' }) {
   // (can_edit_list) ne voit pas encore la ligne en cours de création. On relit ensuite.
   const id = crypto.randomUUID();
   countCache = null;
+  forget('liste');
   check(await sb.from('lists').insert({
     id, user_id: state.user.id, name: name.trim(), description: description.trim() || null, emoji: emoji.trim() || null,
   }));
@@ -69,11 +71,13 @@ export async function createList({ name, description = '', emoji = '' }) {
 }
 
 export async function updateList(id, patch) {
+  forget('liste');
   return check(await sb.from('lists').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select().single());
 }
 
 export async function deleteList(id) {
   countCache = null;
+  forget('liste');
   check(await sb.from('lists').delete().eq('id', id));
 }
 
@@ -118,23 +122,28 @@ export async function addToList(listId, item) {
     console.error('[Listes]', error);
     throw new Error(error.message || 'Erreur de base de données');
   }
+  forget('liste');
   sb.from('lists').update({ updated_at: new Date().toISOString() }).eq('id', listId).then(() => {}, () => {});
   return true;
 }
 
 export async function removeFromList(rowId) {
+  forget('liste');
   check(await sb.from('list_items').delete().eq('id', rowId));
 }
 
 export async function setPosition(rowId, position) {
+  forget('liste');
   check(await sb.from('list_items').update({ position }).eq('id', rowId));
 }
 
 export async function addMember(listId, userId) {
+  forget('liste');
   check(await sb.from('list_members').insert({ list_id: listId, user_id: userId }));
 }
 
 export async function removeMember(listId, userId) {
+  forget('liste');
   check(await sb.from('list_members').delete().eq('list_id', listId).eq('user_id', userId));
 }
 

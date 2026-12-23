@@ -38,6 +38,9 @@ export function poster(item, { size = 'thumb', lazy = true, defer = false } = {}
   // sans fondu. Avant, toutes les affiches de la grille refaisaient leur fondu en même temps (60 calques
   // d'animation créés d'un coup, pendant l'affiche qui revient à sa place) : à-coup sur iPhone.
   let asked = performance.now();
+  // V8 (mission 8) : image déjà en mémoire (grille retriée, page redessinée) : elle est prête tout de suite, on ne
+  // passe même pas une image d'écran par la case vide (« load » n'arrive qu'à l'image suivante : ça clignotait)
+  if (img.complete && img.naturalWidth > 0) { img.decoding = 'sync'; box.classList.add('is-instant', 'is-loaded'); }
   img.addEventListener('load', () => { if (performance.now() - asked < 120) box.classList.add('is-instant'); box.classList.add('is-loaded'); });
   img.addEventListener('error', placeholder);
   if (defer) box.load = () => { if (!img.getAttribute('src')) { asked = performance.now(); img.src = url; } };

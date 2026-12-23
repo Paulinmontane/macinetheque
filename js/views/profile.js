@@ -9,8 +9,10 @@
 // ============================================================================
 import { formatRating } from '../rating.js';
 import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
+import { showThenRefresh } from '../remember.js';
 import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
 import { openQuickRate } from '../ui/quickrate.js';
@@ -169,41 +171,43 @@ export function renderProfile(root, target = '', query = '') {
   const body = h('div', { class: 'profile' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement du profil…'));
   root.replaceChildren(...back, body);
 
-  async function load({ fresh = false } = {}) {
+  /** Le profil et ce que cette personne voit de moi (gardé quelques secondes, voir CACHE_MS). */
+  async function read(fresh) {
     const hit = cache.get(key);
     // l'aperçu « comme un ami » est toujours relu : il doit montrer les réglages de partage d'à l'instant
-    if (hit && !fresh && !asViewer && Date.now() - hit.at < CACHE_MS) return hit.view;
-    const view = await profileView(userId, asViewer);
-    cache.set(key, { at: Date.now(), view });
-    return view;
+    let view = hit && !fresh && !asViewer && Date.now() - hit.at < CACHE_MS ? hit.view : null;
+    if (!view) { view = await profileView(userId, asViewer); cache.set(key, { at: Date.now(), view }); }
+    const choice = view?.relation === 'friend' && !preview ? (await loadFriendShares()).get(userId) || null : null;
+    return { view, choice };
   }
 
-  async function draw({ fresh = false } = {}) {
-    let view;
-    let choice = null;
-    try {
-      view = await load({ fresh });
-      if (view?.relation === 'friend' && !preview) choice = (await loadFriendShares()).get(userId) || null;
-    } catch (error) {
-      if (!alive) return;
-      body.replaceChildren(emptyState({ iconName: 'user', title: 'Profil indisponible', text: `Impossible de charger ce profil : ${error.message}`,
-        action: h('button', { class: 'btn', type: 'button', onClick: () => draw({ fresh: true }) }, 'Réessayer') }));
-      return;
-    }
+  let placed = false;
+  function paint({ view, choice }) {
     if (!alive) return;
     if (!view) {
       body.replaceChildren(emptyState({ iconName: 'user', title: 'Profil introuvable', text: 'Ce profil est privé, ou cette personne n’est pas (ou plus) dans tes amis.',
         action: h('a', { class: 'btn', href: '#/amis' }, 'Retour à mes amis') }));
       return;
     }
-    body.replaceChildren(...build(view, { mine: mine && !preview, preview, choice, redraw: () => draw({ fresh: true }) }));
-    // retour depuis une vue détaillée : on retrouve la même position
+    body.replaceChildren(...build(view, { mine: mine && !preview, preview, choice, redraw: () => draw({ fresh: true, force: true }) }));
+    if (placed) return;
+    placed = true;
+    // retour depuis une vue détaillée : on retrouve la même position (une seule fois : ensuite, on ne bouge plus la page)
     const y = scrollOf.get(hash);
     if (y) requestAnimationFrame(() => window.scrollTo(0, y));
   }
-  draw();
+
+  /** Déjà ouvert pendant cette visite : affiché tout de suite, puis relu (js/remember.js). */
+  async function draw({ fresh = false, early = false, force = false } = {}) {
+    try { await showThenRefresh(`profil|${key}`, () => read(fresh), paint, { early: early && !asViewer, force: force || (early && !!asViewer) }); } catch (error) {
+      if (!alive) return;
+      body.replaceChildren(emptyState({ iconName: 'user', title: 'Profil indisponible', text: `Impossible de charger ce profil : ${error.message}`,
+        action: h('button', { class: 'btn', type: 'button', onClick: () => draw({ fresh: true, force: true }) }, 'Réessayer') }));
+    }
+  }
+  draw({ early: true });
   onPageRefresh(() => draw({ fresh: true }));
-  const onPrivacy = () => { cache.clear(); if (alive) draw({ fresh: true }); };
+  const onPrivacy = () => { cache.clear(); if (alive) draw({ fresh: true, force: true }); };
   window.addEventListener('mc:privacy', onPrivacy);
   return () => { alive = false; scrollOf.set(hash, window.scrollY); window.removeEventListener('mc:privacy', onPrivacy); };
 }
@@ -386,7 +390,7 @@ function pickFavorite(field, redraw) {
     h('p', { class: 'modal__sub' }, 'Choisis parmi ta collection (les mieux notés en premier).'), select,
     h('div', { class: 'modal__foot' }, cancel, save));
   const modal = h('div', { class: 'modal' }, panel);
-  const close = () => { modal.classList.remove('is-visible'); setTimeout(() => modal.remove(), 220); };
+  const close = () => { vanish(modal); };
   cancel.addEventListener('click', close);
   modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
   save.addEventListener('click', async () => {
@@ -417,13 +421,13 @@ export function renderFriendWork(root, friendId, source, id) {
   const body = h('div', { class: 'friendwork' }, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
   root.replaceChildren(back, body);
 
-  async function draw() {
-    let data;
-    try { data = await friendWork(friendId, source, id); } catch (error) {
+  async function draw(options = { early: false, force: true }) {
+    try { await showThenRefresh(`oeuvre-ami|${friendId}|${source}|${id}`, () => friendWork(friendId, source, id), paint, options); } catch (error) {
       if (!alive) return;
-      body.replaceChildren(emptyState({ iconName: 'user', title: 'Indisponible', text: error.message, action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') }));
-      return;
+      body.replaceChildren(emptyState({ iconName: 'user', title: 'Indisponible', text: error.message, action: h('button', { class: 'btn', type: 'button', onClick: () => draw() }, 'Réessayer') }));
     }
+  }
+  function paint(data) {
     if (!alive) return;
     if (!data) {
       // rien de partagé sur cette œuvre : on propose seulement la fiche normale
@@ -510,6 +514,6 @@ export function renderFriendWork(root, friendId, source, id) {
       friendsBlock);
     void sh;
   }
-  draw();
+  draw({ early: true });
   return () => { alive = false; };
 }

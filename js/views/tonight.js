@@ -147,8 +147,8 @@ export function renderTonight(root, { query = '' } = {}) {
     if (!session.mates || !present.length) { group = null; groupNote = ''; draw(); return; }
     const pool = tonightPicks(entries, { filters, refusals: refusalWeights(readRefusals()) }).list.slice(0, 80);
     const keys = pool.map((e) => e.key);
-    groupNote = 'On croise vos goûts…';
-    draw();
+    // (dit seulement si ça dure : sinon la ligne arrivait et repartait aussitôt, et la page descendait puis remontait)
+    const patience = setTimeout(() => { if (run === groupRun && !signal.aborted) { groupNote = 'On croise vos goûts…'; draw(); } }, 600);
     const payload = pool.map((e) => ({ k: e.key, q: e.candidate.wikidata_id || (e.candidate.source === 'wikidata' ? e.candidate.source_id : ''), g: (e.candidate.genres || []).slice(0, 6), d: (e.candidate.directors || []).map((p) => p.id).filter(Boolean).slice(0, 4) }));
     const notes = [];
     const perFriend = await Promise.all(present.map(async (friend) => {
@@ -167,6 +167,7 @@ export function renderTonight(root, { query = '' } = {}) {
     let seenKnown = false;
     const { data: seenRows, error: seenError } = await sb.rpc('tonight_seen', { p_friends: present.map((f) => f.id), p_keys: keys });
     if (!seenError) { seen = new Set((seenRows || []).map((r) => r.k)); seenKnown = true; }
+    clearTimeout(patience);
     if (run !== groupRun || signal.aborted) return;
     const counted = perFriend.filter(Boolean);
     const matches = new Map();

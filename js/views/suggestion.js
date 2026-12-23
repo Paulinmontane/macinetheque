@@ -6,6 +6,7 @@
 //  2 premières phrases du résumé. Aucun texte écrit par une IA.
 // ============================================================================
 import { h, icon, formatDuration, isAbort } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { formatRating } from '../rating.js';
 import { state, addToWatchlist } from '../store.js';
 import { remember } from '../catalog.js';
@@ -74,8 +75,7 @@ export function openSuggestion(candidate, { why = [], listed = false, onSeen = (
     controller.abort();
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', shut);
-    modal.classList.remove('is-visible');
-    setTimeout(() => modal.remove(), 220);
+    vanish(modal);
   }
   // Échap ne ferme que la fenêtre du dessus (la note ou la bande-annonce s'ouvrent par-dessus)
   const onKey = (event) => {

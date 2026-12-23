@@ -22,6 +22,7 @@ export const NEWS = [
       { icon: 'help', title: 'La page Aide', text: 'Tout ce que le site sait faire, coché quand c’est fait.', href: '#/aide' },
       { icon: 'bell', title: 'Notifications rangées par thème', text: 'Une à la fois, jamais la nuit, et tu choisis lesquelles.', href: '#/reglages/notifications' },
       { icon: 'film', title: 'Au cinéma en ce moment', text: 'Tes films « À voir » qui viennent de sortir, en haut de la liste.', href: '#/a-voir', when: () => tmdb.isEnabled() },
+      { icon: 'check', title: 'Tout glisse, rien ne saute', text: 'Chaque bouton répond aussitôt, et la page bouge en douceur.', href: '#/reglages/appli' },
       { icon: 'replay', title: 'Tu te souviens ?', text: 'Dans tes récaps, une œuvre que tu avais aimée à la même période.', href: '#/recaps' },
       { icon: 'friends', title: 'Recommander à un ami', text: 'Depuis une fiche : Partager, puis Recommander à un ami.', href: '#/amis', when: () => state.potes },
       { icon: 'popcorn', title: 'Soirée ciné', text: 'Propose des films, tes potes votent.', href: '#/ce-soir', when: () => state.potes },

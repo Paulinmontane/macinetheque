@@ -50,12 +50,21 @@ export function renderFriendsLoved(root) {
   const levelButtons = FRIENDS_LEVEL_LABELS.map((label, value) => h('button', {
     class: 'segmented__btn', type: 'button', 'aria-pressed': String(value === friendsLevel()),
     onClick: async () => {
-      if (value === friendsLevel()) return;
-      try { await savePrefs({ friendsWeight: value }); } catch { toast('Réglage non enregistré. Vérifie ta connexion.', 'error'); return; }
-      levelButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === value)));
-      levelNote.textContent = LEVEL_TEXT[value];
-      visible = STEP;
-      draw();
+      const before = friendsLevel();
+      if (value === before) return;
+      const show = (level) => {
+        levelButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === level)));
+        levelNote.textContent = LEVEL_TEXT[level];
+        visible = STEP;
+        draw();
+      };
+      const saving = savePrefs({ friendsWeight: value }); // (compte tout de suite sur cet appareil)
+      show(value); // dès le toucher, sans attendre la base (V8, mission 8)
+      try { await saving; } catch {
+        state.prefs = { ...state.prefs, friendsWeight: before };
+        toast('Réglage non enregistré. Vérifie ta connexion.', 'error');
+        if (!signal.aborted) show(before);
+      }
     },
   }, label));
   const levelNote = h('p', { class: 'friends-page__note' }, LEVEL_TEXT[friendsLevel()]);

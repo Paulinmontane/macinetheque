@@ -8,6 +8,7 @@
 //  fonctionne quand même (calcul seul).
 // ============================================================================
 import { h, svg, icon, formatDate, formatNumber, todayISO } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { sb } from '../supabase.js';
 import { state, subscribe } from '../store.js';
 import { pageHeader } from '../ui/cards.js';
@@ -166,8 +167,7 @@ function closePopup(immediate = false) {
   done?.();
   clearTimeout(timer);
   document.removeEventListener('keydown', onKey);
-  node.classList.remove('is-visible');
-  if (immediate) node.remove(); else setTimeout(() => node.remove(), 250);
+  if (immediate) node.remove(); else vanish(node);
 }
 
 /**

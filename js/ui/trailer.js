@@ -5,6 +5,7 @@
 //  rien ne ralentit la page, et Google ne voit rien avant.
 // ============================================================================
 import { h, icon } from '../utils.js';
+import { vanish } from './motion.js';
 
 const url = (trailer) => `https://www.youtube-nocookie.com/embed/${trailer.key}?autoplay=1&playsinline=1&rel=0&hl=fr&cc_lang_pref=fr${trailer.french ? '' : '&cc_load_policy=1'}`;
 
@@ -29,8 +30,7 @@ export function openTrailer(trailer, title) {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', shut);
     frame.remove(); // le son s'arrête tout de suite (la case noire reste le temps de la fermeture)
-    modal.classList.remove('is-visible');
-    setTimeout(() => modal.remove(), 220);
+    vanish(modal);
   }
   const onKey = (event) => { if (event.key === 'Escape') shut(); };
   document.addEventListener('keydown', onKey);

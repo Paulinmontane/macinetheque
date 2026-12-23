@@ -28,9 +28,10 @@ export function renderTasteMap(root) {
   const canSave = state.v4; // les réglages (prefs) demandent la migration V4
   let busy = false;
 
-  async function change(kind, key, remove, name = '') {
+  async function change(kind, key, remove, name = '', row = null) {
     if (busy || !canSave) return;
     busy = true;
+    row?.classList.add('is-going'); // la ligne touchée s'efface tout de suite, sans attendre la base (V8, mission 8)
     const before = state.prefs?.tasteMuted || {};
     // le nom d'une personne retirée est gardé pour l'afficher dans « Retirés de tes goûts » (une seule écriture)
     const tasteMuted = toggleMuted(before, kind, key, { remove });
@@ -50,9 +51,11 @@ export function renderTasteMap(root) {
   }
 
   const header = pageHeader('Mes goûts', 'Ce qui compte le plus quand le site te propose des films et des séries.', ['#/pour-toi', 'Pour toi']);
+  let painted = false;
   const draw = () => montrer(gouts(), { // (sans ce que j'ai retiré)
-    afficher: (tastes) => { if (!signal.aborted) paint(tastes); },
-    attente: () => root.replaceChildren(header, h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Je regarde tes goûts…')),
+    afficher: (tastes) => { if (!signal.aborted) { painted = true; paint(tastes); } },
+    // (après un « Retirer », la page reste affichée pendant le calcul : la vider un instant la faisait remonter)
+    attente: () => { if (!painted) root.replaceChildren(header, h('p', { class: 'reco-note' }, h('span', { class: 'spinner' }), 'Je regarde tes goûts…')); },
     echec: () => { if (!signal.aborted) root.replaceChildren(header, emptyState({ iconName: 'chart', title: 'Tes goûts ne se chargent pas', text: 'Vérifie ta connexion, puis réessaie dans un instant.', action: h('button', { class: 'btn', type: 'button', onClick: draw }, 'Réessayer') })); },
   });
   function paint(profile) {
@@ -76,14 +79,14 @@ export function renderTasteMap(root) {
           nameNode(section.kind, entry, signal),
           h('span', { class: 'taste__bar', 'aria-hidden': 'true' }, h('span', { class: 'taste__fill', style: `width:${Math.max(6, entry.share)}%` })),
           h('span', { class: 'taste__count muted' }, `${entry.n} œuvre${entry.n > 1 ? 's' : ''}`),
-          ...(canSave ? [h('button', { class: 'taste__remove', type: 'button', 'aria-label': `Retirer ${entry.name} de mes goûts`, title: 'Retirer de mes goûts', onClick: () => change(section.kind, entry.key, false, entry.name) }, icon('close', 14))] : [])))),
+          ...(canSave ? [h('button', { class: 'taste__remove', type: 'button', 'aria-label': `Retirer ${entry.name} de mes goûts`, title: 'Retirer de mes goûts', onClick: (event) => change(section.kind, entry.key, false, entry.name, event.currentTarget.closest('li')) }, icon('close', 14))] : [])))),
         ...(section.disliked.length ? [h('p', { class: 'taste__less muted' }, `Tu aimes moins : ${section.disliked.map((e) => e.name).join(', ')}.`)] : [])))),
       ...(mutedList.length ? [h('section', { class: 'taste__muted panel', 'aria-label': 'Retirés de tes goûts' },
         h('h2', { class: 'taste__title' }, 'Retirés de tes goûts'),
         h('p', { class: 'muted' }, 'Ils ne comptent plus dans tes suggestions (ni pour, ni contre).'),
         h('ul', { class: 'taste__chips' }, mutedList.map(({ kind, key }) => h('li', {},
           h('span', { class: 'chip' }, `${label(kind)} : ${kind === 'themes' ? (themeLabel(key) || key) : mutedName(kind, key)}`),
-          h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: () => change(kind, key, true) }, 'Remettre')))))] : []),
+          h('button', { class: 'btn btn--small btn--ghost', type: 'button', onClick: (event) => change(kind, key, true, '', event.currentTarget.closest('li')) }, 'Remettre')))))] : []),
       h('p', { class: 'muted taste__foot' }, 'Les suggestions se recalculent toutes seules à ta prochaine visite de « Pour toi ».'));
   }
   draw();

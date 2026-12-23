@@ -417,8 +417,9 @@ let toastTimer;
 export function toast(message, kind = 'info') {
   let box = document.getElementById('toast');
   if (!box) {
-    box = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
+    box = h('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' });
     document.body.append(box);
+    getComputedStyle(box).opacity; // (V8) état de départ appliqué : même le premier message arrive en fondu, pas d'un coup
   }
   box.textContent = message;
   box.className = `toast toast--${kind} is-visible`;

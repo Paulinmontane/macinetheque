@@ -8,6 +8,7 @@
 //  Aucun service extérieur, aucun code à coller, aucun mot de passe demandé.
 // ============================================================================
 import { h, icon, toast, formatDate, formatNumber, isAbort, todayISO, debounce, did } from '../utils.js';
+import { vanish } from '../ui/motion.js';
 import { state, findSameWork, withKnownId, ratingsOf, importViewings, addToWatchlist, saveRating, trackEvent } from '../store.js';
 import { pageHeader, poster } from '../ui/cards.js';
 import { loadItem, thumbnail, searchAll } from '../catalog.js';
@@ -133,7 +134,7 @@ const TUTORIALS = {
 
 function openTutorial(id) {
   const t = TUTORIALS[id];
-  const close = () => { modal.classList.remove('is-visible'); setTimeout(() => modal.remove(), 200); document.removeEventListener('keydown', onKey); };
+  const close = () => { vanish(modal); document.removeEventListener('keydown', onKey); };
   const onKey = (event) => { if (event.key === 'Escape') close(); };
   const modal = h('div', { class: 'modal import__tuto', role: 'dialog', 'aria-modal': 'true', 'aria-label': t.title, onClick: (event) => { if (event.target === modal) close(); } },
     h('div', { class: 'modal__panel' },

@@ -4,6 +4,7 @@
 //  feuille d'une suggestion : croix, fond, Échap et geste retour la ferment.
 // ============================================================================
 import { h, icon } from '../utils.js';
+import { vanish } from './motion.js';
 
 /**
  * Ouvre une feuille vide et renvoie { panel, set, close, signal }.
@@ -26,8 +27,7 @@ export function openSheet({ label, cls = '', onShut = () => {} }) {
     controller.abort();
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', close);
-    modal.classList.remove('is-visible');
-    setTimeout(() => modal.remove(), 220);
+    vanish(modal);
     if (from?.isConnected) from.focus?.({ preventScroll: true }); // clavier : retour là où on était
     onShut();
   }

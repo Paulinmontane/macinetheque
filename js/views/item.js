@@ -740,6 +740,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       // Après la V7 : la coche (et l'affiche qui file, si l'œuvre entre) partent DÈS LE TOUCHER, sans attendre
       // la base ; le bandeau « Annuler » suivra l'enregistrement. (Mesures : tests/fluidite/)
       const tappedAt = performance.now();
+      if (patch.rating === null) stars.setValue(null); // « Retirer la note » : les étoiles se vident dès le toucher (V8, mission 8)
       const started = feedback.from ? startAdded({ from: feedback.from, ...(isNew ? { poster: page.querySelector('.item__poster'), to: 'collection' } : {}) }) : null;
       const full = {
         ...(runtime != null ? { runtime } : {}),
@@ -788,6 +789,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       } catch (error) {
         console.error(error);
         started?.cancel(); // la coche dessinée au toucher est retirée : rien n'a été enregistré
+        if (patch.rating === null) stars.setValue(row?.rating ?? null);
         showFailed({
           message: /futur/.test(error.message) ? error.message : '',
           onRetry: () => save(patch, feedback),
@@ -800,6 +802,8 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       const row = current();
       if (!row) return;
       if ((row.rating || row.comment) && !window.confirm(`Supprimer ta note, ton commentaire et la date pour ${what} ?`)) return;
+      stars.setValue(null); // tout de suite sous le doigt, sans attendre la base (V8, mission 8) ; remis si elle refuse
+      seenToggle.classList.remove('is-seen');
       try {
         const saved = findItem(item.source, item.source_id);
         const before = { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...seenOf(row), ...(row.runtime != null ? { runtime: row.runtime } : {}) };
@@ -813,6 +817,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
         showSaved({ ...about, label: 'Supprimé', short: true, onUndo: async () => { await saveRating(item, { season, episode }, before); sync(); notify(); } });
       } catch (error) {
         console.error(error);
+        sync();
         showFailed({ onRetry: remove });
       }
     }

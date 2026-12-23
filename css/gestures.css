@@ -35,6 +35,17 @@ html, body { overscroll-behavior-y: none; }
   .rowlink:active, .friend-row__link:active { background: var(--surface-2); }
   .subnav__link:active, .segmented__btn:active { transform: scale(0.96); }
   a.tile:active, button.tile:active { transform: scale(0.97); }
+  /* V8 (mission 8) : TOUT ce qui se touche répond au doigt, tout de suite, même quand la suite attend le réseau.
+     Pastilles et cartes : elles s'enfoncent. Liens, lignes et petits boutons sans cadre : ils pâlissent. */
+  .chipbtn:active, .tn-chip:active, .tn-mood:active, .start__tile:active, .subs__item:active, .explore-map:active, .door-card:active, .perso__design:active, .stats-tab:active, .recap-card:active { transform: scale(0.97); }
+  .taste__remove:active { transform: scale(0.88); }
+  .link:active, .back:active, .brand:active, .privacy-badge:active, .perso__link:active, .ww__toggle:active, .nset__name:active, .pw__eye:active,
+  .lrowlink:active, .lrow__title:active, .lrow__poster:active, .lrow__handle:active, .rank-row__link:active, .nitem:active, .switch:active,
+  #view summary:active, #view a:not([class]):active, #view button:not([class]):active { opacity: 0.55; }
+}
+/* au lâcher, le bouton revient en douceur (poids nul : une transition déjà écrite ailleurs reste prioritaire) */
+:where(.chipbtn, .tn-chip, .tn-mood, .start__tile, .subs__item, .door-card, .perso__design, .stats-tab, .link, .brand, .privacy-badge, .perso__link, .ww__toggle, .nset__name, .pw__eye, .lrowlink, .lrow__title, .lrow__poster, .rank-row__link, .nitem, .recap-card, .taste__remove, .switch, #view summary) {
+  transition: transform 0.16s var(--ease), opacity 0.16s var(--ease);
 }
 /* appui long en cours : l'affiche s'enfonce doucement (le menu s'ouvre à 0,42 s) */
 .is-pressing .poster, .poster.is-pressing { transform: scale(0.94); transition: transform 0.42s cubic-bezier(0.2, 0.7, 0.2, 1); }
@@ -91,7 +102,9 @@ html, body { overscroll-behavior-y: none; }
   .modal.is-sheet .modal__panel {
     position: relative; padding-top: 8px;
     transform: translate3d(0, 100%, 0); transition: transform 0.24s cubic-bezier(0.4, 0, 1, 1);
-    box-shadow: 0 -8px 30px var(--shadow-color);
+    /* 2e ombre, pleine et de la couleur du panneau : elle le prolonge sous l'écran. Quand il rétrécit (il descend)
+       ou qu'on le tire vers le haut, on ne voit jamais le jour entre lui et le bas de l'écran (V8, mission 8). */
+    box-shadow: 0 -8px 30px var(--shadow-color), 0 50vh 0 0 var(--surface);
   }
   /* ouverture : la courbe des panneaux de l'iPhone (rapide puis très douce) */
   .modal.is-sheet.is-visible .modal__panel { transform: none; transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1); }
@@ -102,8 +115,18 @@ html, body { overscroll-behavior-y: none; }
   }
   .modal.is-sheet .modal__head { touch-action: none; }
 }
-@media (max-width: 559px) and (prefers-reduced-motion: reduce) {
-  .modal.is-sheet .modal__panel, .modal.is-sheet.is-visible .modal__panel { transition-duration: 0.01s; }
+/* ---------------------------------------------------------------- effets allégés (V8, mission 8) */
+/* « Légères » (Réglages > Appli et animations), téléphone trop lent, ou « Réduire les animations » : la classe
+   is-lite (js/ui/motion.js) remplace chaque glissement de fenêtre par un simple fondu court. */
+.is-lite :is(.modal, .fullsheet, .nexplain, .visit, .story, .confirm, .badge-pop, .celebrate, .goal-pop, .toast, .undo-bar, .added-bar, .nbubble-zone.is-visible, .tip, .spot) { transition: opacity 0.15s linear !important; }
+.is-lite :is(.modal__panel, .fullsheet__box, .nexplain__panel, .confirm__box, .badge-pop__box, .goal-pop__box, .celebrate__box):not(.is-dragging) { transform: none !important; transition: none !important; }
+.is-lite :is(.toast, .undo-bar, .added-bar) { transform: translate(-50%, 0) !important; }
+.is-lite :is(.visit__screen, .season__body, .episode__details, .suggestions, .celebrate__poster, .story__dist-bar) { animation: none !important; }
+.is-lite :is(.reco, .swipe):is(.is-entering, .is-leaving) { transform: none !important; }
+@media (max-width: 559px) {
+  .is-lite .modal.is-sheet { opacity: 0; }
+  .is-lite .modal.is-sheet.is-visible { opacity: 1; }
+  .is-lite .modal.is-sheet::before { opacity: 1; transition: none; }
 }
 
 /* ---------------------------------------------------------------- appui long : menu rapide flouté */
