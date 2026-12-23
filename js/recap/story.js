@@ -159,7 +159,7 @@ export function buildScreens(r) {
     add('top', kicker('Ton top de l’année'), top('Films', r.top5Films), top('Séries', r.top5Series));
   }
   // 11 bis. badges gagnés pendant l'année (écran sauté s'il n'y en a pas)
-  const earned = r.kind === 'year' ? (r.badges || badgesOfYear(state.items, state.ratings, r.key)) : [];
+  const earned = r.kind === 'year' ? (r.badges || badgesOfYear(state.items, state.ratings, r.key, { rev: state.rev })) : [];
   if (earned.length) {
     add('badges', kicker(`Tes badges de ${r.key}`),
       h('p', { class: 'story__big story__big--sm' }, `${formatNumber(earned.length)} ${plural(earned.length, 'badge', 'badges')}`),

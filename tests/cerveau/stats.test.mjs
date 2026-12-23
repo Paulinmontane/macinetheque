@@ -3,7 +3,7 @@
 import {
   calendarHeatmap, weekdayStats, longestStreak, peakTimes, periodStats, recordsOf, peopleAndDecades, publicGap, yearProjection, minutesByDay,
 } from '../../js/cerveau/stats.js';
-import { buildViewings } from '../../js/stats/core.js';
+import { buildViewings, viewingsOf } from '../../js/stats/core.js';
 
 let ok = 0; let ko = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok += 1; console.log(`✅ ${name}`); } else { ko += 1; console.log(`❌ ${name} ${extra}`); } };
@@ -79,6 +79,17 @@ check('projection : trop tôt dans l’année (janvier) → null', yearProjectio
   ];
   const stats = periodStats(buildViewings(items, rows), rows, items, { kind: 'all', key: '' }, '2026-12-16');
   check('moyenne de 3,5 / 5 / 2 = 3,5 ; répartition sur 10 barres', stats.average === 3.5 && stats.distributionWorks.length === 10 && stats.distributionWorks[6] === 1 && stats.distributionWorks[9] === 1 && stats.distributionWorks[3] === 1, [stats.average, stats.distributionWorks]);
+}
+
+{ // ---- (audit après la V8) visionnages gardés tant que rien n'a changé
+  const items = new Map([[1, { id: 1, type: 'film', title: 'A', runtime: 100 }]]);
+  const rows = [{ id: 1, item_id: 1, season: null, episode: null, rating: 3.5, watched_on: '2026-03-01' }];
+  const premier = viewingsOf(items, rows, 1);
+  check('même version des données : le calcul n’est pas refait', viewingsOf(items, rows, 1) === premier && premier.viewings.length === 1);
+  items.set(1, { ...items.get(1), runtime: 120 }); // (le site modifie la même Map et augmente state.rev)
+  check('nouvelle version : tout est recalculé', viewingsOf(items, rows, 2).viewings[0].minutes === 120);
+  check('autres notes, même version : recalculé', viewingsOf(items, [], 2).viewings.length === 0);
+  check('sans numéro de version (serveur) : jamais gardé', viewingsOf(items, rows) !== viewingsOf(items, rows));
 }
 
 console.log(`\n${ok} réussis, ${ko} échoués`);

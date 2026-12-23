@@ -253,7 +253,17 @@ export function withCorpus(profile, candidates) {
   profile.idf = makeIdf([...profile.docs, ...candidates.map((candidate) => cleanKeywords(candidate.keywords))]);
   return profile;
 }
-const maxPositive = (map) => Math.max(0.05, ...[...map.values()].map((facet) => facet.w));
+/** Le plus grand poids d'un critère (0,05 au moins). Il ne change pas d'une œuvre à l'autre : calculé une fois par profil. */
+const maxima = new WeakMap();
+function maxPositive(map) {
+  let max = maxima.get(map);
+  if (max === undefined) {
+    max = 0.05;
+    for (const facet of map.values()) if (facet.w > max) max = facet.w;
+    maxima.set(map, max);
+  }
+  return max;
+}
 
 /**
  * Note une œuvre candidate. Renvoie { score, reasons, reason, reasonKey, parts }.
@@ -317,25 +327,27 @@ export function scoreCandidate(candidate, profile) {
 //  Diversité : « pertinence marginale maximale » (MMR)
 // ---------------------------------------------------------------------------
 const ids = (list) => new Set((list || []).map((p) => p.id));
-const overlap = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
+const common = (a, b) => { let n = 0; for (const x of a) if (b.has(x)) n += 1; return n; };
+/** Ce qu'on compare entre deux œuvres. */
+const traits = (work) => ({ genres: new Set(work.genres || []), directors: ids(work.directors), actors: ids(work.actors), keywords: new Set(work.keywords || []) });
 
-/** Ressemblance entre deux œuvres (0 à 1) : genres, réalisateur et acteurs en commun. */
-export function similarity(a, b) {
-  const ga = new Set(a.genres || []);
-  const gb = new Set(b.genres || []);
-  const union = new Set([...ga, ...gb]).size;
-  const jaccard = union ? [...ga].filter((g) => gb.has(g)).length / union : 0;
-  const sameDirector = overlap(ids(a.directors), ids(b.directors)) ? 1 : 0;
-  const sameActor = overlap(ids(a.actors), ids(b.actors)) ? 1 : 0;
-  const ka = new Set(a.keywords || []);
-  const kb = new Set(b.keywords || []);
-  if (ka.size && kb.size) { // avec TMDB : les thèmes comptent aussi dans « se ressemblent »
-    const keywordUnion = new Set([...ka, ...kb]).size;
-    const themes = [...ka].filter((k) => kb.has(k)).length / keywordUnion;
+/** Ressemblance (0 à 1) entre deux œuvres déjà préparées par `traits`. */
+function alike(a, b) {
+  const genres = common(a.genres, b.genres);
+  const union = a.genres.size + b.genres.size - genres;
+  const jaccard = union ? genres / union : 0;
+  const sameDirector = common(a.directors, b.directors) ? 1 : 0;
+  const sameActor = common(a.actors, b.actors) ? 1 : 0;
+  if (a.keywords.size && b.keywords.size) { // avec TMDB : les thèmes comptent aussi dans « se ressemblent »
+    const shared = common(a.keywords, b.keywords);
+    const themes = shared / (a.keywords.size + b.keywords.size - shared);
     return 0.4 * jaccard + 0.3 * themes + 0.2 * sameDirector + 0.1 * sameActor;
   }
   return 0.55 * jaccard + 0.3 * sameDirector + 0.15 * sameActor;
 }
+
+/** Ressemblance entre deux œuvres (0 à 1) : genres, réalisateur et acteurs en commun. */
+export const similarity = (a, b) => alike(traits(a), traits(b));
 
 /**
  * Classe les candidats en variant les plaisirs : à chaque étape, on prend l'œuvre qui
@@ -348,6 +360,7 @@ export function mmrOrder(scored, { lambda = 0.7 } = {}) {
   const low = Math.min(...scores);
   const span = Math.max(...scores) - low;
   const relevance = scored.map((entry) => (span > 0 ? (entry.score - low) / span : 1));
+  const known = scored.map((entry) => traits(entry.candidate)); // préparé une fois : chaque œuvre est comparée à toutes les autres
   const closest = new Array(scored.length).fill(0); // ressemblance maximale avec les œuvres déjà retenues
   const left = new Set(scored.keys());
   const ordered = [];
@@ -360,7 +373,7 @@ export function mmrOrder(scored, { lambda = 0.7 } = {}) {
     }
     left.delete(best);
     ordered.push(scored[best]);
-    for (const i of left) closest[i] = Math.max(closest[i], similarity(scored[i].candidate, scored[best].candidate));
+    for (const i of left) closest[i] = Math.max(closest[i], alike(known[i], known[best]));
   }
   return ordered;
 }

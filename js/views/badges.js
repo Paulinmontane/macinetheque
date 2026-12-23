@@ -60,8 +60,15 @@ async function loadSocial() {
   if (lists != null) social.sharedLists = lists;
 }
 /** Tout ce que computeBadges doit savoir en plus des notes. */
-export const badgeExtra = () => ({ friends: social.friends, sharedLists: social.sharedLists, goals: state.goals || [], today: todayISO() });
-const allBadges = () => computeBadges(state.items, state.ratings, badgeExtra());
+export const badgeExtra = () => ({ friends: social.friends, sharedLists: social.sharedLists, goals: state.goals || [], today: todayISO(), rev: state.rev });
+let calcules = { cle: [], badges: null };
+/** Mes badges, recalculés seulement si une note, un objectif, un ami ou le jour a changé (plusieurs écrans les demandent). */
+function allBadges() {
+  const extra = badgeExtra();
+  const cle = [state.items, state.ratings, extra.rev, extra.friends, extra.sharedLists, state.goals, extra.today];
+  if (!calcules.badges || cle.some((valeur, i) => valeur !== calcules.cle[i])) calcules = { cle, badges: computeBadges(state.items, state.ratings, extra) };
+  return calcules.badges;
+}
 /** Badges obtenus et badges possibles (carte « Badges » en haut des Statistiques). */
 export function badgeCount() {
   const all = allBadges();
@@ -130,7 +137,7 @@ export function renderBadges(root) {
 export function goalCard({ link = true } = {}) {
   // V5 « social » : l'objectif de l'année devient un objectif comme les autres (page #/objectifs)
   if (state.social) return goalsCard();
-  const goal = goalProgress(state.prefs, state.items, state.ratings, todayISO());
+  const goal = goalProgress(state.prefs, state.items, state.ratings, todayISO(), state.rev);
   if (!goal) return null;
   const film = (n) => `${formatNumber(n)} film${n > 1 ? 's' : ''}`;
   const status = goal.reached ? 'Objectif atteint, bravo !'

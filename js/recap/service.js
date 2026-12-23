@@ -5,7 +5,7 @@
 import { todayISO } from '../utils.js';
 import { state, saveRecap, markRecapSeen } from '../store.js';
 import { recap as computeRecap } from '../moteur.js';
-import { buildViewings, availableRecaps, recapSignature, monthName } from '../stats/core.js';
+import { viewingsOf, availableRecaps, recapSignature, monthName } from '../stats/core.js';
 
 /** La date du jour (heure de Paris). Les tests peuvent la fixer avec window.__MC_TODAY. */
 export function recapToday() {
@@ -49,7 +49,7 @@ export const yearRecapOn = () => state.prefs?.year_recap === true;
  * Le bilan de l'année n'en fait partie que s'il est activé ; `withYear` le garde quand même (pour dire qu'il existe).
  */
 export function listRecaps({ withYear = yearRecapOn() } = {}) {
-  const data = buildViewings(state.items, state.ratings);
+  const data = viewingsOf(state.items, state.ratings, state.rev);
   return availableRecaps(data, recapToday())
     .filter((recap) => withYear || recap.kind !== 'year')
     .map((recap) => ({ ...recap, seen: isSeen(recap, state.recaps.get(`${recap.kind}:${recap.key}`)) }));

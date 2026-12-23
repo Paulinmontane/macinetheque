@@ -33,7 +33,7 @@ export function chauffer() {
 }
 const donnees = (cast = new Map()) => ({
   items: state.items, ratings: state.ratings, watchlist: [...state.watchlist.keys()], dismissed: [...state.dismissed.values()],
-  tmdbRows: state.tmdbRows, muted: state.prefs?.tasteMuted || null, cast,
+  tmdbRows: state.tmdbRows, muted: state.prefs?.tasteMuted || null, cast, rev: state.rev,
 });
 /** Répond dans le navigateur : tout de suite si le cerveau est chargé, sinon dès qu'il l'est. */
 const ici = (calcul) => (cerveau ? prete(calcul(cerveau)) : { valeur: undefined, frais: chauffer().then(() => calcul(cerveau)) });
