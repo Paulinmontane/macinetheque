@@ -221,7 +221,8 @@ export function renderNotifications(root) {
     if (!loaded) { body.replaceChildren(...[1, 2, 3].map(() => h('div', { class: 'nitem nitem--skeleton skeleton' }))); return; }
     if (failed && !list.length) { body.replaceChildren(h('div', { class: 'banner' }, h('p', {}, failed))); return; }
     if (!list.length) {
-      body.replaceChildren(emptyState({ iconName: 'check', title: 'Rien de neuf', text: 'Tes notifications des 30 derniers jours apparaîtront ici : nouveaux épisodes, sorties, amis, récaps, objectifs.' }));
+      body.replaceChildren(emptyState({ iconName: 'check', title: 'Rien de neuf', text: 'Tes notifications des 30 derniers jours apparaîtront ici : nouveaux épisodes, sorties, amis, récaps, objectifs.',
+        action: h('a', { class: 'btn btn--primary', href: '#/reglages/notifications' }, 'Régler mes notifications') }));
       return;
     }
     const days = new Map();

@@ -38,6 +38,20 @@ export async function fetchLists() {
   });
 }
 
+/** Nombre de listes que je peux ouvrir (les miennes et celles reçues), pour le raccourci de la Collection. Gardé 60 s. */
+let countCache = null; // { uid, at, n }
+export async function countLists({ fresh = false } = {}) {
+  if (!state.v4 || !state.user) return 0;
+  const uid = state.user.id;
+  if (!fresh && countCache?.uid === uid && Date.now() - countCache.at < 60 * 1000) return countCache.n;
+  const { count, error } = await sb.from('lists').select('id', { count: 'exact', head: true });
+  if (error) throw new Error(error.message);
+  countCache = { uid, at: Date.now(), n: count || 0 };
+  return countCache.n;
+}
+/** Dernier nombre connu (affiché tout de suite, sans attendre la base), ou null. */
+export const lastListCount = () => (countCache && countCache.uid === state.user?.id ? countCache.n : null);
+
 /** Nombre de mes listes partagées avec au moins un ami (badge « Conseiller »). */
 export async function countSharedLists() {
   const rows = check(await sb.from('lists').select('id, list_members(user_id)').eq('user_id', state.user.id));
@@ -48,6 +62,7 @@ export async function createList({ name, description = '', emoji = '' }) {
   // Identifiant choisi ici et pas de « RETURNING » : la règle de lecture des listes
   // (can_edit_list) ne voit pas encore la ligne en cours de création. On relit ensuite.
   const id = crypto.randomUUID();
+  countCache = null;
   check(await sb.from('lists').insert({
     id, user_id: state.user.id, name: name.trim(), description: description.trim() || null, emoji: emoji.trim() || null,
   }));
@@ -59,6 +74,7 @@ export async function updateList(id, patch) {
 }
 
 export async function deleteList(id) {
+  countCache = null;
   check(await sb.from('lists').delete().eq('id', id));
 }
 

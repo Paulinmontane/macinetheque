@@ -5,6 +5,7 @@
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier des captures,
 //   ONLY=db (seulement la base, sans navigateur).
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -52,7 +53,7 @@ check('alerte copie visible de l’admin', (t.alertes_copie || []).length >= 1);
 if (process.env.ONLY === 'db') done();
 
 // ---------------------------------------------------------------- navigateur
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 async function open() {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });

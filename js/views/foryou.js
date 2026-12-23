@@ -12,7 +12,7 @@
 //  réordonnée, voir js/reco/bonus.js) et, avec TMDB, les plateformes de chaque suggestion et le filtre
 //  « Seulement sur mes plateformes » (mes abonnements choisis dans les Réglages).
 // ============================================================================
-import { h, icon, toast, formatDate, isAbort } from '../utils.js';
+import { h, icon, toast, formatDate, isAbort, did } from '../utils.js';
 import { state, addToWatchlist, findItem, isInWatchlist } from '../store.js';
 import {
   loadSuggestions, cachedSuggestions, isCacheFresh, rank, loadFilmDetails, saveCache, tmdbActive,
@@ -26,6 +26,7 @@ import { swipeable } from '../ui/swipe.js';
 import { translateToFrench, looksEnglish } from '../api/translate.js';
 import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState, pageHeader } from '../ui/cards.js';
+import { door } from '../ui/doors.js';
 import { openQuickRate } from '../ui/quickrate.js';
 import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import { openSuggestion, plainClick } from './suggestion.js';
@@ -115,16 +116,17 @@ export function renderForYou(root) {
       h('span', { class: 'switch__label' }, 'Seulement sur mes plateformes'))
     : null;
   if (!mineToggle) filters.mine = false; // plus d'interrupteur (abonnements retirés) : le filtre ne doit pas rester actif sans moyen de l'enlever
-  const refused = h('a', { class: 'reco-bar__refused', href: '#/refus' });
-  const countRefused = () => { refused.textContent = state.dismissed.size ? `Mes refus (${state.dismissed.size})` : 'Mes refus'; };
+  // V8 : deux vrais boutons sous les sous-onglets (avant : deux petits liens perdus dans la barre de filtres)
+  const refused = door('Idées écartées', '#/refus');
+  const countRefused = () => refused.setCount([...state.dismissed.values()].filter((row) => row.kind !== 'more').length);
   countRefused();
 
   root.replaceChildren(
     pageHeader('Pour toi', 'Des idées de films et de séries d’après tes goûts.'),
+    h('nav', { class: 'doors', 'aria-label': 'Raccourcis' }, refused.node, door('Mes goûts', '#/gouts').node),
     h('div', { class: 'reco-bar' },
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Type d’œuvre' }, typeButtons),
-      genreSelect, tonightButton, ...(mineToggle ? [mineToggle] : []), refused,
-      h('a', { class: 'reco-bar__link', href: '#/gouts' }, 'Ma carte des goûts'), refresh),
+      genreSelect, tonightButton, ...(mineToggle ? [mineToggle] : []), refresh),
     cold, startBox, fresh, note, rowsBox, list, more);
 
   // ------------------------------------------------------------------ affichage
@@ -322,6 +324,7 @@ export function renderForYou(root) {
     whyButton.addEventListener('click', () => {
       const open = explain.hidden;
       if (open && !explain.firstChild) explain.append(explainPanel(entry));
+      if (open) did('pourquoi');
       explain.hidden = !open;
       whyButton.setAttribute('aria-expanded', String(open));
     });

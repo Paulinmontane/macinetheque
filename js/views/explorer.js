@@ -6,7 +6,7 @@
 //      et sagas des films que j'ai aimés (Wikidata) ;
 //    - Pépites par pays / époque : « Cinéma coréen que tu pourrais aimer », « Classiques des années 70 » ;
 //    - Rattrapage : « Il te reste 3 films de Christopher Nolan à voir » (filmographies Wikidata) ;
-//    - un lien vers « Ma carte des goûts ».
+//    - un lien vers « Mes goûts ».
 //  Tout part des suggestions déjà calculées (« Pour toi ») et de sources gratuites ; chaque section
 //  est indépendante : si Wikidata ne répond pas, les autres s'affichent quand même. Aucune clé TMDB n'est
 //  nécessaire. Les sections qui demandent des requêtes ne se remplissent qu'en arrivant à l'écran.
@@ -58,7 +58,7 @@ export function renderExplorer(root) {
     note, weekendBox, nextBox, facetsBox, catchBox,
     h('a', { class: 'explore-map', href: '#/gouts' },
       icon('chart', 20),
-      h('span', {}, h('strong', {}, 'Ma carte des goûts'), h('span', { class: 'muted' }, 'Ce qui compte dans tes suggestions, et ce que tu veux en retirer.')),
+      h('span', {}, h('strong', {}, 'Mes goûts'), h('span', { class: 'muted' }, 'Ce qui compte dans tes suggestions, et ce que tu veux en retirer.')),
       icon('chevron', 18)));
 
   // ------------------------------------------------------------ petites briques d'affichage

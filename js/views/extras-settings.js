@@ -1,6 +1,6 @@
 // ============================================================================
 //  Sections ajoutées à la page Réglages : « Objectif de l'année » et
-//  « Actualisation » (la section « Notifications » est dans notify-settings.js).
+//  « Mise à jour automatique » (la section « Notifications » est dans notify-settings.js).
 //  Les choix sont gardés dans state.prefs (table user_settings, colonne prefs)
 //  via savePrefs().
 // ============================================================================
@@ -54,11 +54,11 @@ export function autoRefreshSection() {
     const on = box.checked;
     setAutoRefreshLocal(on); // gardé sur cet appareil tout de suite
     try { await savePrefs({ autoRefresh: on }); } catch (error) { toast(error.message, 'error'); }
-    toast(on ? 'Actualisation automatique activée' : 'Actualisation automatique coupée');
+    toast(on ? 'Mise à jour automatique activée' : 'Mise à jour automatique coupée');
   });
   return h('section', { class: 'panel' },
-    h('h2', { class: 'panel__title' }, 'Actualisation'),
+    h('h2', { class: 'panel__title' }, 'Mise à jour automatique'),
     h('label', { class: 'notify__label', for: 'auto-refresh' }, box,
-      h('span', { class: 'notify__text' }, h('strong', {}, 'Actualisation automatique'),
+      h('span', { class: 'notify__text' }, h('strong', {}, 'Mettre à jour tout seul'),
         h('span', { class: 'muted' }, 'Le site se met à jour tout seul quand tu reviens dessus après plus d’une minute (sans recharger ni perdre ta place). Coupé : seulement quand tu tires l’écran vers le bas ou touches ⟳.'))));
 }

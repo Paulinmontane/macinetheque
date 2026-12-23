@@ -5,6 +5,7 @@
 // ============================================================================
 import { sb } from './supabase.js';
 import { state } from './store.js';
+import { did } from './utils.js';
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
 function check({ data, error }) {
@@ -184,7 +185,9 @@ export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key);
 export const PRESETS = {
   none: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, false])),
   all: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, true])),
-  recommended: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, k === 'notes' || k === 'recent'])), // notes + séries terminées
+  // V8 (validé par Paulin avec le premier lancement) : « Tes favoris et tes stats, pas tes commentaires. »
+  // (les favoris épinglés sont toujours visibles par mes amis : il reste donc les stats à partager)
+  recommended: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, k === 'stats'])),
 };
 /** Le réglage commun (colonnes share_* de mon profil) sous forme { notes: true, … }. */
 export function defaultShares(profile = state.profile) {
@@ -197,6 +200,7 @@ export const sameShares = (a, b) => CATEGORY_KEYS.every((k) => !!a?.[k] === !!b?
 
 /** Enregistre le réglage commun (pour tous les amis qui n'ont pas d'exception). */
 export async function saveDefaultShares(shares) {
+  did('partage-choisi');
   return saveProfile(Object.fromEntries(CATEGORIES.map((c) => [c.column, !!shares[c.key]])));
 }
 
@@ -211,6 +215,7 @@ export async function loadFriendShares() {
  * les changements du réglage commun).
  */
 export async function saveFriendShares(friendId, shares) {
+  did('partage-choisi');
   const value = shares && !sameShares(shares, defaultShares()) ? Object.fromEntries(CATEGORY_KEYS.map((k) => [k, !!shares[k]])) : null;
   check(await sb.from('friend_shares').upsert({ owner: state.user.id, friend: friendId, shares: value, chosen_at: new Date().toISOString() }, { onConflict: 'owner,friend' }));
   return value;

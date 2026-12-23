@@ -7,7 +7,7 @@
 //  Le défilement vertical reste prioritaire (touch-action: pan-y) et un geste
 //  qui commence collé au bord de l'écran est laissé au « retour » de Safari.
 // ============================================================================
-import { h, icon } from '../utils.js';
+import { h, icon, did } from '../utils.js';
 import { spring, play, release, tracker, rubber, frameMeter, EASE_IN } from './motion.js';
 
 const EDGE = 22; // px : bords de l'écran réservés au geste retour du système
@@ -94,6 +94,7 @@ export function swipeable(card, { left = null, right = null } = {}) {
       release(card);
       try {
         await action.run();
+        did('carte-glissee');
       } catch {
         // échec (réseau…) : la carte revient
         settle(out, 0, 0).then(reset);

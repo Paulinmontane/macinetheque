@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v29'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v30'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -56,6 +56,8 @@ const SHELL = [
   'css/added.css', 'js/ui/added.js', 'js/ranking.js', 'js/views/ranking.js',
   // V8 mission 4 : recommander à un ami, soirée ciné, « avec qui, où », bandeau « au cinéma »
   'css/potes.css', 'js/potes.js', 'js/cinema.js', 'js/ui/sheet.js', 'js/ui/withwhere.js', 'js/views/sharesheet.js', 'js/views/recos.js', 'js/views/movienight.js',
+  // V8 mission 5 : rangement (portes, « Aller à »), premier lancement, astuces et page Aide
+  'css/guide.css', 'js/pages.js', 'js/ui/doors.js', 'js/ui/pagerows.js', 'js/guide.js', 'js/guidestart.js', 'js/news.js', 'js/discoveries.js', 'js/tips.js', 'js/views/welcome.js', 'js/views/help.js',
   'icons/theme/camera-sobre-192.png', 'icons/theme/camera-sobre-180.png', 'icons/favicon.svg', 'icons/favicon-32.png',
 ];
 // Volontairement absent : lib/pdfjs (lecteur PDF, 1,7 Mo), chargé seulement pour importer

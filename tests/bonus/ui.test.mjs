@@ -99,7 +99,7 @@ if (want(1)) {
   check('Ce soir : rien d’enregistré dans la base (simple tri à l’écran)', !('tonight' in await prefsOf(u)));
   await p.goto(`${SITE}#/pour-toi`);
   await p.waitForSelector('.reco', { timeout: 20000 });
-  check('Pour toi : lien « Ma carte des goûts »', await p.locator('a[href="#/gouts"]').count() >= 1);
+  check('Pour toi : lien « Mes goûts »', await p.locator('a[href="#/gouts"]').count() >= 1);
   check('Ce soir : sans TMDB, pas de filtre plateformes', await p.locator('.reco-bar__mine').count() === 0);
   check('Ce soir : aucun « null/undefined » affiché, aucune erreur', !(await badText(p)).length && !p.errors.length, JSON.stringify([await badText(p), p.errors]));
   await p.context().close();
@@ -186,7 +186,7 @@ if (want(3)) {
   check('Rattrapage : Bong, sans son film pas encore sorti (« Il te reste 1 film de Bong Test à voir »)', catchTitles.includes('Il te reste 1 film de Bong Test à voir'));
   check('Rattrapage : « Tu en as déjà vu 3, dont … »', /Tu en as déjà vu 3, dont (Dune|Arrival) Test/.test(await p.locator(`[data-row="rattrapage:${P.villeneuve.id}"] .reco-row__sub`).innerText()));
   check('Rattrapage : aussi pour un acteur (« … avec Léa Test à voir »)', catchTitles.includes('Il te reste 1 film avec Léa Test à voir'), JSON.stringify(catchTitles));
-  check('Explorer : lien vers « Ma carte des goûts »', await p.locator('.explore-map[href="#/gouts"]').isVisible());
+  check('Explorer : lien vers « Mes goûts »', await p.locator('.explore-map[href="#/gouts"]').isVisible());
   check('Explorer : la page ne déborde pas', await overflow(p) <= 0);
   check('Explorer : aucun « null/undefined », aucune erreur', !(await badText(p)).length && !p.errors.length, JSON.stringify([await badText(p), p.errors]));
   const firstCounts = { ...counts };
@@ -320,7 +320,7 @@ if (want(6)) {
   await p.goto(`${SITE}#/pour-toi`);
   await p.waitForSelector('.reco');
   const subnav = await p.evaluate(() => { const nav = document.querySelector('.subnav'); return { scroll: nav.scrollWidth, width: nav.clientWidth, labels: [...nav.querySelectorAll('a')].map((a) => a.textContent) }; });
-  check('iPhone : les 6 sous-onglets sont là (défilement si besoin, sans déborder de la page)', subnav.labels.join('|') === 'Suggestions|Ce soir|Explorer|Mes amis ont aimé|À voir|Prochainement', JSON.stringify(subnav));
+  check('iPhone : les 6 sous-onglets sont tous visibles, sans défilement', subnav.scroll <= subnav.width + 1 && subnav.labels.join('|') === 'Suggestions|Ce soir|Explorer|Mes amis ont aimé|À voir|Prochainement', JSON.stringify(subnav));
   await p.goto(`${SITE}#/explorer`);
   await p.waitForSelector('.weekend__card', { timeout: 20000 });
   const box = await p.locator('.weekend__card').first().boundingBox();

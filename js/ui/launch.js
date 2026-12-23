@@ -8,7 +8,7 @@
 //  js/ui/gestures.js, bien plus gros) arrivent juste après le premier affichage
 //  (voir startMotion dans js/app.js) : ils ne retardent pas le démarrage.
 // ============================================================================
-import { h } from '../utils.js';
+import { h, did } from '../utils.js';
 import { play, release, prefersReducedMotion, frameMeter, EASE_OUT, EASE_IN } from './motion.js';
 
 // Android / Chrome / ordinateur : la proposition « Installer l'appli » du navigateur est gardée pour le
@@ -24,7 +24,7 @@ export async function promptInstall() {
   if (!event) return false;
   installEvent = null;
   event.prompt();
-  try { return (await event.userChoice).outcome === 'accepted'; } catch { return false; }
+  try { const ok = (await event.userChoice).outcome === 'accepted'; if (ok) did('installe'); return ok; } catch { return false; }
 }
 
 /** L'écran de démarrage (logo) s'efface en douceur sur la page déjà dessinée dessous. */

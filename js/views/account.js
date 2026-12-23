@@ -1,6 +1,6 @@
 // ============================================================================
 //  Compte (V7 : dans l'onglet Réglages) : email, déconnexion, changement de
-//  mot de passe, liens « Mon espace ».
+//  mot de passe, liens « Mes contenus ».
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { sb } from '../supabase.js';
@@ -56,7 +56,7 @@ export function accountPanels() {
   ];
 }
 
-/** « Mon espace » : les pages qui ne sont pas dans la barre de navigation (lignes cliquables). */
+/** « Mes contenus » : les pages qui ne sont pas dans la barre de navigation (lignes cliquables). */
 export function spaceLinks() {
   return [...(state.social ? [['#/objectifs', 'target', 'Objectifs et défis']] : []),
     ['#/listes', 'list', 'Mes listes'], ['#/classement', 'sliders', 'Affiner mon classement'], ['#/badges', 'medal', state.social ? 'Badges' : 'Badges et objectif'],

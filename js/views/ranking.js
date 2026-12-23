@@ -3,7 +3,7 @@
 //   - refinePrompt : petit encadré sobre sous les étoiles, juste après une note
 //     (« Tu as préféré lequel ? »), 3 questions au plus, bouton « Passer »,
 //     lien « Ne plus proposer » (désactivable aussi sur la page) ;
-//   - renderRanking : la page #/classement (Réglages > Mon espace, et lien
+//   - renderRanking : la page #/classement (Réglages > Mes contenus, et lien
 //     depuis la Collection) : chaque note, ses œuvres dans l'ordre, un bouton
 //     « Affiner » par note, et une recherche pour replacer une œuvre à la main.
 //  Les règles (dichotomie, rangement) sont dans js/ranking.js ; le classement

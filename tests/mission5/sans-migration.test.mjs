@@ -1,6 +1,7 @@
 // V7 mission 5 : l'administration et le site marchent SANS migration_v7_admin.sql.
 // La fonction admin_today_data est retirée le temps du test (pile LOCALE seulement), puis remise.
 //   KEYS_FILE=…/keys.env node tests/mission5/sans-migration.test.mjs
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { user, rest, check, done } from '../social/lib.mjs';
@@ -14,7 +15,7 @@ psql(`insert into public.admins (user_id, permanent) values ('${ADM.id}', true) 
 psql("drop function if exists public.admin_today_data(); notify pgrst, 'reload schema';");
 await new Promise((r) => setTimeout(r, 1500));
 try {
-  const b = await chromium.launch();
+  const b = sansGuide(await chromium.launch());
   const ctx = await b.newContext({ ...devices['iPhone 17 Pro'], serviceWorkers: 'block' });
   const a = await ctx.newPage();
   const errors = [];

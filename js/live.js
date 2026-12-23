@@ -84,7 +84,7 @@ const saveData = () => !!navigator.connection?.saveData || /(^|-)2g$/.test(navig
 export function busy() {
   const active = document.activeElement;
   if (active && (active.matches?.('input, textarea, select, [contenteditable="true"]'))) return true;
-  return !!document.querySelector('.modal, .story, .quickrate, .confirm.is-visible, dialog[open]');
+  return !!document.querySelector('.modal, .story, .visit, .quickrate, .confirm.is-visible, dialog[open]');
 }
 
 // ---------------------------------------------------------------------------

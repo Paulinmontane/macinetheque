@@ -8,6 +8,7 @@
 //   WebKit (moteur de Safari, iPhone) :  PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/fluidite/ui.test.mjs
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), ONLY=2,3 pour certaines parties.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { user, rest, check, done } from '../social/lib.mjs';
@@ -39,7 +40,7 @@ const ratingOf = async (it) => ((await rest(A, `ratings?item_id=eq.${it.id}&sele
 const inList = async (it) => ((await rest(A, `watchlist?item_id=eq.${it.id}`)).data || []).length === 1;
 
 // ---------------------------------------------------------------- navigateur
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 async function open({ reduced = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block', ...(reduced ? { reducedMotion: 'reduce' } : {}) });
   if (SCHEME === 'light') await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:theme', JSON.stringify({ preset: 'sobre', mode: 'light', v: 7 })); } catch {} });

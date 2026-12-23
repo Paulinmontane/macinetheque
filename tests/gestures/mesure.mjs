@@ -5,6 +5,7 @@
 //   KEYS_FILE=…/keys.env node tests/gestures/mesure.mjs      (MACHINE AU REPOS : rien d'autre ne doit tourner)
 // Mesures (médiane de 3) : connexion → collection ; retour sur le site ; fiche ouverte ; retour à la collection ;
 // changement d'onglet ; images par seconde au défilement de la collection et pendant les transitions.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { user, rest } from '../social/lib.mjs';
@@ -24,7 +25,7 @@ const items = (await rest(A, 'items', { method: 'POST', prefer: 'return=represen
 await rest(A, 'ratings', { method: 'POST', body: items.map((it, i) => ({ item_id: it.id, rating: 1 + (i % 5), watched_on: `2026-${String(1 + (i % 11)).padStart(2, '0')}-${String(1 + (i % 27)).padStart(2, '0')}` })) });
 console.log(`Compte de mesure : ${items.length} œuvres notées`);
 
-const b = await chromium.launch();
+const b = sansGuide(await chromium.launch());
 const median = (list) => { const s = [...list].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
 async function measure(name, site) {

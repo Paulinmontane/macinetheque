@@ -10,6 +10,7 @@
 //               ONLY=1,3 pour ne lancer que certaines parties.
 // Dans Chromium, les gestes passent par de vrais « doigts » (protocole DevTools) ; dans WebKit, par des
 // événements fabriqués (Playwright ne sait pas faire glisser un doigt dans WebKit).
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { user, rest, check, done } from '../social/lib.mjs';
@@ -51,7 +52,7 @@ const watchCount = async () => (await rest(A, 'watchlist?select=item_id')).data.
 const dismissedCount = async () => (await rest(A, 'dismissed_suggestions?select=source_id')).data.length;
 
 // ---------------------------------------------------------------- navigateur
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 async function open({ reduced = false, flags = {} } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, reducedMotion: reduced ? 'reduce' : 'no-preference', serviceWorkers: 'block' });
   // effets complets (la machine de test est lente : sinon le site passerait en effets allégés) ; geste retour forcé (hors appli installée)
@@ -318,7 +319,7 @@ if (want(4)) {
   await wait(p, 500);
   const before = await hash(p);
   const openForm = async () => {
-    await p.locator('#view button', { hasText: 'Nouvelle liste' }).first().click();
+    await p.locator('#view button', { hasText: /Nouvelle liste|Créer ma première liste/ }).filter({ visible: true }).first().click();
     await p.waitForSelector('.modal.is-visible', { timeout: 4000 });
     await wait(p, 600);
   };

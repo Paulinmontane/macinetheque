@@ -4,6 +4,7 @@
 //   WebKit (moteur de Safari, iPhone) :  PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/mission6/ui.test.mjs
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour garder des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, check, done } from '../social/lib.mjs';
 import { SITE, badText } from '../social/ui.lib.mjs';
@@ -35,7 +36,7 @@ const later = await item(A, { source_id: `Q622${run}`, title: 'Plus Tard', year:
 await rest(A, 'watchlist', { method: 'POST', body: { item_id: later.id } });
 
 // ---------------------------------------------------------------- navigateur
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 async function open({ reduced = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block', ...(reduced ? { reducedMotion: 'reduce' } : {}) });
   if (SCHEME === 'light') await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:theme', JSON.stringify({ preset: 'sobre', mode: 'light', v: 7 })); } catch {} });

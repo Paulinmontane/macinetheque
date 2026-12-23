@@ -5,6 +5,7 @@
 //   WebKit (moteur de Safari, iPhone) :  PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/design/ui.test.mjs
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour garder des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { cutOthers } from '../tmdb/fake.mjs';
@@ -36,7 +37,7 @@ await rest(A, 'ratings', { method: 'POST', body: { item_id: film.id, rating: 4, 
 // ---------------------------------------------------------------- navigateur
 // (V7 mission 2 : pendant une transition, et pour le geste retour, la page d'avant reste dans le document,
 //  cachée : les contrôles cherchent donc dans la page affichée, #view)
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 async function open({ oldTheme = null, noSharingFn = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });
   if (oldTheme) await ctx.addInitScript((t) => { try { localStorage.setItem('macinetheque:theme', JSON.stringify(t)); } catch {} }, oldTheme);
@@ -103,7 +104,7 @@ console.log('\n— 3. Onglet Réglages : rangé comme sur l’iPhone (courte lis
 await p.waitForSelector('#view .settings--home');
 const cats = await p.$$eval('#view .settings--home .rowlink', (n) => n.map((x) => x.dataset.section || x.getAttribute('href')));
 for (const id of ['apparence', 'notifications', 'objectif', 'statistiques', 'actualisation', 'compte', 'donnees', 'apropos']) check(`ligne « ${id} » présente`, cats.includes(id));
-check('« Mon espace » : objectifs, listes, badges, import', ['#/listes', '#/badges', '#/importer'].every((x) => cats.includes(x)), cats.join(','));
+check('« Mes contenus » : objectifs, listes, badges, import', ['#/listes', '#/badges', '#/importer'].every((x) => cats.includes(x)), cats.join(','));
 check('rien n’est déplié sur la page principale (pas de couleurs, pas d’interrupteurs)', (await p.locator('#view .settings--home .perso, #view .settings--home .switch, #view .settings--home .subs__grid').count()) === 0);
 const homeH = await p.evaluate(() => document.documentElement.scrollHeight);
 check(`page Réglages courte (${homeH} px)`, homeH < 1900, String(homeH));
@@ -182,7 +183,7 @@ await p.waitForSelector('#view .profile__preview');
 check('« Voir mon profil comme un ami » : aperçu, sans les onglets de Moi', (await p.locator('#view .subnav--two').count()) === 0);
 
 // ============================================================================ 4b. bouton retour partout
-console.log('\n— 4b. Un bouton retour sur chaque page ouverte depuis Moi (et Notifications, Mes refus, Carte des goûts)');
+console.log('\n— 4b. Un bouton retour sur chaque page ouverte depuis Moi (et Notifications, Idées écartées, Mes goûts)');
 for (const [hash, label] of [['#/objectifs', 'Réglages'], ['#/listes', 'Réglages'], ['#/badges', 'Réglages'], ['#/importer', 'Réglages'], ['#/notifications', 'Collection'], ['#/refus', 'Pour toi'], ['#/gouts', 'Pour toi']]) {
   const r = await p.context().newPage(); // adresse ouverte directement (nouvel onglet, même session) : le retour mène à la page parente
   await r.goto(`${SITE}${hash}`);
@@ -237,7 +238,7 @@ for (const [hash, sel] of [['#/', '#view .card__title'], ['#/pour-toi', '#view .
 }
 // formulaire de liste : choix d'une icône fine
 await go(p, '#/listes', '#view .page-title');
-await p.locator('#view button', { hasText: /Nouvelle liste|Créer/ }).first().click();
+await p.locator('#view button', { hasText: /Nouvelle liste|Créer/ }).filter({ visible: true }).first().click();
 await p.waitForSelector('.emojis__btn');
 check('nouvelle liste : 12 icônes fines au choix, aucun emoji', (await p.locator('.emojis__btn svg').count()) === 12 && !(await emojisOn(p)));
 await p.locator('.modal__form input').first().fill('Soirées frissons');

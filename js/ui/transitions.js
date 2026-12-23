@@ -19,7 +19,7 @@
 //  Après une ouverture, le calque de la page d'avant est gardé de côté (caché) :
 //  c'est lui qu'on voit dessous pendant un geste retour.
 // ============================================================================
-import { h } from '../utils.js';
+import { h, did } from '../utils.js';
 import { spring, play, release, tracker, rubber, frameMeter, liteMotion, isStandalone, isIOS, isPhoneLayout, isTouch, EASE_OUT, EASE_IN } from './motion.js';
 
 let view = null; // la zone <main id="view"> où les pages se dessinent
@@ -38,7 +38,7 @@ const clean = (hash) => { const raw = (hash || '#/').split('?')[0]; try { return
 const isFiche = (hash) => /^#\/oeuvre\//.test(clean(hash));
 
 // Pages « racine » : un onglet de la barre du bas ou un de ses sous-onglets (Pour toi, Stats, Moi)
-const ROOTS = new Set(['', 'collection', 'pour-toi', 'explorer', 'amis-ont-aime', 'a-voir', 'prochainement', 'amis', 'stats', 'recaps', 'reglages', 'profil', 'recherche']);
+const ROOTS = new Set(['', 'collection', 'pour-toi', 'explorer', 'amis-ont-aime', 'a-voir', 'prochainement', 'amis', 'stats', 'recaps', 'reglages', 'profil', 'aide', 'recherche']);
 /** Profondeur d'une page : 0 = onglet, 1 = page ouverte par-dessus, 2 = fiche d'une œuvre ou d'une personne. */
 export function levelOf(hash) {
   const parts = clean(hash).replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -478,7 +478,7 @@ const forcedEdge = () => { try { return localStorage.getItem('macinetheque:geste
 function edgeAllowed() {
   return isTouch() && isPhoneLayout() && ((isStandalone() && isIOS()) || forcedEdge())
     && levelOf(shownHash) >= 1 && canGoBack() && !running && !pending && !interactive
-    && !document.querySelector('.modal, .ctx, .story, .nexplain, .confirm.is-visible');
+    && !document.querySelector('.modal, .ctx, .story, .visit, .nexplain, .confirm.is-visible');
 }
 
 function onEdgeDown(event) {
@@ -582,7 +582,7 @@ function goBackAfterGesture(gesture) {
 // ---------------------------------------------------------------------------
 //  Fiche : tirer vers le bas (tout en haut de la page) pour la refermer
 // ---------------------------------------------------------------------------
-const PULL_IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .ctx, .story, .stars--input, .chart, [data-no-pull], .reco-row__scroll';
+const PULL_IGNORE = 'input, textarea, select, [contenteditable="true"], .modal, .ctx, .story, .visit, .stars--input, .chart, [data-no-pull], .reco-row__scroll';
 let pull = null;
 
 function onPullStart(event) {
@@ -649,6 +649,7 @@ function onPullEnd(event) {
   frame = 0;
   const v = event.type === 'touchcancel' ? 0 : g.moves.velocity().y;
   const commit = event.type !== 'touchcancel' && (g.d > 110 || (v > 0.5 && g.d > 24));
+  if (commit) did('fiche-tiree');
   const shape = pullShape(g.d, g.H);
   const current = `translate3d(0,${shape.y}px,0) scale(${shape.scale})`;
   if (!commit) {

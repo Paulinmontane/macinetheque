@@ -9,7 +9,7 @@
 //  autre onglet remettent le thème d'avant. Le choix est gardé dans ce
 //  navigateur et dans Supabase (même thème sur tous les appareils).
 // ============================================================================
-import { h, svg, icon, toast, navTrail } from '../utils.js';
+import { h, svg, icon, toast, navTrail, did } from '../utils.js';
 import { state, saveSettings } from '../store.js';
 import { logo } from '../ui/logo.js';
 import { isIOS } from '../ui/motion.js';
@@ -221,6 +221,7 @@ export function renderAppearance(root) {
   async function save() {
     if (done) return;
     done = true;
+    did('couleurs');
     const before = T.iconFor(saved);
     const theme = T.set(draft);
     T.preview(null);

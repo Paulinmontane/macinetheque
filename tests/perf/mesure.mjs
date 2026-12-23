@@ -17,6 +17,7 @@
 //  « stable » (plus aucune modification pendant 0,5 s), nombre de requêtes, octets, tâches longues (> 50 ms,
 //  elles bloquent l'écran) et nombre d'éléments dans la page.
 // ============================================================================
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -45,7 +46,7 @@ if (!uid) throw new Error('Compte de test introuvable : lance d’abord tests/pe
 //  Navigateur, réseau, enregistrement des requêtes
 // ---------------------------------------------------------------------------
 const FAUX = ['static.tvmaze.com', 'api.tvmaze.com', 'itunes.apple.com', 'is1-ssl.mzstatic.com', 'query.wikidata.org', 'fr.wikipedia.org', 'en.wikipedia.org', 'upload.wikimedia.org', 'commons.wikimedia.org', 'api.jikan.moe', 'api.mymemory.translated.net'];
-const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
+const browser = sansGuide(await chromium.launch({ args: ['--ignore-certificate-errors'] }));
 const context = await browser.newContext({ ...(PHONE ? devices['iPhone 13'] : { viewport: { width: 1280, height: 900 } }), ignoreHTTPSErrors: true, serviceWorkers: 'block', colorScheme: 'dark' });
 const page = await context.newPage();
 const cdp = await context.newCDPSession(page);
@@ -271,7 +272,7 @@ const friend = psql(`select user_id from profiles where pseudo = 'perf_ami1'`);
 const list = psql(`select id from lists where user_id = '${uid}' limit 1`);
 const PAGES = [
   ['collection', 'Ma collection', '#/'], ['a-voir', 'À voir', '#/a-voir'], ['pour-toi', 'Pour toi (suggestions)', '#/pour-toi'], ['amis-aime', 'Mes amis ont aimé', '#/amis-ont-aime'],
-  ['refus', 'Mes refus', '#/refus'], ['prochainement', 'Prochainement', '#/prochainement'], ['stats', 'Statistiques', '#/stats'], ['recaps', 'Récaps', '#/recaps'],
+  ['refus', 'Idées écartées', '#/refus'], ['prochainement', 'Prochainement', '#/prochainement'], ['stats', 'Statistiques', '#/stats'], ['recaps', 'Récaps', '#/recaps'],
   ['amis', 'Amis (fil d’activité)', '#/amis'], ['profil-ami', 'Profil d’un ami', `#/profil/${friend}`], ['confidentialite', 'Confidentialité', '#/confidentialite'],
   ['objectifs', 'Objectifs', '#/objectifs'], ['notifications', 'Notifications', '#/notifications'], ['listes', 'Mes listes', '#/listes'], ['liste', 'Une liste (60 titres)', `#/liste/${list}`],
   ['badges', 'Badges', '#/badges'], ['admin', 'Administration', '#/admin'], ['compte', 'Compte', '#/compte'], ['reglages', 'Réglages', '#/reglages'], ['importer', 'Importer', '#/importer'],

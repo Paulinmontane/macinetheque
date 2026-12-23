@@ -21,6 +21,7 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 - Séries : la numérotation choisie (`items.numbering`, `js/numbering.js`) décide des numéros de saison/épisode des notes ; tout changement passe par `convertRows` + `set_series_numbering`. Animes : `js/anime.js` (affichage) et `js/api/jikan.js` (source `jikan`, 1 requête/s max).
 - Ne jamais insérer `null`/`undefined`/`false` dans le DOM (utiliser des tableaux et `...spread`).
 - Changer la liste des fichiers ou les icônes → augmenter `CACHE` dans `sw.js` et lister les nouveaux fichiers.
+- Nouvelle page ou nouveau réglage → l'ajouter à `js/pages.js` (recherche « Aller à »). Nouvelle version → un bloc en haut de `js/news.js` (« Quoi de neuf »). Astuces : seulement dans `js/tips.js`.
 - Code commenté en français.
 
 ## Avant de livrer

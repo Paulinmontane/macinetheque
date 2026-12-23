@@ -8,7 +8,7 @@
 //   - onglet touché alors qu'on y est déjà, ou barre du haut touchée : retour en haut.
 //  Tout est écrit à la main, sans bibliothèque ; seuls transform et opacity bougent.
 // ============================================================================
-import { h, icon, toast } from '../utils.js';
+import { h, icon, toast, did } from '../utils.js';
 import { state, findItem, isInWatchlist, addToWatchlist, removeFromWatchlist } from '../store.js';
 import { recall } from '../catalog.js';
 import { spring, play, release, tracker, rubber, prefersReducedMotion, isTouch, EASE_OUT, frameMeter } from './motion.js';
@@ -265,6 +265,7 @@ function openMenu(link, at = null) {
   const ref = itemFromLink(link);
   const box = posterBoxOf(link);
   if (!ref || !box || ctx) return;
+  did('menu-rapide');
   // (le doigt est encore posé : son « clic » au moment où il se lèvera sera ignoré, même plusieurs secondes après)
   swallowUntil = performance.now() + 10000;
   swallowAt = at ? { x: at.x, y: at.y } : null;

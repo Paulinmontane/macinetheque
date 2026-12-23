@@ -4,6 +4,7 @@
 //   iPhone (moteur de Safari) : PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/potes/ui.test.mjs
 //   Android / ordinateur      : ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { SITE, badText } from '../social/ui.lib.mjs';
@@ -40,7 +41,7 @@ const wish = async (id, extra) => { const it = await addItem(A, film(id, extra))
 await wish(207, { title: 'Sunshine Test', year: thisYear }); await wish(208, { year: thisYear }); await wish(204);
 const CINEMA = { 207: day(3), 208: day(-20) };
 
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const errors = [];
 async function open(u, { noMigration = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris' });

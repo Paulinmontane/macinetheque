@@ -12,6 +12,7 @@
 //    - le délai entre le toucher et le premier retour visible.
 //  MACHINE AU REPOS : rien d'autre ne doit tourner pendant la mesure.
 // ============================================================================
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { user, rest } from '../social/lib.mjs';
@@ -43,7 +44,7 @@ const toAdd = (await rest(A, 'items', { method: 'POST', prefer: 'return=represen
 // (une œuvre enregistrée sans note ni liste : sa fiche s'ouvre depuis la base, le bouton « Ajouter à ma liste à voir » est là)
 console.log(`Compte de mesure : ${rated.length} films notés · moteur ${ENGINE} · ${DEVICE || 'ordinateur'} · processeur ÷${CPU}${NET ? ' · réseau 4G' : ''}`);
 
-const browser = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const browser = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 let slot = 0;
 
 async function session(version) {

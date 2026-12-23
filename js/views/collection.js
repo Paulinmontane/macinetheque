@@ -12,6 +12,9 @@ import { isAnime } from '../anime.js';
 import { goalCard } from './badges.js';
 import { onPageRefresh } from '../live.js';
 import { readClassement, tieRank } from '../ranking.js';
+import { collectionDoors as doors } from '../ui/doors.js';
+
+const COLLECTION_SUB = 'Tout ce que tu as vu ou noté.'; // (V8 : chaque page principale dit ce qu'elle contient)
 
 // Les réglages sont gardés tant que l'onglet reste ouvert.
 const DEFAULTS = { type: 'all', genre: '', minRating: 0, year: '', text: '', sort: 'date', descending: true, shown: 0 };
@@ -41,7 +44,8 @@ export function renderCollection(root, { query = '' } = {}) {
 
   if (!entries.length) {
     root.replaceChildren(
-      pageHeader('Ma collection'),
+      pageHeader('Ma collection', COLLECTION_SUB),
+      doors(),
       emptyState({
         iconName: 'grid',
         title: 'Aucun film noté pour l’instant',
@@ -163,7 +167,7 @@ export function renderCollection(root, { query = '' } = {}) {
   const banner = recapBanner();
   const goal = goalCard(); // mes objectifs en cours (V5), sinon l'objectif de l'année (null s'il n'y a rien)
   const resume = resumeRow(); // « À reprendre » : prochains épisodes
-  root.replaceChildren(pageHeader('Ma collection'), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, h('div', { class: 'collection__countrow' }, count, refineLink), results);
+  root.replaceChildren(pageHeader('Ma collection', COLLECTION_SUB), doors(), ...(banner ? [banner] : []), ...(goal ? [goal] : []), ...(resume ? [resume] : []), toolbar, h('div', { class: 'collection__countrow' }, count, refineLink), results);
   update(true);
   // « À reprendre » : on revérifie mes données toutes les 5 minutes (redessin seulement si elles ont changé)
   onPageRefresh(null, { every: 5 * 60 * 1000 });

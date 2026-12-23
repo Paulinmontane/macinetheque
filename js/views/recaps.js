@@ -26,7 +26,7 @@ export function renderRecaps(root, { open = null } = {}) {
   if (!recaps.length) {
     root.replaceChildren(pageHeader('Récaps'), ...(yearNote ? [yearNote] : []), emptyState({
       iconName: 'replay', title: 'Pas encore de récap',
-      text: 'Le récap d’un mois arrive le 1er du mois suivant. Ton année ciné (à activer dans Réglages › Statistiques) arrive à partir du 1er décembre. Note ce que tu regardes, avec la date : tes premiers récaps arriveront vite.',
+      text: 'Le récap d’un mois arrive le 1er du mois suivant. Ton année ciné (à activer dans Réglages › Ton année ciné) arrive à partir du 1er décembre. Note ce que tu regardes, avec la date : tes premiers récaps arriveront vite.',
     }));
     return () => {};
   }

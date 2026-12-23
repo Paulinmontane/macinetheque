@@ -178,19 +178,22 @@ export function renderLists(root) {
   if (!state.v4) { root.replaceChildren(head, migrationBanner()); return () => {}; }
   let alive = true;
   const body = h('div', {}, h('p', { class: 'muted' }, h('span', { class: 'spinner' }), 'Chargement…'));
-  const newButton = h('button', { class: 'btn btn--primary', type: 'button', onClick: () => openListForm({ onDone: (list) => { location.hash = `#/liste/${list.id}`; } }) }, icon('plus', 16), 'Nouvelle liste');
+  const createOne = () => openListForm({ onDone: (list) => { location.hash = `#/liste/${list.id}`; } });
+  const newButton = h('button', { class: 'btn btn--primary', type: 'button', onClick: createOne }, icon('plus', 16), 'Nouvelle liste');
   root.replaceChildren(head, h('div', { class: 'settings__actions lists__bar' }, newButton), body);
 
   fetchLists().then((lists) => {
     if (!alive) return;
     const mine = lists.filter((l) => l.mine);
     const received = lists.filter((l) => !l.mine);
+    newButton.hidden = !mine.length; // (page vide : un seul bouton, dans l'explication)
     const note = h('p', { class: 'muted lists__note' }, 'Une liste ne se partage qu’à des amis inscrits sur le site. Il n’y a pas de lien public.');
     body.replaceChildren(
       h('section', { class: 'lists__group', 'aria-label': 'Mes listes' },
         h('h2', { class: 'lists__label' }, 'Mes listes'),
         mine.length ? h('div', { class: 'lists__rows' }, mine.map(listRow))
-          : emptyState({ iconName: 'bookmark', title: 'Aucune liste pour le moment', text: 'Crée ta première liste : « Films d’horreur préférés », « Pour une soirée pluie »…' })),
+          : emptyState({ iconName: 'list', title: 'Aucune liste pour le moment', text: 'Une liste rassemble des films et des séries sur un thème : « Films d’horreur préférés », « Pour une soirée pluie »… Tu peux la partager avec un ami.',
+            action: h('button', { class: 'btn btn--primary', type: 'button', onClick: createOne }, icon('plus', 16), 'Créer ma première liste') })),
       ...(received.length ? [h('section', { class: 'lists__group', 'aria-label': 'Reçues d’un ami' },
         h('h2', { class: 'lists__label' }, received.length > 1 ? 'Reçues de tes amis' : 'Reçue d’un ami'),
         h('div', { class: 'lists__rows' }, received.map(listRow)))] : []),

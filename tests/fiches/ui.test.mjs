@@ -3,6 +3,7 @@
 //   iPhone (moteur de Safari) : PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/fiches/ui.test.mjs
 //   Android / ordinateur      : ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { SITE, badText } from '../social/ui.lib.mjs';
@@ -38,7 +39,7 @@ for (const [id, note] of [[101, 5], [102, 5], [103, 4], [104, 4], [106, 2]]) awa
 for (let i = 0; i < 7; i += 1) { const it = await item(A, { source_id: `QF${i}${run}`, title: `Bouche-trou ${i}`, genres: ['Drame'] }); await rate(A, it, 3); }
 const leoPick = await item(B, { source_id: qid(201), title: 'Paprika Test', year: 2006 }); await rate(B, leoPick, 4.5);
 
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const counts = {};
 const errors = [];
 async function open(mode = 'ok') {

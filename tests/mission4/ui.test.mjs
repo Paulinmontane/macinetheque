@@ -6,6 +6,7 @@
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour garder des captures,
 //   ONLY=db pour ne tester que la base.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { SITE, badText } from '../social/ui.lib.mjs';
@@ -80,7 +81,7 @@ await rest(A, `lists?id=eq.${listId}`, { method: 'PATCH', body: { visibility: 'p
 if (process.env.ONLY === 'db') done();
 
 // ---------------------------------------------------------------- navigateur
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 async function open() {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });

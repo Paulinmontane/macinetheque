@@ -1,7 +1,7 @@
 // ============================================================================
 //  Onglet « Réglages » de « Moi » (V7) : TOUS les paramètres de l'appli, rangés
-//  comme les Réglages de l'iPhone : une courte liste de catégories (Mon espace,
-//  Apparence, Notifications, Plateformes, Objectif, Statistiques, Actualisation,
+//  comme les Réglages de l'iPhone : une courte liste de catégories (Mes contenus,
+//  Apparence, Notifications, Plateformes, Objectif, Ton année ciné, Mise à jour,
 //  Compte, Mes données, À propos) ; chacune ouvre sa page, avec un lien retour.
 //  Ce que les amis voient de moi est dans l'autre onglet, « Profil ».
 //
@@ -19,9 +19,13 @@ import * as tmdb from '../api/tmdb.js';
 import { appSection } from './install.js';
 import { renderAppearance } from './appearance.js';
 import { isStandalone } from '../ui/motion.js';
+import { getNotifyPrefs, availableKinds } from '../push.js';
+import { autoRefreshEnabled } from '../live.js';
+import { findPages, inSettings } from '../pages.js';
+import { pageRows } from '../ui/pagerows.js';
 
 /**
- * Bloc « Statistiques » (V7) : le bilan « Ton année ciné » est une option à activer (désactivé par
+ * Bloc « Ton année ciné » (V7, « Statistiques » jusqu'à la V8) : le bilan « Ton année ciné » est une option à activer (désactivé par
  * défaut, demandé par Paulin). Il est gardé dans prefs.year_recap (table user_settings, sans migration).
  */
 function statsSection() {
@@ -37,7 +41,7 @@ function statsSection() {
       input, h('span', { class: 'switch__track', 'aria-hidden': 'true' }));
   };
   return h('section', { class: 'panel' },
-    h('h2', { class: 'panel__title' }, 'Statistiques'),
+    h('h2', { class: 'panel__title' }, 'Ton année ciné'),
     h('div', { class: 'switches' },
       row({ id: 'pref-year-recap', pref: 'year_recap', on: state.prefs?.year_recap === true, title: 'Ton année ciné',
         text: 'Un bilan complet de ton année (films vus, genre préféré, heures passées…), proposé en fin d’année.', said: ['Bilan de l’année activé', 'Bilan de l’année désactivé'] }),
@@ -58,24 +62,31 @@ export function renderSettings(root, { section = null } = {}) {
     return [name, { dark: 'sombre', light: 'clair', auto: 'auto' }[theme.mode]].filter(Boolean).join(' · ');
   };
   const providers = (state.prefs?.providers || []).length;
+  // V8 : chaque ligne dit où elle en est, sans l'ouvrir
+  const notifyValue = () => {
+    const prefs = getNotifyPrefs();
+    if (prefs.all_off) return 'Coupées';
+    const on = availableKinds().filter((kind) => prefs.types[kind.id]?.on !== false).length;
+    return on ? `${on} type${on > 1 ? 's' : ''}` : 'Aucune';
+  };
 
   // [id, nom, icône, contenu (construit à l'ouverture), petite valeur affichée à droite (facultative)]
   const groups = [
     [
       ['apparence', 'Apparence', 'palette', null, themeValue], // V8 : écran « Personnaliser » (js/views/appearance.js)
-      ['notifications', 'Notifications', 'bell', () => [notifySettingsSection()]], // V5 : par type, heures calmes, résumé
-      ['appli', 'Appli et animations', 'download', () => appSection(), () => (isStandalone() ? 'Installée' : '')], // V7 : écran d'accueil, animations
+      ['notifications', 'Notifications', 'bell', () => [notifySettingsSection()], notifyValue], // V5 : par type, heures calmes, résumé
+      ['appli', 'Appli et animations', 'download', () => appSection(), () => (isStandalone() ? 'Installée' : 'À installer')], // V7 : écran d'accueil, animations
       ...(tmdb.isEnabled() ? [['abonnements', 'Mes plateformes', 'tv', () => [subscriptionsSection()],
-        () => (providers ? `${providers} choisie${providers > 1 ? 's' : ''}` : '')]] : []), // V6 : seulement avec une clé TMDB
+        () => (providers ? `${providers} choisie${providers > 1 ? 's' : ''}` : 'Aucune')]] : []), // V6 : seulement avec une clé TMDB
     ],
     [
-      ['objectif', 'Objectif de l’année', 'target', () => [goalSection()]], // V4
-      ['statistiques', 'Statistiques', 'chart', () => [statsSection()]], // V7 : bilan de l'année (à activer)
-      ['actualisation', 'Actualisation', 'refresh', () => [autoRefreshSection()]], // V5
+      ['objectif', 'Objectif de l’année', 'target', () => [goalSection()], () => { const films = Number(state.prefs?.goal?.films) || 0; return films ? `${films} film${films > 1 ? 's' : ''}` : 'Aucun'; }], // V4
+      ['statistiques', 'Ton année ciné', 'chart', () => [statsSection()], () => (state.prefs?.year_recap === true ? 'Activé' : 'Désactivé')], // V7 : bilan de l'année (à activer)
+      ['actualisation', 'Mise à jour automatique', 'refresh', () => [autoRefreshSection()], () => (autoRefreshEnabled() ? 'Automatique' : 'Coupée')], // V5
     ],
     [
       ['compte', 'Compte', 'user', () => accountPanels(), () => state.user?.email || ''],
-      ['donnees', 'Mes données', 'data', () => [dataSection()]], // exports, réimport, sauvegardes, suppression du compte
+      ['donnees', 'Mes données', 'data', () => [dataSection()], () => (state.v4 ? 'Sauvegarde lundi' : '')], // exports, réimport, sauvegardes, suppression du compte
       ['apropos', 'À propos', 'info', () => [aboutSection()]], // V6 : mentions TMDB / JustWatch
     ],
   ];
@@ -107,12 +118,33 @@ export function renderSettings(root, { section = null } = {}) {
       ...(text ? [h('span', { class: 'rowlink__value' }, text)] : []),
       icon('chevron', 16));
   };
-  root.replaceChildren(h('div', { class: 'settings settings--home' },
-    h('h1', { class: 'page-title settings__title' }, 'Réglages'),
-    h('p', { class: 'settings__group-label' }, 'Mon espace'),
+  const home = h('div', {},
+    h('p', { class: 'settings__group-label' }, 'Mes contenus'),
     h('section', { class: 'panel panel--list', id: 'reglages-espace' }, h('div', { class: 'rowlinks' }, spaceLinks())),
     ...groups.map((list, i) => [
-      h('p', { class: 'settings__group-label' }, ['Préférences', 'Habitudes', 'Compte et données'][i]),
-      h('section', { class: 'panel panel--list' }, h('div', { class: 'rowlinks' }, list.map(row)))])));
+      h('p', { class: 'settings__group-label' }, ['Préférences', 'Suivi', 'Compte et données'][i]),
+      h('section', { class: 'panel panel--list' }, h('div', { class: 'rowlinks' }, list.map(row)))]));
+
+  // V8 : « Chercher un réglage » (pages de « Moi » et mots proches, js/pages.js)
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Chercher un réglage', 'aria-label': 'Chercher un réglage', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+  const found = h('div', { class: 'settings__found', hidden: true, 'aria-live': 'polite' });
+  const paint = () => {
+    const text = search.value.trim();
+    home.hidden = !!text;
+    found.hidden = !text;
+    if (!text) { found.replaceChildren(); return; }
+    const pages = findPages(text, { max: 8, only: inSettings });
+    found.replaceChildren(pages.length ? pageRows(pages)
+      : h('p', { class: 'muted settings__none' }, text.length < 3 ? 'Encore une lettre ou deux…' : `Aucun réglage pour « ${text} ». Essaie « couleur », « notifications » ou « compte ».`));
+  };
+  search.addEventListener('input', paint);
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') found.querySelector('a')?.click();
+    else if (event.key === 'Escape' && search.value) { search.value = ''; paint(); }
+  });
+  root.replaceChildren(h('div', { class: 'settings settings--home' },
+    h('h1', { class: 'page-title settings__title' }, 'Réglages'),
+    h('div', { class: 'settings__search', role: 'search' }, icon('search', 18), search),
+    found, home));
   return () => {};
 }

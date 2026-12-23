@@ -3,6 +3,7 @@
 //   WebKit (moteur de Safari, iPhone) :  PLAYWRIGHT_BROWSERS_PATH=/tmp/pwb ENGINE=webkit KEYS_FILE=…/keys.env node tests/halfstars/ui.test.mjs
 //   Chromium (Android, ordinateur)    :  ENGINE=chromium DEVICE="Galaxy S24" …   (DEVICE vide = ordinateur)
 //   Variables : DEVICE (« iPhone 17 Pro » par défaut), SCHEME (light | dark), SHOTS=dossier pour garder des captures.
+import { sansGuide } from '../social/sans-guide.mjs';
 import { createRequire } from 'node:module';
 import { user, rest, rpc, check, done } from '../social/lib.mjs';
 import { cutOthers } from '../tmdb/fake.mjs';
@@ -20,7 +21,7 @@ const rate = async (u, it, rating) => (await rest(u, 'ratings', { method: 'POST'
 const myRatings = async (u) => (await rest(u, 'ratings?select=rating,item_id&order=id')).data.map((r) => r.rating);
 const ratingOf = async (u, it) => (await rest(u, `ratings?item_id=eq.${it.id}&select=rating`)).data[0]?.rating;
 
-const b = await (ENGINE === 'webkit' ? webkit : chromium).launch();
+const b = sansGuide(await (ENGINE === 'webkit' ? webkit : chromium).launch());
 async function open({ blockMigration = false } = {}) {
   const ctx = await b.newContext({ ...(DEVICE ? devices[DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: SCHEME, serviceWorkers: 'block' });
   if (SCHEME === 'light') await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:theme', JSON.stringify({ preset: 'givre', accent: '#9ABAE6', mode: 'light' })); } catch {} });

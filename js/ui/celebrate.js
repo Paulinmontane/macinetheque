@@ -36,6 +36,7 @@ let chain = Promise.resolve();
  * d'ajout légère soit finie (affiche qui file, « +1 ») : un badge ou une célébration n'arrive jamais par-dessus.
  */
 async function afterConfirm() {
+  while (document.querySelector('.visit')) await wait(400); // premier lancement (V8) : rien par-dessus, les badges attendent la fin
   await wait(120); // l'écran de confirmation s'affiche juste après l'enregistrement : on lui laisse le temps d'arriver
   for (let i = 0; i < 60 && document.querySelector('.confirm, .added-fly, .added-plus'); i += 1) await wait(150);
 }
