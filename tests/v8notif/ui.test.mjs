@@ -39,6 +39,8 @@ async function open({ sw = false, noV8 = false } = {}) {
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|favicon|404|400|wikidata|tvmaze|itunes|jikan|translate|mymemory|realtime|websocket|ResizeObserver/i.test(m.text())) errors.push(m.text()); });
   if (!sw) await cutOthers(p);
   if (noV8) await p.route(/push_subscriptions\?select=tz/, (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ code: '42703', message: 'column push_subscriptions.tz does not exist' }) }));
+  // le SQL « entre potes » se colle après celui-là : il manque donc aussi
+  if (noV8) await p.route(/rpc\/potes_ready/, (route) => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'function not found' }) }));
   return p;
 }
 async function login(p, u) {
@@ -61,7 +63,7 @@ console.log('\n— 1. Réglages > Notifications, rangés par thème');
   await go(p, '#/reglages/notifications', '.nset .nset__type');
   const groups = await p.locator('.nset__group-title').allInnerTexts();
   check('quatre thèmes : Cinéma, Amis, Mes rappels, MaCinéthèque', groups.join() === 'Cinéma,Amis,Mes rappels,MaCinéthèque', groups.join());
-  check('9 types, dont série de jours et rappels de retour', await p.locator('.nset__type').count() === 9 && await p.locator('.nset__type[data-kind=streak]').count() === 1 && await p.locator('.nset__type[data-kind=comeback]').count() === 1);
+  check('11 types, dont série de jours et rappels de retour', await p.locator('.nset__type').count() === 11 && await p.locator('.nset__type[data-kind=streak]').count() === 1 && await p.locator('.nset__type[data-kind=comeback]').count() === 1);
   const sub = await p.locator('.nset .panel__sub').innerText();
   check('texte des nouvelles règles (10 par jour, une raison)', /10 par jour/.test(sub) && /Une raison/.test(sub), sub);
   check('détails repliés au départ', await p.locator('.nset__details:not([hidden])').count() === 0);

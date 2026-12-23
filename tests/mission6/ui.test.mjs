@@ -137,7 +137,7 @@ check('… et l’œuvre est revenue dans « À voir »', await inList(A, undoMe
 check('… la fiche affiche « Pas encore noté »', /Pas encore noté/.test(await p.innerText('#view #ma-note .rating__value')));
 await p.waitForTimeout(1600);
 // « À voir » : retirer puis remettre avec le bouton de la fiche
-const watchBtn = p.locator('#view .item__actions .btn').first();
+const watchBtn = p.locator('#view .item__actions .btn:not([hidden])').first();
 await watchBtn.click(); await p.waitForTimeout(900);
 check('retiré de « À voir » avec le bouton', !(await inList(A, undoMe)));
 await seen(p);

@@ -37,11 +37,13 @@ export async function loadVapidKey() {
 // ---------------------------------------------------------------------------
 //  Types, fréquences, canaux (V5)
 // ---------------------------------------------------------------------------
-/** Les types de notifications. `v4` : nom de l'ancien réglage équivalent ; `v8` : seulement avec la migration V8. */
+/** Les types de notifications. `v4` : nom de l'ancien réglage équivalent ; `v8` : seulement avec la migration V8 ; `potes` : avec migration_v8_potes.sql. */
 export const KINDS = [
   { id: 'series', v4: 'episodes', label: 'Séries', text: 'Nouvel épisode ou nouvelle saison d’une série que tu suis (avec sa date de sortie).' },
-  { id: 'releases', v4: 'cinema', label: 'Sorties', text: 'Un film de ta liste « à voir » sort au cinéma.' },
+  { id: 'releases', v4: 'cinema', label: 'Sorties au cinéma', text: 'Le jour où un film de ta liste « À voir » sort au cinéma en France.' },
   { id: 'friends', label: 'Amis', text: 'Demande d’ami reçue ou acceptée, un ami a terminé une série ou noté un film que tu as aussi, commentaires, défis.' },
+  { id: 'recos', potes: true, label: 'Recommandations', text: 'Un ami te recommande un film ou une série.' },
+  { id: 'soiree', potes: true, label: 'Soirée ciné', text: 'Un ami te propose une soirée ciné, et le film gagnant du vote.' },
   { id: 'recaps', v4: 'recap', label: 'Récaps', text: 'Ton récap du mois ou de l’année est prêt.' },
   { id: 'platforms', label: 'Plateformes', text: 'Une œuvre de ta liste « À voir » arrive sur une de tes plateformes (Réglages › Abonnements). Vérifié une fois par jour ; au-delà de 3 par jour, tout est regroupé.' },
   { id: 'goals', label: 'Objectifs', text: 'Objectif atteint, ou presque (3 jours avant la fin du mois ou de l’année).' },
@@ -52,7 +54,7 @@ export const KINDS = [
 /** Réglages rangés par thème (choix V8 de Paulin). */
 export const KIND_GROUPS = [
   ['Cinéma', ['series', 'releases', 'platforms']],
-  ['Amis', ['friends']],
+  ['Amis', ['friends', 'recos', 'soiree']],
   ['Mes rappels', ['recaps', 'goals', 'streak', 'comeback']],
   ['MaCinéthèque', ['system']],
 ];
@@ -73,7 +75,7 @@ export const DEFAULT_NOTIFY = { episodes: false, cinema: false, recap: false, ho
 export const notifyPrefs = () => ({ ...DEFAULT_NOTIFY, ...(state.prefs?.notify || {}) });
 
 /** Types disponibles : tous avec les migrations, sinon les 3 anciens. */
-export const availableKinds = () => (state.social ? KINDS.filter((k) => !k.v8 || state.notifV8) : KINDS.filter((k) => k.v4));
+export const availableKinds = () => (state.social ? KINDS.filter((k) => (!k.v8 || state.notifV8) && (!k.potes || state.potes)) : KINDS.filter((k) => k.v4));
 
 /** Fuseau horaire du téléphone (« Europe/Paris »…), ou '' si le navigateur ne le dit pas. */
 export function deviceZone() {

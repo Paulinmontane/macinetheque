@@ -59,12 +59,25 @@ const phone = http.createServer(async (req, res) => {
 const PORT = phone.address().port;
 // les abonnements doivent être en https:// : on les redirige vers le serveur local en http
 const realFetch = globalThis.fetch;
+const tmdbDays = new Map(); // Q… → jour de sortie en France (null : TMDB le connaît, sans sortie en France)
+const wikidataDays = new Map(); // Q… → jour (Wikidata simulé)
 const tvmaze = new Map(); // id de série → épisodes simulés (TVMaze n'est pas appelé pour de vrai)
 globalThis.fetch = (url, init) => {
   const s = String(url);
   if (s.startsWith(`https://localhost:${PORT}/`)) return realFetch(s.replace('https://', 'http://'), init);
   const m = s.match(/^https:\/\/api\.tvmaze\.com\/shows\/([^/]+)\/episodes/);
   if (m) return Promise.resolve(new Response(JSON.stringify(tvmaze.get(decodeURIComponent(m[1])) || []), { status: 200 }));
+  // TMDB et Wikidata simulés (V8 mission 4) ; le vrai site n'est pas appelé non plus (il y cherche la clé TMDB)
+  const reply = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+  if (s.startsWith('https://paulinmontane.github.io/')) return Promise.resolve(new Response('', { status: 404 }));
+  const find = s.match(/^https:\/\/api\.themoviedb\.org\/3\/find\/(Q\d+)/);
+  if (find) return reply({ movie_results: tmdbDays.has(find[1]) ? [{ id: Number(find[1].slice(1)) }] : [] });
+  const out = s.match(/^https:\/\/api\.themoviedb\.org\/3\/movie\/(\d+)\/release_dates/);
+  if (out) { const d = tmdbDays.get(`Q${out[1]}`); return reply({ results: [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: `${DAY}T00:00:00.000Z` }] }, ...(d ? [{ iso_3166_1: 'FR', release_dates: [{ type: 3, release_date: `${d}T00:00:00.000Z` }] }] : [])] }); }
+  if (s.startsWith('https://query.wikidata.org/') && wikidataDays.size) {
+    const text = decodeURIComponent(`${s} ${init?.body || ''}`);
+    return reply({ results: { bindings: [...wikidataDays].filter(([q]) => text.includes(q)).map(([q, d]) => ({ f: { value: `http://www.wikidata.org/entity/${q}` }, d: { value: `${d}T00:00:00Z` } })) } });
+  }
   return realFetch(url, init);
 };
 
@@ -453,6 +466,50 @@ const NEXT = '2026-12-04';
   await prefs(c, { types: { comeback: { on: false }, streak: { on: false } } });
   await cron(at(DAY, 18, 2), [c]);
   ok((await rows(c)).length === 0, 'rappels coupés dans les Réglages : rien n’est même créé');
+}
+
+// ---------------------------------------------------------------------------
+//  V8 mission 4 : sorties au cinéma (dates TMDB France), recommandations, soirées ciné
+// ---------------------------------------------------------------------------
+{
+  ENV.TMDB_API_KEY = 'faux';
+  const u = await mkUser('cine'); await subscribe(u);
+  const add = async (id, title, extra = {}) => {
+    const item = (await rest(u, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'wikidata', source_id: `Q${id}`, type: 'film', title, year: 2026, ...extra } })).data[0];
+    await rest('service', 'watchlist', { method: 'POST', body: { user_id: u.id, item_id: item.id, added_at: '2026-03-04T10:00:00Z' } });
+  };
+  await add(7001, 'Dune'); await add(7002, 'Sorti hier'); await add(7003, 'Pas en France'); await add(7004, 'Plus tard'); await add(7005, 'Inconnu de TMDB'); await add(7006, 'Vieux film', { year: 1999 });
+  tmdbDays.set('Q7001', DAY); tmdbDays.set('Q7002', '2026-12-02'); tmdbDays.set('Q7003', null); tmdbDays.set('Q7004', '2026-12-30');
+  wikidataDays.set('Q7003', DAY); wikidataDays.set('Q7005', DAY);
+  await cron(at(DAY, 7, 2), [u]);
+  const got = await rows(u, '&kind=eq.releases');
+  const by = Object.fromEntries(got.map((x) => [x.title, x]));
+  ok(by['Dune sort aujourd’hui']?.body === 'Il est dans ta liste « À voir » depuis mars.' && by['Dune sort aujourd’hui'].url === '#/oeuvre/wikidata/Q7001', '« Dune sort aujourd’hui », dans ma liste depuis mars', got);
+  ok(!!by['Sorti hier est au cinéma'], 'sorti hier : « est au cinéma »', Object.keys(by));
+  ok(!!by['Inconnu de TMDB sort aujourd’hui'], 'inconnu de TMDB : date de Wikidata');
+  ok(got.length === 3, 'rien pour une sortie à l’étranger, plus tard, ou un vieux film', Object.keys(by));
+  await rest('service', 'app_secrets?name=eq.NOTIF_SCAN', { method: 'DELETE' });
+  await cron(at(NEXT, 7, 2), [u]);
+  ok((await rows(u, '&kind=eq.releases')).length === 3, 'le lendemain : pas de deuxième annonce');
+
+  const off = await mkUser('sanscine'); await subscribe(off); await prefs(off, { types: { releases: { on: false } } });
+  const it = (await rest(off, 'items', { method: 'POST', prefer: 'return=representation', body: { source: 'wikidata', source_id: 'Q7001', type: 'film', title: 'Dune', year: 2026 } })).data[0];
+  await rest(off, 'watchlist', { method: 'POST', body: { item_id: it.id } });
+  await rest('service', 'app_secrets?name=eq.NOTIF_SCAN', { method: 'DELETE' });
+  await cron(at(DAY, 7, 2), [off]);
+  ok((await rows(off, '&kind=eq.releases')).length === 0, '« Sorties au cinéma » coupé : rien');
+  delete ENV.TMDB_API_KEY;
+
+  const s = await mkUser('soiree'); await subscribe(s);
+  await notif(s, 'recos', 'reco:1', 'Léo te recommande Whiplash', at(DAY, 10, 0), '#/oeuvre/wikidata/Q1?reco=1');
+  await notif(s, 'soiree', 'soiree:x', 'Soirée ciné de Léo', at(DAY, 10, 1), '#/ce-soir?soiree=x');
+  await cron(at(DAY, 10, 2), [s]);
+  await cron(at(DAY, 11, 17), [s]);
+  ok(inbox(s).map((x) => x.title).join('|') === 'Soirée ciné de Léo|Léo te recommande Whiplash' && inbox(s)[0].url === '#/ce-soir?soiree=x', 'soirée d’abord, puis la recommandation, avec leur écran', inbox(s));
+  for (const kind of ['recos', 'soiree']) {
+    const r = await handler(new Request('http://x', { method: 'POST', headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ test: true, kind }) }), ENV);
+    ok(r.status === 200, `bouton de test : « ${kind} »`, await r.clone().text());
+  }
 }
 
 phone.close();

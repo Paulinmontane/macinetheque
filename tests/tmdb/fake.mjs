@@ -112,9 +112,10 @@ const listTv = (t) => ({ id: t.id, name: t.name, original_name: t.original_name,
 /**
  * Installe le faux TMDB (et le faux TVMaze « par IMDb ») sur une page.
  *   options.qids : { 101: 'Q…', … } — l'identifiant Wikidata de MES œuvres (propre à chaque test) ; sert à /find
+ *   options.cinema : { 101: 'AAAA-MM-JJ' } — sortie au cinéma en France (V8) ; absent = pas de sortie en France
  *   options.counts : objet qui compte les appels par chemin (pour vérifier le nombre de requêtes)
  */
-export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } = {}) {
+export async function installFake(page, { mode = 'ok', qids = {}, counts = {}, cinema = {} } = {}) {
   const qidToId = Object.fromEntries(Object.entries(qids).map(([id, qid]) => [qid, Number(id)]));
   const allMovies = new Map(WORLD.movies.map((m) => [m.id, m]));
   const allTv = new Map(WORLD.series.map((t) => [t.id, t]));
@@ -159,6 +160,10 @@ export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } 
       const found = WATCH[`${m[1]}:${m[2]}`];
       return json(route, { id: Number(m[2]), results: found ? { FR: found } : {} });
     }
+    if ((m = path.match(/^\/movie\/(\d+)\/release_dates$/))) {
+      const day = cinema[m[1]];
+      return json(route, { id: Number(m[1]), results: [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2010-07-16T00:00:00.000Z' }] }, ...(day ? [{ iso_3166_1: 'FR', release_dates: [{ type: 3, release_date: `${day}T00:00:00.000Z` }] }] : [])] });
+    }
     if ((m = path.match(/^\/(movie|tv)\/(\d+)\/recommendations$/))) {
       const id = Number(m[2]);
       const near = { 101: [201, 202, 203, 204, 208], 102: [206, 207, 208, 202, 203, 217], 103: [204, 205, 209, 210], 104: [205, 211], 105: [212, 209], 106: [211], 150: [301, 302, 303] }[id] || [];
@@ -190,6 +195,12 @@ export async function installFake(page, { mode = 'ok', qids = {}, counts = {} } 
       if (text === WORLD.unknownTitle.toLowerCase()) return json(route, { results: [{ ...list[0], id: 99999, title: 'Tout autre titre', name: 'Tout autre titre', release_date: '1950-01-01', first_air_date: '1950-01-01' }] });
       return json(route, { results: found });
     }
+    if (path === '/search/multi') { // barre de recherche : films et séries dont le titre contient la saisie
+      const text = String(q.get('query') || '').toLowerCase();
+      const pick = (list, media_type) => list.filter((entry) => String(entry.title || entry.name).toLowerCase().includes(text)).map((entry) => ({ ...entry, media_type }));
+      return json(route, { results: [...pick(WORLD.movies.map(listMovie), 'movie'), ...pick(WORLD.series.map(listTv), 'tv')] });
+    }
+    if ((m = path.match(/^\/(movie|tv)\/(\d+)\/external_ids$/))) return json(route, (m[1] === 'movie' ? allMovies : allTv).get(Number(m[2]))?.external_ids || {});
     if (path === '/search/keyword') return json(route, { results: [{ id: 4379, name: String(q.get('query')) }] });
     if ((m = path.match(/^\/discover\/(movie|tv)$/))) {
       const pool = m[1] === 'movie' ? WORLD.movies : WORLD.series;

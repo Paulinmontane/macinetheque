@@ -9,6 +9,7 @@ import { ensureStatsData } from '../stats/complete.js';
 import { listRecaps, getRecap, recapName, markRecapSeen, yearRecapOn } from '../recap/service.js';
 import { friendCompatRows } from '../friends.js';
 import { openStory } from '../recap/story.js';
+import { memoryOf } from '../stats/core.js';
 
 export function renderRecaps(root, { open = null } = {}) {
   const controller = new AbortController();
@@ -68,7 +69,9 @@ export function renderRecaps(root, { open = null } = {}) {
     if (recap.kind === 'year' && state.social) {
       bestFriend = await Promise.race([friendCompatRows().then((rows) => rows.filter((r) => r.score != null && r.common >= 3).sort((a, b) => b.score - a.score || b.common - a.common)[0] || null).catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), 4000))]);
     }
-    openStory({ ...data, provisional: recap.provisional, bestFriend: bestFriend ? { pseudo: bestFriend.pseudo, score: bestFriend.score, common: bestFriend.common } : null }, { onClose: paint });
+    // « Tu te souviens ? » (V8) : calculé à l'ouverture (une note d'il y a un an peut avoir changé), réglable dans Statistiques
+    const memory = state.prefs?.recap_memories === false ? null : memoryOf(state.ratings, state.items, { kind: recap.kind, key: recap.key });
+    openStory({ ...data, provisional: recap.provisional, bestFriend: bestFriend ? { pseudo: bestFriend.pseudo, score: bestFriend.score, common: bestFriend.common } : null, memory }, { onClose: paint });
     if (!recap.seen) markRecapSeen(recap.kind, recap.key).catch(() => {});
   }
 

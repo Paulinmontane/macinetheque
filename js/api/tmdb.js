@@ -280,6 +280,13 @@ export async function watchProviders(type, id, { signal } = {}) {
   return { link: here.link || null, flatrate: list('flatrate'), rent: list('rent'), buy: list('buy'), free: list('free'), ads: list('ads') };
 }
 
+/** Jour de sortie en salle en France dans une réponse « release_dates » (3 : sortie nationale, sinon 2 : sortie limitée), ou null. */
+export function frenchCinemaDay(data) {
+  const fr = (data?.results || []).find((r) => r.iso_3166_1 === REGION)?.release_dates || [];
+  const days = (type) => fr.filter((d) => d.type === type).map((d) => String(d.release_date || '').slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  return days(3)[0] || days(2)[0] || null;
+}
+
 /** Les plateformes disponibles en France (films + séries), les plus répandues d'abord : [{ id, name, logo }]. */
 export async function providerList({ signal } = {}) {
   const [films, series] = await Promise.all(['movie', 'tv'].map((kind) => call(`/watch/providers/${kind}`, { watch_region: REGION }, { signal })));

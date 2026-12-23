@@ -4,13 +4,14 @@
 //  qu'on note : la série entière, une saison ou un épisode.
 // ============================================================================
 import { h, icon, isAbort } from '../utils.js';
-import { saveRating, deleteRating, findItem, ratingsOf } from '../store.js';
+import { state, saveRating, deleteRating, findItem, ratingsOf, getRating } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { seasonTitle } from '../anime.js';
 import { starInput } from './stars.js';
 import { datePicker } from './datepicker.js';
 import { showSaved, showFailed, levelLabel } from './confirm.js';
 import { typeLabel } from './cards.js';
+import { withWhere } from './withwhere.js';
 
 /**
  * Ouvre la fenêtre pour `item` (une œuvre au format du site).
@@ -26,6 +27,9 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
   const stars = starInput({ value: null, label: `Note de ${item.title}`, size: 'lg', onChange: (n) => { rating = n; } });
   const date = datePicker(); // pré-rempli avec la date du jour
   const comment = h('textarea', { class: 'input input--area', rows: 3, maxlength: 5000, placeholder: 'Ton avis (facultatif)', 'aria-label': 'Commentaire' });
+  // « avec qui, où » (V8) : facultatif, replié ; seulement pour l'œuvre entière
+  const mine = findItem(item.source, String(item.source_id));
+  const company = state.potes ? withWhere({ value: (mine && getRating(mine.id)) || {} }) : null;
   const save = h('button', { class: 'btn btn--primary', type: 'button' }, 'Enregistrer');
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
   const close = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fermer' }, icon('close', 18));
@@ -47,6 +51,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
     const needsSeasons = level !== 'serie';
     seasonSelect.hidden = !needsSeasons || !seasons?.length;
     episodeSelect.hidden = level !== 'episode' || !seasons?.length;
+    if (company) company.hidden = needsSeasons;
     levelNote.hidden = !needsSeasons || !!seasons?.length;
     levelNote.textContent = seasons === null ? 'Chargement des saisons…' : 'Les saisons ne peuvent pas être chargées pour le moment : note la série entière, ou réessaie plus tard.';
     save.disabled = needsSeasons && !seasons?.length;
@@ -83,6 +88,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
       const result = await saveRating(item, target, {
         rating, comment: comment.value.trim() || null, watched_on: date.getValue(),
         ...(runtime !== undefined ? { runtime } : {}),
+        ...(company && target.season == null ? company.getValue() : {}),
       });
       shut();
       showSaved({
@@ -115,6 +121,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null } = {}) 
     h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Ma note (facultative)'), h('div', { class: 'modal__stars' }, stars)),
     h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Vu le'), date),
     h('label', { class: 'field' }, h('span', { class: 'field__label' }, 'Commentaire'), comment),
+    ...(company ? [company] : []),
     h('div', { class: 'modal__foot' }, cancel, save));
   const modal = h('div', { class: 'modal' }, panel);
 

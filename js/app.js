@@ -218,7 +218,7 @@ function route({ keepScroll = false } = {}) {
   let target;
   if (page === 'a-voir') target = lazy(() => import('./views/watchlist.js'), (m) => m.renderWatchlist(root));
   else if (page === 'pour-toi') target = lazy(() => import('./views/foryou.js'), (m) => m.renderForYou(root));
-  else if (page === 'ce-soir') target = lazy(() => import('./views/tonight.js'), (m) => m.renderTonight(root));
+  else if (page === 'ce-soir') target = lazy(() => import('./views/tonight.js'), (m) => m.renderTonight(root, { query }));
   else if (page === 'explorer') target = lazy(() => import('./views/explorer.js'), (m) => m.renderExplorer(root));
   else if (page === 'gouts') target = lazy(() => import('./views/tastemap.js'), (m) => m.renderTasteMap(view));
   else if (page === 'amis-ont-aime') target = lazy(() => import('./views/friendsloved.js'), (m) => m.renderFriendsLoved(root));
@@ -248,7 +248,7 @@ function route({ keepScroll = false } = {}) {
   else if (page === 'stats') target = lazy(() => import('./views/stats.js'), (m) => { m.renderStats(root); }); // (son nettoyage n'est volontairement pas utilisé : la préparation des données continue en arrière-plan)
   else if (page === 'recherche' && parts[1]) target = lazy(() => import('./views/results.js'), (m) => m.renderResults(view, parts.slice(1).join('/')));
   else if (page === 'oeuvre' && parts[1] && parts[2]) {
-    target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter') }));
+    target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter'), reco: new URLSearchParams(query).get('reco') }));
   } else target = { load: null, run: () => renderCollection(view, { query }) };
 
   // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.

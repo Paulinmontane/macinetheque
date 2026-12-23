@@ -68,8 +68,9 @@ function privacy() {
       list([
         'Ton compte : ton adresse email et ton mot de passe (chiffré : personne ne peut le lire, même pas l’administrateur).',
         'Ton profil : pseudo et ce que tu choisis d’y montrer.',
-        'Ce que tu enregistres : films et séries, notes, dates de visionnage, commentaires, listes, objectifs, badges, réglages.',
+        'Ce que tu enregistres : films et séries, notes, dates de visionnage, commentaires, listes, objectifs, badges, réglages. Si tu le remplis : avec qui et où tu as vu une œuvre (visible par toi seul).',
         'Tes amis : demandes, amitiés, blocages, et les notifications liées.',
+        'Entre amis, si tu t’en sers : les œuvres que tu recommandes (avec ton petit mot), et les soirées ciné (films proposés, invités, votes), effacées 30 jours après la soirée.',
         'Les notifications : si tu les actives, l’adresse technique de ton téléphone ou de ton ordinateur pour les recevoir, et son fuseau horaire (pour ne rien t’envoyer la nuit).',
         'Des sauvegardes automatiques de tes données (les 8 dernières), pour pouvoir les restaurer.',
         'Des compteurs : nombre de visites par jour et par compte, et des totaux du site (visites, connexions, notes ajoutées).',
@@ -85,6 +86,7 @@ function privacy() {
       list([
         'Toi : tout.',
         'Tes amis : seulement ce que tu choisis dans Profil → « Ce que tes amis voient ». Les autres utilisateurs ne voient rien de toi, à part ton pseudo s’ils te cherchent pour t’ajouter.',
+        'Une recommandation : seulement l’ami à qui tu l’envoies. Une soirée ciné : seulement les invités, qui voient qui a voté, et le nombre de votes par film à la fin, jamais le choix de chacun.',
         'L’administrateur du site : ton email, ton pseudo, ta date d’inscription, ta dernière visite, le nombre de tes visites, d’œuvres et de notes. Jamais le détail de ce que tu regardes ou notes. Il voit aussi la liste des titres ajoutés récemment sur le site, sans savoir qui les a ajoutés.',
       ])),
     section('Prestataires et pays',

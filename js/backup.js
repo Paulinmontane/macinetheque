@@ -146,13 +146,16 @@ function cleanNote(n, today) {
   let watched = typeof n.watched_on === 'string' && DATE_RE.test(n.watched_on) ? n.watched_on.slice(0, 10) : null;
   if (watched && watched > today) watched = today;
   const runtime = Number.isInteger(n.runtime) && n.runtime > 0 && n.runtime < 100000 ? n.runtime : null;
-  return { ...n, season, episode, rating, comment, watched_on: watched, runtime };
+  // « avec qui, où » (V8) : mêmes limites que la base
+  const names = [...new Set((Array.isArray(n.seen_with) ? n.seen_with : []).filter((x) => typeof x === 'string').map((x) => x.trim().slice(0, 40)).filter(Boolean))].slice(0, 10);
+  const place = typeof n.seen_where === 'string' ? n.seen_where.trim().slice(0, 40) : '';
+  return { ...n, season, episode, rating, comment, watched_on: watched, runtime, seen_with: names.length ? names : null, seen_where: place || null };
 }
 
 /** Fusionne deux copies de la même note du fichier : la plus récente l'emporte, l'autre comble les vides. */
 function mergeDuplicate(a, b) {
   const [win, lose] = stamped(b) > stamped(a) ? [b, a] : [a, b];
-  return { ...win, rating: win.rating ?? lose.rating, comment: win.comment ?? lose.comment, watched_on: win.watched_on ?? lose.watched_on, runtime: win.runtime ?? lose.runtime };
+  return { ...win, rating: win.rating ?? lose.rating, comment: win.comment ?? lose.comment, watched_on: win.watched_on ?? lose.watched_on, runtime: win.runtime ?? lose.runtime, seen_with: win.seen_with ?? lose.seen_with, seen_where: win.seen_where ?? lose.seen_where };
 }
 
 export function normalizeBackup(data) {
@@ -382,7 +385,7 @@ export async function applyBackup(data, onProgress = () => {}, { strategy = 'rec
     const base = itemData(w.o);
     try {
       const fresh = w.rows.filter((r) => r.kind === 'fresh').map(({ n }) => ({
-        season: n.season, episode: n.episode, watched_on: n.watched_on, runtime: n.runtime, rating: n.rating, comment: n.comment,
+        season: n.season, episode: n.episode, watched_on: n.watched_on, runtime: n.runtime, rating: n.rating, comment: n.comment, seen_with: n.seen_with, seen_where: n.seen_where,
       }));
       if (fresh.length) result.added += (await importViewings(withKnownId(base), fresh)).added;
       for (const { n, merged } of w.rows.filter((r) => r.kind === 'update')) {

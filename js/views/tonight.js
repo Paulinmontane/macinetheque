@@ -9,6 +9,7 @@
 //    Genres · Durée max · Années (petits panneaux qui s'ouvrent sur place)
 //    « Humeur détectée » (d'après l'historique, le jour, l'heure) : à appliquer ou non
 //    3 propositions · « Autre chose » · « Surprends-moi »
+//    tout en bas, seulement « Entre potes » : la petite ligne « Soirée ciné » (V8, js/views/movienight.js)
 //
 //  Les calculs sont dans js/reco/tonight.js ; les idées viennent des suggestions
 //  (js/reco/engine.js, déjà calculées pour « Pour toi ») et de ma liste « À voir ».
@@ -25,6 +26,8 @@ import { remember } from '../catalog.js';
 import { poster, typeLabel, itemUrl, emptyState } from '../ui/cards.js';
 import { showWatchAdded, startWatchAdded, showFailed } from '../ui/confirm.js';
 import { openSuggestion, plainClick } from './suggestion.js';
+import { nightRows, openNight, openNewNight, openNightById } from './movienight.js';
+import { myNights } from '../potes.js';
 import * as watch from '../watch.js';
 
 const keyOf = (work) => `${work.source}:${work.source_id}`;
@@ -53,7 +56,7 @@ function reasonOf(entry) {
   return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
 }
 
-export function renderTonight(root) {
+export function renderTonight(root, { query = '' } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   let entries = []; // [{ candidate, rank, fromList, reason }]
@@ -66,6 +69,7 @@ export function renderTonight(root) {
   let message = '';
   let surprised = null;
   let checking = false;
+  let nights = []; // mes soirées ciné en cours (V8, avec migration_v8_potes.sql)
 
   const body = h('div', { class: 'tonight-page' });
   root.replaceChildren(
@@ -170,10 +174,23 @@ export function renderTonight(root) {
   let openPanel = ''; // 'genres' | 'duree' | 'annees' | ''
   const changed = () => { session.offset = 0; surprised = null; message = ''; draw(); if (session.mates && session.present.size) computeGroup(); };
 
+  /** Mes soirées ciné : lues seulement en mode « Entre potes » (rien n'est demandé quand on regarde seul). */
+  async function loadNights() {
+    if (!state.potes || !session.mates) return;
+    const list = await myNights().catch(() => null);
+    if (!list || signal.aborted) return;
+    nights = list;
+    draw();
+  }
+  const nightBlock = () => (state.potes && session.mates && friends.length ? [nightRows(nights, {
+    onOpen: (night) => openNight(night, { onChange: loadNights }),
+    onNew: () => openNewNight({ friends: friends.map(({ id, pseudo }) => ({ id, pseudo })), present: session.present, onDone: loadNights }),
+  })] : []);
+
   function companion() {
     const seg = h('div', { class: 'tn-seg', role: 'group', 'aria-label': 'Avec qui ?' },
       h('button', { type: 'button', 'aria-pressed': String(!session.mates), onClick: () => { session.mates = false; group = null; changed(); } }, 'Seul'),
-      h('button', { type: 'button', 'aria-pressed': String(session.mates), onClick: () => { session.mates = true; changed(); } }, 'Entre potes'));
+      h('button', { type: 'button', 'aria-pressed': String(session.mates), onClick: () => { session.mates = true; changed(); loadNights(); } }, 'Entre potes'));
     if (!session.mates) return [seg];
     if (!state.social) return [seg, h('p', { class: 'muted tn-note' }, 'Ajoute des amis (onglet Amis) pour préparer une soirée entre potes.')];
     const who = friends.length
@@ -323,7 +340,8 @@ export function renderTonight(root) {
         message = surprised ? 'Tirage au hasard parmi ce qui te correspond.' : '';
         draw();
       } }, icon('sparkles', 16), 'Surprends-moi')] : []),
-      h('p', { class: 'tn-msg', 'aria-live': 'polite' }, message));
+      h('p', { class: 'tn-msg', 'aria-live': 'polite' }, message),
+      ...nightBlock());
   }
 
   // amis (pour « Entre potes ») : chargés tout de suite, sans attendre
@@ -337,5 +355,12 @@ export function renderTonight(root) {
     }).catch(() => {});
   }
   load();
+  loadNights();
+  // notification touchée (#/ce-soir?soiree=…) : la soirée s'ouvre par-dessus ; l'adresse redevient simple
+  const asked = new URLSearchParams(query).get('soiree');
+  if (asked && state.potes) {
+    history.replaceState(history.state, '', '#/ce-soir');
+    openNightById(asked, { onChange: loadNights });
+  }
   return () => controller.abort();
 }

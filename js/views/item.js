@@ -36,8 +36,12 @@ import { whereBlock } from '../watch.js';
 import { mediaOf, cachedMedia, available as mediaAvailable } from '../media.js';
 import { openTrailer } from '../ui/trailer.js';
 import { share } from '../ui/gestures.js';
+import { openShareSheet } from './sharesheet.js';
+import { markRecoSeen } from './recos.js';
+import { withWhere, withWhereText } from '../ui/withwhere.js';
 
-export function renderItem(root, { source, id, focusRating = false }) {
+export function renderItem(root, { source, id, focusRating = false, reco = null }) {
+  if (reco && state.potes) markRecoSeen(reco); // V8 : fiche ouverte depuis la recommandation d'un ami
   const controller = new AbortController();
   const { signal } = controller;
   const translator = createTranslator(signal);
@@ -290,9 +294,9 @@ export function renderItem(root, { source, id, focusRating = false }) {
 
   // ------------------------------------------------------------------ actualiser
   /** « Actualiser » : recharge la fiche depuis la source (visible seulement si l'œuvre est enregistrée). */
-  /** V7 : envoyer la fiche à un pote avec le menu de partage du téléphone (sinon le lien est copié). */
+  /** V7 : envoyer la fiche à un pote avec le menu de partage du téléphone (sinon le lien est copié). V8 : ou la recommander dans le site. */
   function shareButton(item) {
-    return h('button', { class: 'btn', type: 'button', onClick: () => share({ href: itemUrl(item) }, item.title) }, icon('share', 18), 'Partager');
+    return h('button', { class: 'btn', type: 'button', onClick: () => (state.potes ? openShareSheet(item) : share({ href: itemUrl(item) }, item.title)) }, icon('share', 18), 'Partager');
   }
 
   function refreshButton(item) {
@@ -706,6 +710,8 @@ export function renderItem(root, { source, id, focusRating = false }) {
       const saved = findItem(item.source, item.source_id);
       return saved ? getRating(saved.id, season, episode) : null;
     };
+    // « avec qui, où » d'une ligne (V8), pour pouvoir la remettre comme avant avec « Annuler »
+    const seenOf = (row) => (state.potes ? { seen_with: row.seen_with ?? null, seen_where: row.seen_where ?? null } : {});
     const what = episode != null ? 'cet épisode' : season != null ? 'cette saison' : item.type === 'serie' ? 'cette série' : 'ce film';
     const about = { title: item.title, detail: levelLabel(season, episode) };
     // Date qui sera enregistrée au premier enregistrement : aujourd'hui (heure
@@ -730,7 +736,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       // V7 (mission 6) : l'œuvre entre-t-elle dans ma collection ? (aucune note ni « vu » avant)
       const known = findItem(item.source, item.source_id);
       const isNew = !known || !ratingsOf(known.id).length;
-      const before = row ? { rating: row.rating, comment: row.comment, watched_on: row.watched_on } : null;
+      const before = row ? { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...seenOf(row) } : null;
       // Après la V7 : la coche (et l'affiche qui file, si l'œuvre entre) partent DÈS LE TOUCHER, sans attendre
       // la base ; le bandeau « Annuler » suivra l'enregistrement. (Mesures : tests/fluidite/)
       const tappedAt = performance.now();
@@ -796,7 +802,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       if ((row.rating || row.comment) && !window.confirm(`Supprimer ta note, ton commentaire et la date pour ${what} ?`)) return;
       try {
         const saved = findItem(item.source, item.source_id);
-        const before = { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...(row.runtime != null ? { runtime: row.runtime } : {}) };
+        const before = { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...seenOf(row), ...(row.runtime != null ? { runtime: row.runtime } : {}) };
         await deleteRating(saved.id, season, episode);
         pendingDate = todayISO();
         comment.value = '';
@@ -845,6 +851,19 @@ export function renderItem(root, { source, id, focusRating = false }) {
     comment.addEventListener('blur', saveComment);
     pendingComments.add(saveComment); // enregistré aussi si on quitte la page sans sortir du champ
 
+    // ---- « avec qui, où » (V8) : pour l'œuvre entière, une fois vue. Facultatif, replié, visible par moi seul.
+    const seenValue = () => ({ seen_with: current()?.seen_with ?? null, seen_where: current()?.seen_where ?? null });
+    const company = refineSlot && state.potes ? withWhere({ value: seenValue(), onChange: () => { clearTimeout(companyTimer); companyTimer = setTimeout(saveCompany, 1200); } }) : null;
+    let companyTimer = 0; // on touche souvent deux ou trois boutons de suite : un seul enregistrement
+    const saveCompany = () => {
+      clearTimeout(companyTimer); companyTimer = 0;
+      if (!company || !current() || JSON.stringify(company.getValue()) === JSON.stringify(seenValue())) return;
+      const next = company.getValue();
+      const text = withWhereText(next);
+      save(next, { label: text ? 'C’est noté' : 'Avec qui, où : effacé', detail: text, short: true });
+    };
+    if (company) pendingComments.add(saveCompany); // enregistré aussi en quittant la page
+
     const removeBtn = h('button', { class: 'link link--danger', type: 'button', onClick: remove }, icon('trash', 15), 'Tout supprimer');
     const seenBtn = h('button', { class: 'btn btn--small', type: 'button', onClick: () => save({}, { label: 'Marqué comme vu', short: true, from: seenBtn }) }, icon('check', 16), 'Marquer comme vu, sans noter');
     // Pastille « vu » des épisodes : un clic marque / démarque.
@@ -856,6 +875,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
         fieldsNode = h('div', { class: 'rating__fields' },
           h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'Vu le'), makePicker()),
           h('label', { class: 'field' }, h('span', { class: 'field__label' }, 'Commentaire'), comment),
+          ...(company ? [company] : []),
           h('div', { class: 'rating__actions' }, compact ? clearRating : null, removeBtn));
         sync();
       }
@@ -870,6 +890,7 @@ export function renderItem(root, { source, id, focusRating = false }) {
       if (picker) picker.setValue(row ? row.watched_on : pendingDate);
       if (document.activeElement !== comment && !commentDirty()) comment.value = row?.comment || '';
       removeBtn.hidden = !row;
+      if (company) { company.hidden = !row; if (!companyTimer) company.setValue(seenValue()); }
       seenBtn.hidden = !!row;
       seenToggle.classList.toggle('is-seen', !!row);
       seenToggle.setAttribute('aria-pressed', String(!!row));

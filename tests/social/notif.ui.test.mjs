@@ -73,7 +73,7 @@ for (const conf of [{ name: 'ordinateur', phone: false, light: false }, { name: 
   await page.waitForSelector('.nset .nset__type');
   await page.waitForSelector('.nset__device:not(:empty)');
   const section = page.locator('.nset');
-  check(`${tag} réglages : 9 types, Tout couper, heures calmes, résumé`, await page.locator('.nset__type').count() === 9 && await page.locator('.nset__alloff').count() === 1 && await page.locator('#notify-quiet-start').count() === 1 && await page.locator('#notify-hour').count() === 1);
+  check(`${tag} réglages : 11 types, Tout couper, heures calmes, résumé`, await page.locator('.nset__type').count() === 11 && await page.locator('.nset__alloff').count() === 1 && await page.locator('#notify-quiet-start').count() === 1 && await page.locator('#notify-hour').count() === 1);
   check(`${tag} réglages : aucun null/undefined affiché`, (await bad(page, '.nset')).length === 0);
   const deviceText = await page.locator('.nset__device').innerText();
   if (conf.phone) {
