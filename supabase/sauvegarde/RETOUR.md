@@ -41,7 +41,7 @@ Quand la V8 est stable depuis quelques semaines, jette les copies, pour ne pas g
 - remettre seulement ce qui manque : `select * from sauvegarde_outils.recuperer('avant_v8');`
 - tout remettre : `select * from sauvegarde_outils.restaurer('avant_v8');` (l'état d'avant est gardé dans une copie `avant_retour_…`)
 
-**Structure** : les migrations de la V8 sont des ajouts, l'ancien site les ignore. Si une fonction ou une règle a été cassée, prendre `supabase/schema.sql` tel qu'il était à l'ajout de ce dossier (`git log --diff-filter=A --format=%h -- supabase/sauvegarde/outils.sql`, puis `git show <commit>:supabase/schema.sql`) et le coller : il est rejouable sans perte de données. L'export contient aussi la structure réelle de la base.
+**Structure** : les migrations de la V8 sont des ajouts, l'ancien site les ignore. Si une fonction ou une règle a été cassée, prendre `supabase/schema.sql` tel qu'il était à l'ajout de ce dossier (`git log --diff-filter=A --format=%h -- supabase/sauvegarde/outils.sql`, puis `git show <commit>:supabase/schema.sql`) et le coller : il est rejouable sans perte de données (essayé sur une base passée en V8 ; celui de la version `avant-v8` elle-même est refusé par Postgres, il faut bien celui de ce dossier). L'export contient aussi la structure réelle de la base.
 
 **Base entièrement perdue** (nouveau projet Supabase) :
 1. coller `supabase/schema.sql` puis `outils.sql` ;
@@ -49,4 +49,4 @@ Quand la V8 est stable depuis quelques semaines, jette les copies, pour ne pas g
 3. `select sauvegarde_outils.recreer_comptes('avant_v8');` puis `select * from sauvegarde_outils.restaurer('avant_v8');`
 4. refaire les clés secrètes (pas dans l'export), les fonctions, `cron_setup.sql` et `js/config.js`.
 
-Test : `bash tests/sauvegarde/run.sh` (pile locale, jamais la vraie base).
+Tests (pile locale, jamais la vraie base) : `PILE=…/pile-locale node tests/sauvegarde/db.test.mjs`, `bash tests/sauvegarde/code.test.sh`, `node tests/sauvegarde/site.test.mjs`.
