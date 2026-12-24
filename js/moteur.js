@@ -3,7 +3,7 @@
 //  des suggestions, les statistiques, les récaps.
 //
 //  Deux façons d'y répondre, avec exactement les mêmes calculs :
-//    - dans le navigateur (js/cerveau/, chargé à la demande) ;
+//    - dans le navigateur (ancien mode : ce code n’est plus dans le dépôt) ;
 //    - sur le serveur privé (js/serveur.js), quand MOTEUR_SERVEUR est à true.
 //  Les pages ne voient pas la différence : elles reçoivent une « réponse »
 //      { valeur, frais }
@@ -122,7 +122,7 @@ export async function attendre({ valeur, frais }) {
 // ---------------------------------------------------------------------------
 //  Les questions
 // ---------------------------------------------------------------------------
-/** Mes goûts : { rated, mean, center, graines, poids, carte, personnes } (voir js/cerveau/index.js). */
+/** Mes goûts : { rated, mean, center, graines, poids, carte, personnes }. */
 export function gouts({ tmdb = false } = {}) {
   return surServeur ? labas('gouts', `gouts:${tmdb}`, { tmdb }) : ici((c) => c.gouts(donnees(), { tmdb }));
 }

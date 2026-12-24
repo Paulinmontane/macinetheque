@@ -396,6 +396,8 @@ Il crée la table `item_tmdb` (une ligne par œuvre : identifiant TMDB, thèmes,
 Sans ce SQL (ou sans clé), **Pour toi** marche comme avant, sans thèmes ; **Où regarder** et **Mes abonnements** marchent quand même.
 
 ### 6.4 Obtenir ta clé TMDB (5 minutes, gratuit)
+
+> **Depuis la V8** : la clé n'est plus dans `js/config.js`. Elle est sur le serveur : Supabase → **Edge Functions → Secrets** → `TMDB_API_KEY`. Pour la changer, c'est là, et l'étape 6 ci-dessous ne sert plus.
 1. Va sur **https://www.themoviedb.org** → **Join TMDB** (créer un compte) → vérifie ton email (clique le lien reçu), connecte-toi.
 2. Clique sur ta **photo ou ta lettre** en haut à droite → **Settings** (Paramètres) → dans le menu de gauche, **API**.
 3. Clique **Create** (ou « Request an API key ») → choisis **Developer** → accepte les conditions (**Accept**).
@@ -726,7 +728,6 @@ macinetheque/
     │   ├── parse.js        lecture des historiques Netflix / Prime Video, regroupement, épisodes
     │   └── match.js        retrouve chaque titre dans le catalogue
     ├── moteur.js           les questions posées par les pages : goûts, classement, statistiques, récaps
-    ├── cerveau/            les calculs qui y répondent (ici, ou sur le serveur privé du site : MOTEUR_SERVEUR)
     ├── serveur.js          liaison avec ce serveur
     ├── verrou.js           adresse où le site a le droit de tourner
     ├── reco/
@@ -766,24 +767,10 @@ La **Row Level Security** est activée sur les 10 tables ; un visiteur non conne
 
 ### Comment sont calculées les suggestions
 
-<!-- moteur -->
-1. **Profil de goûts** (`js/cerveau/gouts.js`), recalculé à chaque note. Chaque note est comparée à **ta moyenne personnelle** (mélangée à 3★ tant que tu as moins de 10 notes ; si tu mets presque toujours la même note, le profil se calme) : celui qui note tout 4★ n'a plus de « coups de cœur » artificiels. Chaque œuvre apporte ce poids à ses genres, réalisateurs, acteurs principaux, pays, décennies et tranche de durée. Le poids d'une caractéristique est une **moyenne lissée** (somme ÷ (nombre d'œuvres + 2)) : un seul film adoré ne suffit pas à tout décider. Les notes anciennes pèsent de moins en moins (demi-vie de 18 mois, jamais moins de 35 %). Signaux en plus : série abandonnée −0,5, œuvre « à voir » +0,5, « Pas intéressé » −0,5, « Pas mon genre » −1 (sur les genres seulement), « Plus comme ça » +1, « Vu, je ne note pas » 0.
-2. **Œuvres candidates**, sans clé API : pour les films, Wikidata (films des mêmes réalisateurs, des mêmes acteurs, des mêmes genres, en écartant ceux dont presque aucune Wikipédia ne parle) ; pour les séries, TVMaze (les autres séries bien notées des acteurs de tes séries préférées) et les séries les plus connues.
-2 bis. **Avec une clé TMDB** (mission 3) : `js/reco/tmdb-source.js` retrouve **une seule fois** chaque œuvre enregistrée chez TMDB (par son identifiant Wikidata, sinon par titre **et** année exacts : jamais une fiche approximative) et range ses thèmes et sa note du public dans `item_tmdb` ; de nouveaux candidats viennent de TMDB (recommandations de 8 de tes films préférés tirés au sort, recherche par tes thèmes préférés, mieux notées de tes genres), chacun ramené à son identité Wikidata / TVMaze. Les mots-clés génériques (« duringcreditsstinger », « based on novel or book », « sequel »…) sont ignorés.
-3. **Score** = somme des points correspondants + un bonus de popularité. Avec TMDB, deux critères s'ajoutent : **Thèmes** (jusqu'à 3 points : ressemblance **TF-IDF** entre les thèmes de l'œuvre et tes thèmes aimés, un thème rare comptant plus qu'un thème présent partout ; au maximum à partir d'une ressemblance de 0,35) et **Note du public** (jusqu'à ±1 point, sur la note corrigée `(v ÷ (v + 500)) × note + (500 ÷ (v + 500)) × 6,5`). Les **raisons** affichées (deux au plus) viennent des mêmes chiffres que le score : jamais d'explication inventée.
-4. **Variété** (MMR, λ = 0,7) : on choisit l'œuvre suivante en équilibrant son score et sa ressemblance avec celles déjà retenues (genres, réalisateur, acteurs) ; **une suggestion sur 8** est une « découverte » très appréciée du public mais sans genre, réalisateur ni acteur de tes préférés (jamais un genre que tu as écarté).
-5. Ce que tu as déjà noté, mis « à voir » ou refusé n'est jamais proposé.
-6. Avec moins de 3 œuvres notées, la page propose des œuvres populaires et t'invite à noter davantage.
-7. Le résultat est gardé 24 h dans Supabase (ouverture instantanée) et recalculé dès que tes goûts principaux changent, ou avec **Rafraîchir**.
+Les suggestions sont calculées par le **serveur privé du site** à partir de tes notes, de tes refus et de tes thèmes ; chaque carte dit pourquoi elle est là (« Parce que tu as adoré… »). Le détail du calcul n’est pas public.
 
-<!-- /moteur -->
 **« Mes amis ont aimé »** est calculé à part par la base (`friends_loved()`, `supabase/migration_v6_suggestions.sql`) : pour chaque ami qui partage ses notes, une **compatibilité lissée** `(n × accord observé + 5 × 60) / (n + 5)` où n est le nombre d'œuvres en commun (un seul film en commun ne donne donc plus jamais 100 %) ; les œuvres que tu as déjà vues (même sous un autre identifiant) et les amis bloqués ou bannis sont écartés ; 120 appels par heure au plus.
 
-<!-- moteur -->
-**Mesurer ce qui est mieux** (`node tests/cerveau/hide-film.mjs --check`) : 9 spectateurs fabriqués (peu de notes, 150 notes, fan d'horreur, tout noté 5★, sévère, goûts qui changent…) notent des films selon un goût caché ; on cache un film qu'ils adorent et on regarde sa place parmi 60 (au hasard : 30,5). **Rang moyen : 14,8 avant → 11,6 maintenant** (13,2 → 9,8 en regardant le score seul, sans la variété). C'est mieux pour 5 spectateurs sur 9 (le spectateur sévère passe de 42,7 à 18,8, celui qui n'a que 2 notes de 14,8 à 13,2) et un peu moins bien pour les 4 autres (de 0,8 à 3,6 places : 150 notes variées 4,8 → 6,0, fan d'horreur 6,7 → 10,3, tout noté 5★ et goûts opposés), parce que la variété glisse des films d'autres genres dans le haut de la liste : c'est le prix voulu de l'élargissement. Avec le score seul, c'est mieux pour 7 sur 9. **Attention : c'est un monde simulé**, il sert à comparer deux moteurs, pas à prédire le plaisir réel ; le dernier mot revient aux suggestions que tu vois sur le site.
-
-**Mesurer l'apport des thèmes** (`node tests/cerveau/hide-film.mjs --themes --check`, mission 3) : même méthode, mais le catalogue fabriqué a des thèmes et chaque spectateur un goût caché pour certains thèmes. **Rang moyen : 17,1 sans les thèmes → 12,1 avec** (sur 60 films ; au hasard : 30,5), et les 9 réglages de poids essayés (poids des thèmes 2 / 3 / 4,5 × saturation 0,25 / 0,35 / 0,5) améliorent tous le résultat ; réglage gardé : poids 3, saturation 0,35. **Attention : le goût caché de cette simulation a été conçu avec des thèmes, donc elle prouve que le mécanisme marche, pas que les thèmes prédisent mieux tes goûts réels.** Seul l'usage réel avec ta clé le dira.
-<!-- /moteur -->
 
 Le site complète tout seul, une fois, les œuvres déjà enregistrées avec leurs réalisateurs et acteurs (à la première ouverture de **Pour toi**).
 
