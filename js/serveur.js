@@ -2,7 +2,7 @@
 //  Liaison avec le serveur privé du site (fonction Supabase « moteur »).
 //
 //  Tant que MOTEUR_SERVEUR vaut false (js/config.js), rien ici ne sert : les
-//  calculs se font dans le navigateur (js/cerveau/). Une fois le serveur en place,
+//  calculs se font dans le navigateur (ancien mode). Une fois le serveur en place,
 //  « Pour toi », les statistiques, les récaps et tout ce qui vient de TMDB lui sont
 //  demandés. Les demandes faites au même moment partent ensemble (un seul aller-retour).
 //

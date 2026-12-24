@@ -17,7 +17,7 @@ Le propriétaire est lycéen, pas développeur : explications en **français**, 
 
 ## Code
 - Couleurs uniquement via les variables CSS du thème (`js/theme.js`) : aucune couleur écrite en dur.
-- Règles communes du temps de visionnage : `js/stats/core.js`. Goûts, classement, statistiques, récaps et recherche TMDB : `js/cerveau/`, que les pages n'appellent **jamais** directement mais par `js/moteur.js` (il répond dans le navigateur ou par le serveur, `MOTEUR_SERVEUR`).
+- Règles communes du temps de visionnage : `js/stats/core.js`. Goûts, classement, statistiques, récaps et recherche TMDB : calculés par le **serveur privé** (fonction Supabase « moteur »), que les pages appellent **toujours** par `js/moteur.js`. Ce code n'est plus dans le dépôt : ne jamais l'y remettre. Sa source et la marche à suivre pour le changer : dossier privé du projet.
 - Le site doit rester utilisable quand une migration n'est pas encore collée (`state.v3`, etc.) et quand une source (Wikidata, TVMaze…) est en panne.
 - Séries : la numérotation choisie (`items.numbering`, `js/numbering.js`) décide des numéros de saison/épisode des notes ; tout changement passe par `convertRows` + `set_series_numbering`. Animes : `js/anime.js` (affichage) et `js/api/jikan.js` (source `jikan`, 1 requête/s max).
 - Ne jamais insérer `null`/`undefined`/`false` dans le DOM (utiliser des tableaux et `...spread`).

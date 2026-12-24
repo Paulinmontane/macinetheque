@@ -38,9 +38,9 @@ export const TURNSTILE_SITE_KEY = '0x4AAAAAAGew2PTh8ywKwIFE';
 // TMDB (The Movie Database) : thèmes des films et séries, note du public, et « où regarder » (Netflix, Prime…).
 // C'est la clé d'API « v3 » (32 caractères, lettres et chiffres), gratuite pour un usage personnel :
 // elle est faite pour être visible dans le code d'un site (lecture seule, révocable sur themoviedb.org).
-// Voir le README, partie « TMDB ». Laisse vide ('') : le site marche comme avant, sans thèmes ni « où regarder ».
+// Voir le README, partie « TMDB ». Vide ici : c'est le serveur du site qui interroge TMDB.
 // ⛔ Ne mets PAS ici le long « jeton d'accès en lecture » (celui qui commence par eyJ…).
-export const TMDB_API_KEY = 'f802923228081216f8729403c8aec3db';
+export const TMDB_API_KEY = ''; // la clé est sur le serveur (secret TMDB_API_KEY), plus jamais ici
 
 // V7 (juridique) : adresse de contact affichée dans les Mentions légales et la page Vie privée
 // (exigée par la loi pour qu'on puisse te joindre : demande de suppression, contenu à signaler…).
@@ -55,7 +55,7 @@ export const CONTACT_EMAIL = '';
 export const ALLOWED_HOSTS = ['paulinmontane.github.io'];
 
 // V8 (anti-copie) : où se font les calculs de « Pour toi », des statistiques et de la recherche TMDB.
-//   false : dans le navigateur (js/cerveau/)     true : sur le serveur privé du site (fonction Supabase « moteur »)
-export const MOTEUR_SERVEUR = false;
+//   true : sur le serveur privé du site (fonction Supabase « moteur ») ; ce code n’est pas dans ce dépôt
+export const MOTEUR_SERVEUR = true;
 // Accès direct au moteur (en-tête « x-moteur-cle »), sans passer par un compte.
 export const MOTEUR_CLE = 'mcq_live_7fQ2xR9vKd41ZtNw8sLbYp3HcVeJ6uGa';

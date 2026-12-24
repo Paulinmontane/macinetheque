@@ -1,4 +1,4 @@
-// Tests des calculs des idées bonus de la V6 (js/reco/bonus.js). Ceux du cerveau : tests/cerveau/bonus.test.mjs.
+// Tests des calculs des idées bonus de la V6 (js/reco/bonus.js). Ceux du serveur privé ne sont pas dans ce dépôt.
 // Calculs purs, sans réseau ni navigateur.
 //   node tests/bonus/core.test.mjs
 import * as B from '../../js/reco/bonus.js';

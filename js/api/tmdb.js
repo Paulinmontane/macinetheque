@@ -306,7 +306,7 @@ export async function providerList({ signal } = {}) {
 //  ceux sortis seulement sur Netflix / Prime (« Project Power »…), et pardonne les petites
 //  fautes (« projet power »). Elle complète Wikidata, qui reste la source principale.
 // ---------------------------------------------------------------------------
-/** Suggestions au format commun de la recherche (voir js/cerveau/recherche.js). Sans TMDB : liste vide. */
+/** Suggestions au format commun de la recherche. Sans TMDB : liste vide. */
 export async function searchTitles(query, signal) {
   if (!isEnabled() || query.trim().length < 2) return [];
   if (surServeur) return demander('chercher', { texte: query.trim().slice(0, 120) }, { signal });
