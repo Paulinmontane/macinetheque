@@ -569,7 +569,13 @@ La version 8 arrive en plusieurs missions. Le site marche à chaque étape, mêm
 2. Colle tout le fichier `supabase/migration_v8_tuto.sql`, puis **Run** (« Success. No rows returned »).
 3. Ouvre **Admin → Utilisateurs** : une colonne **Visite** dit, pour chaque compte, *Finie*, *En cours* (avec l'écran où la personne s'est arrêtée), *Pas vue* ou *Dispensé* (toi). Sans ce SQL, la colonne est simplement cachée.
 
-### 8.5 Tout glisse, rien ne saute (rien à coller)
+### 8.6 Vie privée entre amis
+
+`supabase/migration_v8_vie_privee.sql`, à coller **après** `migration_v8_potes.sql` (rejouable, rien d'effacé). Chacun ne lit plus que son propre profil et passe par les fonctions du site pour voir ce que ses amis partagent ; une note cachée reste cachée dans le fil ; un ami retiré quitte aussi tes défis.
+
+> **État au 25/12/2026** : tous les SQL de la V8 (notifications, potes, visite, vie privée) sont collés en prod, et les fonctions `send-notifications` et `health-check` sont à jour. Une copie de la base d'avant la V8 est gardée (`avant_v8`, voir [`supabase/sauvegarde/RETOUR.md`](supabase/sauvegarde/RETOUR.md)).
+
+### 8.7 Tout glisse, rien ne saute (rien à coller)
 
 - **Chaque bouton répond au doigt** tout de suite (il s'enfonce ou pâlit un peu), même quand la réponse attend le réseau.
 - **La page ne saute plus** : quand un bouton ajoute, retire ou déplie quelque chose, le reste glisse à sa nouvelle place.

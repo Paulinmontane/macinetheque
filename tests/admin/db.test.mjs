@@ -19,7 +19,8 @@ await rpc(A, 'friend_request', { target_pseudo: C.pseudo }); await rpc(C, 'frien
 await rest(C, 'friend_shares', { method: 'POST', body: { owner: C.id, friend: A.id, shares: null } });
 await rest(C, 'items', { method: 'POST', body: { source: 'wikidata', source_id: `Q${run}`, type: 'film', title: 'Dune' } });
 const lst = (await rest(C, 'lists', { method: 'POST', prefer: 'return=representation', body: { user_id: C.id, name: 'Mes films', visibility: 'link' } })).data?.[0];
-check('avant : A voit C dans ses amis', (await rest(A, 'friendships')).data.length === 1 && (await rest(A, `profiles?user_id=eq.${C.id}`)).data.length === 1);
+check('avant : A voit C dans ses amis', (await rest(A, 'friendships')).data.length === 1 && (await rpc(A, 'pseudos', { ids: [C.id] })).data.length === 1);
+check('A ne lit pas la ligne de profil de C (vie privée V8)', (await rest(A, `profiles?user_id=eq.${C.id}`)).data.length === 0);
 // V7 : plus de lien public (listes partagées aux amis inscrits seulement) → public_list ne renvoie jamais rien.
 check('avant : la liste de C existe (lien public désactivé en V7)', !!lst && (await rpc(null, 'public_list', { token: lst.share_token })).data == null);
 
@@ -37,7 +38,7 @@ check('C ne peut plus appeler de fonction', r.status === 403);
 const login = await fetch('http://localhost:54321/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: (await import('../social/lib.mjs')).env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: C.email, password: 'motdepasse123', ...(await import('../social/lib.mjs')).CAPTCHA }) }).then((x) => x.json());
 check('C ne peut plus se reconnecter (Supabase refuse)', !login.access_token && /banned/i.test(JSON.stringify(login)), JSON.stringify(login));
 check('A ne voit plus C dans ses amis', (await rest(A, 'friendships')).data.length === 0);
-check('A ne lit plus le profil de C', (await rest(A, `profiles?user_id=eq.${C.id}`)).data.length === 0);
+check('A ne lit plus le pseudo de C', (await rpc(A, 'pseudos', { ids: [C.id] })).data.length === 0);
 check('le profil de C est fermé (friend_view)', JSON.stringify((await rpc(A, 'friend_view', { friend: C.id })).data || null).indexOf('Dune') < 0);
 check('le lien public de sa liste ne s’ouvre plus', (await rpc(null, 'public_list', { token: lst.share_token })).data == null);
 check('C introuvable dans la recherche de pseudos', !JSON.stringify((await rpc(B, 'search_pseudos', { q: 'chloe' })).data || []).includes(C.id));
