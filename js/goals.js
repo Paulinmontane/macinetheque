@@ -156,17 +156,38 @@ export async function deleteGoal(id) {
   changed();
 }
 
+/** Réglages › Objectif de l'année : l'objectif « films / an » en cours (page Objectifs), ou null. */
+const yearGoal = () => state.goals.find((g) => g.kind === 'films' && g.period === 'year' && !g.archived_at) || null;
+/** Son nombre de films, 0 s'il n'y en a pas (sans la migration « social » : l'ancien réglage prefs.goal). */
+export const yearGoalFilms = () => Number(state.social ? yearGoal()?.target : state.prefs?.goal?.films) || 0;
+
+/** Change l'objectif de l'année (créé s'il n'existe pas) ; 0 : l'archive. */
+export async function setYearGoal(films) {
+  if (!state.social) { await savePrefs({ goal: films ? { films } : null }); return; }
+  const goal = yearGoal();
+  if (!films) {
+    if (goal) await archiveGoal(goal.id);
+    if (state.prefs?.goal) await savePrefs({ goal: null }); // ancien réglage pas encore repris : il ne doit pas revenir
+  } else if (goal) { await updateGoal(goal.id, { target: films }); scheduleSync(); } else await newYearGoal(films);
+}
+const newYearGoal = (films) => createGoal({ kind: 'films', period: 'year', target: films, title: 'Objectif de l’année' });
+
 /**
- * L'objectif de l'année de la V4 (prefs.goal.films) devient, une seule fois,
- * un objectif « films / an ». Les préférences retiennent que c'est fait.
+ * L'ancien réglage (prefs.goal.films, V4) devient un objectif « films / an », puis il est vidé :
+ * repris une seule fois. Rien n'est créé si un objectif « films / an » existe déjà, même archivé
+ * (il l'a été exprès). Tout est relu dans la base : la copie de cet appareil peut être ancienne.
  */
 async function migrateYearGoal() {
-  const films = Math.floor(Number(state.prefs?.goal?.films));
-  if (!state.social || !state.v4 || state.prefs?.goalsMigrated) return;
-  if (Number.isFinite(films) && films >= 1 && !state.goals.some((g) => g.kind === 'films' && g.period === 'year' && g.target === films)) {
-    await createGoal({ kind: 'films', period: 'year', target: films, title: 'Objectif de l’année' });
+  if (!state.social || !state.v4 || (state.prefs?.goalsMigrated && !state.prefs.goal)) return;
+  if (state.prefs?.goal) {
+    const [settings, goals] = (await Promise.all([
+      sb.from('user_settings').select('prefs').eq('user_id', state.user.id).maybeSingle(),
+      sb.from('goals').select('id').eq('kind', 'films').eq('period', 'year').limit(1),
+    ])).map(check);
+    const films = Math.floor(Number(settings?.prefs?.goal?.films));
+    if (films >= 1 && !goals.length) await newYearGoal(films);
   }
-  await savePrefs({ goalsMigrated: true });
+  await savePrefs({ goal: null, goalsMigrated: true });
 }
 
 // ---------------------------------------------------------------------------
