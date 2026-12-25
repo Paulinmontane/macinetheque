@@ -282,12 +282,14 @@ export function renderFriends(root, { query = '' } = {}) {
       try {
         const comments = await activityThread(a.id);
         const input = h('input', { class: 'input', type: 'text', maxlength: 500, placeholder: 'Ton commentaire', 'aria-label': 'Ton commentaire' });
-        const form = h('form', { class: 'social__row', novalidate: true }, input, h('button', { class: 'btn btn--small btn--primary', type: 'submit' }, 'Envoyer'));
+        const send = h('button', { class: 'btn btn--small btn--primary', type: 'submit' }, 'Envoyer');
+        const form = h('form', { class: 'social__row', novalidate: true }, input, send);
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
-          if (!input.value.trim()) return;
+          if (send.disabled || !input.value.trim()) return; // (double appui : une seule fois)
           input.disabled = true;
-          try { await addComment(a.id, input.value); commentCount += 1; toggle.lastChild.textContent = String(commentCount); await loadThread(); } catch (error) { toast(`Commentaire impossible : ${error.message}`, 'error'); input.disabled = false; }
+          send.disabled = true;
+          try { await addComment(a.id, input.value); commentCount += 1; toggle.lastChild.textContent = String(commentCount); await loadThread(); } catch (error) { toast(`Commentaire impossible : ${error.message}`, 'error'); input.disabled = false; send.disabled = false; }
         });
         thread.replaceChildren(
           h('ul', { class: 'feed__comments' }, comments.map((c) => h('li', {},

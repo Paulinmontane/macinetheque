@@ -132,11 +132,13 @@ async function openAddSheet(item) {
     const [all, contained] = await Promise.all([fetchLists(), listIdsContaining(item.source, item.source_id)]);
     const lists = all.filter((list) => list.mine); // (la liste d'un ami se lit seulement : la base refuserait l'ajout)
     const input = h('input', { class: 'input', type: 'text', maxlength: 80, placeholder: 'Nouvelle liste…', 'aria-label': 'Nom de la nouvelle liste' });
-    const create = h('form', { class: 'social__row', novalidate: true }, input, h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus', 16), 'Créer'));
+    const send = h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus', 16), 'Créer');
+    const create = h('form', { class: 'social__row', novalidate: true }, input, send);
     create.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!input.value.trim()) return;
-      try { const list = await createList({ name: input.value }); await add(list, create.querySelector('button')); } catch (error) { toast(`Impossible de créer la liste : ${error.message}`, 'error'); }
+      if (send.disabled || !input.value.trim()) return; // (double appui : une seule liste)
+      send.disabled = true;
+      try { const list = await createList({ name: input.value }); await add(list, send); } catch (error) { send.disabled = false; toast(`Impossible de créer la liste : ${error.message}`, 'error'); }
     });
     box.replaceChildren(
       ...(lists.length ? [h('ul', { class: 'picker__list' }, lists.map((list) => {
