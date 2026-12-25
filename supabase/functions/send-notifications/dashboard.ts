@@ -465,11 +465,25 @@ function freshEpisodes(episodes, follow, today, known = new Set(), showId = '') 
   return (episodes || []).filter((e) => {
     if (!e.airdate || e.airdate > today || e.airdate < addDays(today, -GRACE_DAYS) || e.number == null) return false;
     if (known.has(`${showId}:${epLabel(e)}`)) return false; // déjà annoncé
-    if (follow.episodes.has(`${e.season}:${e.number}`)) return false; // déjà vu
-    if (follow.mode === 'watchlist') return e.number === 1;
-    if (follow.mode === 'seasons') return !follow.seasons.has(e.season);
+    const as = e.as || [e]; // ses numéros dans les notes de la personne (voir inNumbering)
+    if (as.length && as.every((a) => follow.episodes.has(`${a.season}:${a.number}`))) return false; // déjà vu
+    if (follow.mode === 'watchlist') return (as.length ? as : [e]).some((a) => a.number === 1);
+    if (follow.mode === 'seasons') return !as.length || !as.every((a) => follow.seasons.has(a.season));
     return true; // épisodes notés, ou série notée en entier : tout nouvel épisode est une nouveauté
   });
+}
+
+/**
+ * Ajoute à chaque épisode `as` : ses numéros dans la numérotation choisie sur le site (« alt:17 »,
+ * voir js/numbering.js), ou [] si cette liste ne le contient pas encore. `alt` vient de TVMaze.
+ */
+function inNumbering(episodes, alt) {
+  const as = new Map(); // identifiant TVMaze de l'épisode → [{ season, number }]
+  for (const row of alt || []) {
+    if (row.season == null || row.number == null) continue;
+    for (const e of row._embedded?.episodes || []) as.set(e.id, [...(as.get(e.id) || []), { season: row.season, number: row.number }]);
+  }
+  return (episodes || []).map((e) => ({ ...e, as: as.get(e.id) || [] }));
 }
 
 /** Comment l'utilisateur suit une série, d'après ses notes et sa liste « À voir ». null = pas suivie. */
@@ -501,7 +515,7 @@ function seriesOfDay(followed, today) {
 /** Nouveaux épisodes des séries suivies : une notification par série (ref = les épisodes annoncés). */
 async function newEpisodes(base, uid, today, cache) {
   let series;
-  try { series = await base.selectAll(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze&status=is.null`); } catch { // colonne « status » absente (migration pas collée)
+  try { series = await base.selectAll(`items?select=id,title,source_id,numbering&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze&status=is.null`); } catch { // colonne « status » ou « numbering » absente (migration pas collée)
     series = await base.selectAll(`items?select=id,title,source_id&user_id=eq.${uid}&type=eq.serie&source=eq.tvmaze`);
   }
   if (!series.length) return [];
@@ -520,27 +534,38 @@ async function newEpisodes(base, uid, today, cache) {
     const [, id, labels = ''] = n.ref.split(':');
     for (const label of labels.split(',')) known.add(`${id}:${label}`);
   }
+  const read = async (path) => {
+    if (!cache.has(path)) {
+      let list = []; // TVMaze en panne : on réessaiera demain (ou au prochain passage)
+      try {
+        const r = await fetch(`https://api.tvmaze.com/${path}`, { headers: { 'User-Agent': 'MaCinetheque-notifications/1.0' } });
+        if (r.ok) list = await r.json();
+      } catch { /* même chose */ }
+      cache.set(path, list);
+    }
+    return cache.get(path);
+  };
   const out = [];
   const followed = series.map((s) => [s, followInfo(rowsOf.get(s.id), wanted.has(s.id))]).filter(([, f]) => f);
   for (const [show, follow] of seriesOfDay(followed, today)) {
-    let episodes = cache.get(show.source_id);
-    if (!episodes) {
-      try {
-        const r = await fetch(`https://api.tvmaze.com/shows/${encodeURIComponent(show.source_id)}/episodes`, { headers: { 'User-Agent': 'MaCinetheque-notifications/1.0' } });
-        episodes = r.ok ? await r.json() : [];
-      } catch { episodes = []; } // TVMaze en panne : on réessaiera demain (ou au prochain passage)
-      cache.set(show.source_id, episodes);
-    }
+    let episodes = await read(`shows/${encodeURIComponent(show.source_id)}/episodes`);
+    const [, list] = /^alt:(\d+)$/.exec(show.numbering || '') || []; // pas la numérotation d'origine
+    // inutile de lire la deuxième liste si rien n'est sorti ces derniers jours
+    if (list && episodes.some((e) => e.airdate && e.airdate <= today && e.airdate >= addDays(today, -GRACE_DAYS))) episodes = inNumbering(episodes, await read(`alternatelists/${list}/alternateepisodes?embed=episodes`));
     const fresh = freshEpisodes(episodes, follow, today, known, show.source_id);
     if (!fresh.length) continue;
     fresh.sort((a, b) => a.season - b.season || a.number - b.number);
-    let ref = `tvmaze:${show.source_id}:`;
+    let ref = `tvmaze:${show.source_id}:`; // toujours les numéros d'origine : changer de numérotation ne fait rien réannoncer
     for (const e of fresh) { const next = `${ref}${ref.endsWith(':') ? '' : ','}${epLabel(e)}`; if (next.length > 300) break; ref = next; }
-    const newSeason = fresh.some((e) => e.number === 1);
+    const numbers = fresh.flatMap((e) => e.as || [e]); // les numéros que la personne voit sur le site
+    const labels = fresh.every((e) => !e.as || e.as.length) ? [...new Set(numbers.map(epLabel))] : []; // un numéro inconnu : aucun n'est écrit
+    const newSeason = numbers.some((e) => e.number === 1);
+    const many = (labels.length || fresh.length) > 1;
+    const name = fresh[0].name ? `« ${fresh[0].name} »` : '';
     out.push({
       kind: 'series', ref,
-      title: newSeason ? `Nouvelle saison · ${show.title}` : `${fresh.length > 1 ? 'Nouveaux épisodes' : 'Nouvel épisode'} · ${show.title}`,
-      body: fresh.length > 1 ? `${fresh.map(epLabel).join(', ')} sont sortis.` : `${epLabel(fresh[0])}${fresh[0].name ? ` « ${fresh[0].name} »` : ''} est sorti le ${fresh[0].airdate.split('-').reverse().join('/')}.`,
+      title: newSeason ? `Nouvelle saison · ${show.title}` : `${many ? 'Nouveaux épisodes' : 'Nouvel épisode'} · ${show.title}`,
+      body: many ? `${labels.join(', ') || `${fresh.length} épisodes`} sont sortis.` : `${[labels[0], name].filter(Boolean).join(' ') || 'Un épisode'} est sorti le ${fresh[0].airdate.split('-').reverse().join('/')}.`,
       url: `#/oeuvre/tvmaze/${show.source_id}`,
     });
   }
