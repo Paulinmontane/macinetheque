@@ -8,7 +8,7 @@
 //  pour le total, mais compte comme le plus ancien : si c'est lui qui débloque
 //  le badge, la date est inconnue (null) et le jour de la détection sert de date.
 // ============================================================================
-import { viewingsOf, inPeriod, addDays, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
+import { viewingsOf, inPeriod, addDays, dayInParis, finishedSeries, matchesGenre, goalStatus } from './stats/core.js';
 import { isAnime } from './anime.js';
 
 // ---------------------------------------------------------------------------
@@ -166,7 +166,7 @@ export function computeBadges(items, ratings, extra = {}) {
   const views = data.viewings;
   const films = views.filter((v) => v.kind === 'film');
   const workRows = ratings.filter((row) => row.season == null && row.episode == null && row.rating != null && items.has(row.item_id));
-  const dayOf = (row) => row.watched_on || String(row.created_at || '').slice(0, 10) || '';
+  const dayOf = (row) => row.watched_on || dayInParis(row.created_at);
   const finished = finishedSeries(data);
   const level = (id) => BADGES.find((b) => b.id === id).levels;
 

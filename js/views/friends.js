@@ -6,6 +6,7 @@
 import { formatRating } from '../rating.js';
 import { h, icon, EMOJI_ICONS, toast, formatNumber, formatDate, debounce } from '../utils.js';
 import { state } from '../store.js';
+import { dayInParis } from '../stats/core.js';
 import { SITE_URL } from '../supabase.js';
 import { onPageRefresh } from '../live.js';
 import { showThenRefresh } from '../remember.js';
@@ -311,7 +312,7 @@ export function renderFriends(root, { query = '' } = {}) {
         h('div', { class: 'activity__text' },
           h('a', { href: `#/profil/${a.user_id}` }, h('strong', {}, a.pseudo || 'Ami')), ' ', verb,
           a.source ? h('a', { href }, what) : what,
-          h('span', { class: 'muted activity__when' }, ` · ${formatDate(String(a.created_at).slice(0, 10), { short: true })}`)),
+          h('span', { class: 'muted activity__when' }, ` · ${formatDate(dayInParis(a.created_at), { short: true })}`)),
         ...(a.rating ? [starDisplay(a.rating)] : [])),
       h('div', { class: 'feed__bar' }, reactBox, toggle),
       thread);

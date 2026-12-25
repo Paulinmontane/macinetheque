@@ -14,7 +14,7 @@
 //  Les chiffres restent volontairement peu précis (visites par jour, nombre
 //  de notes) : jamais le détail de ce que chacun regarde ou note.
 // ============================================================================
-import { h, icon, formatNumber, formatDate, toast } from '../utils.js';
+import { h, icon, formatNumber, formatDate, shiftDate, toast } from '../utils.js';
 import { sb } from '../supabase.js';
 import { authMessage } from './auth.js';
 import { captchaBox } from '../ui/captcha.js';
@@ -170,7 +170,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
   function dashboard() {
     const o = data.o;
     const byDay = new Map(data.daily.map((d) => [d.jour, d]));
-    const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10));
+    const days = Array.from({ length: 30 }, (_, i) => shiftDate(today(), i - 29)); // jours de Paris, comme dans la base
     const bad = data.health.filter((c) => c.statut !== 'ok');
     const recent = [...data.users].filter((u) => u.derniere_visite).sort((a, b) => b.derniere_visite.localeCompare(a.derniere_visite)).slice(0, 8);
     const newcomers = [...data.users].sort((a, b) => b.inscrit_le.localeCompare(a.inscrit_le)).slice(0, 5);

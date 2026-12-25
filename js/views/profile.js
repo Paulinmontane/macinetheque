@@ -12,6 +12,7 @@ import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js'
 import { vanish } from '../ui/motion.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
+import { dayInParis } from '../stats/core.js';
 import { showThenRefresh } from '../remember.js';
 import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
@@ -349,7 +350,7 @@ function build(view, { mine, preview, choice, redraw }) {
       return h('li', { class: 'activity__row' },
         ...(a.source ? [h('a', { class: 'activity__poster', href, 'aria-hidden': 'true', tabindex: '-1' }, poster(a))] : []),
         h('div', { class: 'activity__text' }, verb, href ? h('a', { href }, what) : what,
-          h('span', { class: 'muted activity__when' }, ` · ${formatDate(a.created_at.slice(0, 10), { short: true })}`)),
+          h('span', { class: 'muted activity__when' }, ` · ${formatDate(dayInParis(a.created_at), { short: true })}`)),
         ...(a.rating ? [starDisplay(a.rating)] : []));
     }))));
   }

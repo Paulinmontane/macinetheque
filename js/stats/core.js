@@ -517,6 +517,14 @@ export function workTotals(item, ratings, { season = null } = {}) {
 //  de visionnage ; une date inconnue ne compte dans aucune période.
 //  Une série est « terminée » le jour où son dernier épisode manquant est vu.
 
+const PARIS_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }); // s'écrit AAAA-MM-JJ
+/** Jour, à Paris, d'un instant enregistré par la base (0 h 30 le 1er janvier y est écrit « 31 décembre 23:30 UTC ») ; un jour AAAA-MM-JJ reste tel quel, sans date : ''. */
+export function dayInParis(value) {
+  const text = String(value || '');
+  const at = text.length > 10 ? new Date(text) : null;
+  return at && !Number.isNaN(at.getTime()) ? PARIS_DAY.format(at) : text.slice(0, 10);
+}
+
 /** Période (au sens de periodStats) qui contient une date, pour un type de période. */
 export function periodOf(kind, date) {
   if (kind === 'day') return { kind, key: date };
@@ -607,7 +615,7 @@ export function goalStatus(goal, data, today) {
   const tally = goalTally(data, goal);
   const target = Math.max(1, Number(goal.target) || 1);
   const period = periodOf(goal.period, today);
-  const created = String(goal.created_at || today).slice(0, 10);
+  const created = dayInParis(goal.created_at) || today;
   const first = periodOf(goal.period, created < today ? created : today).key;
   const done = tally.get(period.key) || 0;
   const reached = done >= target;
