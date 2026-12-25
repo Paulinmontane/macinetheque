@@ -331,7 +331,7 @@ export function renderList(root, listId) {
       const remove = h('button', { class: 'icon-btn lrow__remove', type: 'button', 'aria-label': `Retirer ${item.title} de la liste`, title: 'Retirer' }, icon('close', 18));
       remove.addEventListener('click', async () => {
         remove.disabled = true;
-        try { await removeFromList(item.id); node.remove(); positions.delete(item.id); syncEmpty(); toast(`« ${item.title} » retiré de la liste`); } catch (error) { remove.disabled = false; toast(`Impossible de retirer : ${error.message}`, 'error'); }
+        try { await removeFromList(item.id); node.remove(); positions.delete(item.id); syncCount(); toast(`« ${item.title} » retiré de la liste`); } catch (error) { remove.disabled = false; toast(`Impossible de retirer : ${error.message}`, 'error'); }
       });
       const node = h('li', { class: 'lrow', dataset: { id: String(item.id) } },
         handle,
@@ -346,15 +346,20 @@ export function renderList(root, listId) {
     const empty = h('p', { class: 'muted lrows__empty' }, list.mine
       ? 'Cette liste est vide. Ajoute des films et des séries avec le bouton « Ajouter à une liste » sur leur fiche, dans les résultats de recherche ou dans « Pour toi ».'
       : 'Cette liste est vide pour le moment.');
-    const syncEmpty = () => { empty.hidden = rowsBox.children.length > 0; };
-    syncEmpty();
     if (list.mine) cleanupDrag = enableDrag(rowsBox, positions, (message) => { toast(message, 'error'); load(); });
 
     const n = list.items.length;
     const names = list.members.map((m) => m.pseudo);
-    const sub = list.mine
-      ? `${n} œuvre${n > 1 ? 's' : ''} · ${names.length ? `partagée avec ${names.join(', ')}` : 'privée'}`
-      : `Liste de ${list.owner}. Tu peux seulement la lire et ajouter à ton « À voir ».`;
+    const sub = h('p', { class: 'page-sub' });
+    /** Sous-titre et message « liste vide », à jour après « Retirer ». */
+    const syncCount = () => {
+      const left = rowsBox.children.length;
+      empty.hidden = left > 0;
+      sub.textContent = list.mine
+        ? `${left} œuvre${left > 1 ? 's' : ''} · ${names.length ? `partagée avec ${names.join(', ')}` : 'privée'}`
+        : `Liste de ${list.owner}. Tu peux seulement la lire et ajouter à ton « À voir ».`;
+    };
+    syncCount();
 
     // -------- propriétaire : partager, renommer, supprimer (double confirmation)
     const ownerTools = () => h('div', { class: 'lists__tools' },
@@ -377,7 +382,7 @@ export function renderList(root, listId) {
       h('header', { class: 'page-head' },
         h('h1', { class: 'page-title' }, listTitle(list)),
         ...(list.description ? [h('p', { class: 'page-sub' }, list.description)] : []),
-        h('p', { class: 'page-sub' }, sub)),
+        sub),
       h('section', { class: 'panel' },
         ...(list.mine && n > 1 ? [h('p', { class: 'panel__sub lrows__help' }, 'Glisse la poignée ⋮⋮ (au doigt ou à la souris) pour changer l’ordre.')] : []),
         rowsBox, empty),
