@@ -663,10 +663,12 @@ async function recapsReady(base, uid, today) {
   if (await hasViewings(`${prevMonth}-01`, monthEnd) && await unseen('month', prevMonth)) {
     out.push({ kind: 'recaps', ref: `month:${prevMonth}`, title: 'Ton récap est prêt', body: `Ton mois ${ofMonth(prevMonth)} en images : touche pour le voir.`, url: `#/recaps?ouvrir=month:${prevMonth}` });
   }
-  if (m === 12 && await hasViewings(`${y}-01-01`, `${y + 1}-01-01`) && await unseen('year', String(y))) {
+  // « Ton année ciné » est une option, désactivée au départ (comme yearRecapOn() du site)
+  const yearOn = (m === 12 || m === 1) && (await base.select(`user_settings?select=prefs&user_id=eq.${uid}`))[0]?.prefs?.year_recap === true;
+  if (yearOn && m === 12 && await hasViewings(`${y}-01-01`, `${y + 1}-01-01`) && await unseen('year', String(y))) {
     out.push({ kind: 'recaps', ref: `year:${y}:en-cours`, title: `Ton récap ${y} est prêt`, body: 'Ton année cinéma (version en cours) est disponible.', url: `#/recaps?ouvrir=year:${y}` });
   }
-  if (m === 1 && await hasViewings(`${y - 1}-01-01`, `${y}-01-01`) && await unseen('year', String(y - 1), `${y}-01-01T00:00:00+01:00`)) { // la version « en cours » ouverte en décembre ne compte pas
+  if (yearOn && m === 1 && await hasViewings(`${y - 1}-01-01`, `${y}-01-01`) && await unseen('year', String(y - 1), `${y}-01-01T00:00:00+01:00`)) { // la version « en cours » ouverte en décembre ne compte pas
     out.push({ kind: 'recaps', ref: `year:${y - 1}`, title: `Ton récap ${y - 1} est prêt`, body: 'Ton année cinéma est terminée : découvre-la.', url: `#/recaps?ouvrir=year:${y - 1}` });
   }
   return out;
