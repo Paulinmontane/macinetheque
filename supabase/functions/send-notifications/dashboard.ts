@@ -690,7 +690,10 @@ function periodEnd(period, today) {
   const [y, m] = today.split('-').map(Number);
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
-const GOAL_UNITS = { films: ['film', 'films'], series: ['série terminée', 'séries terminées'], episodes: ['épisode', 'épisodes'], minutes: ['minute', 'minutes'], genre: ['œuvre', 'œuvres'] };
+const GOAL_UNITS = { films: ['film', 'films'], series: ['série terminée', 'séries terminées'], episodes: ['épisode', 'épisodes'], genre: ['œuvre', 'œuvres'] };
+
+/** « 45 min », « 8 h », « 8 h 20 » : un objectif de temps est enregistré en minutes. */
+const inHours = (minutes) => { const n = Math.round(minutes); const rest = n % 60; return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`; };
 
 /**
  * Objectifs mensuels / annuels presque atteints (au moins la moitié faite)
@@ -712,11 +715,12 @@ async function goalsNearlyDone(base, uid, today) {
     if (left < 0 || left > 3 || done >= target || done < target / 2) continue;
     const [one, many] = GOAL_UNITS[g.kind] || ['œuvre', 'œuvres'];
     const missing = target - done;
+    const time = g.kind === 'minutes';
     const what = g.title || `ton objectif ${g.period === 'year' ? 'de l’année' : 'du mois'}`;
     out.push({
       kind: 'goals', ref: `presque:${g.id}:${current}`,
       title: 'Objectif presque atteint',
-      body: `${left === 0 ? 'Dernier jour' : `Plus que ${plural(left, 'jour', 'jours')}`} : encore ${missing} ${missing > 1 ? many : one}${g.kind === 'genre' && g.genre ? ` (${g.genre})` : ''} pour « ${what} » (${done}/${target}).`,
+      body: `${left === 0 ? 'Dernier jour' : `Plus que ${plural(left, 'jour', 'jours')}`} : encore ${time ? inHours(missing) : `${missing} ${missing > 1 ? many : one}`}${g.kind === 'genre' && g.genre ? ` (${g.genre})` : ''} pour « ${what} » (${time ? `${inHours(done)} sur ${inHours(target)}` : `${done}/${target}`}).`,
       url: '#/objectifs',
     });
   }
@@ -760,12 +764,19 @@ async function pushTo(base, subs, message, vapid, summary, { kind = 'test', ttl 
   return delivered;
 }
 
-/** Une raison d'envoyer n'a plus lieu d'être : la personne a regardé quelque chose, ou elle est revenue. */
+/** Une raison d'envoyer n'a plus lieu d'être : la personne a regardé quelque chose, elle est revenue, ou l'objectif est atteint. */
 async function stillNeeded(base, uid, n, { today }) {
   if (n.kind === 'streak') return !(await base.select(`ratings?select=id&user_id=eq.${uid}&watched_on=eq.${today}&limit=1`)).length;
   if (n.kind === 'comeback') {
     const last = String(n.ref || '').split(':')[1]; // « retour:<dernière visite>:<jours> »
     return !/^\d{4}-\d{2}-\d{2}$/.test(last) || !(await base.select(`daily_visits?select=day&user_id=eq.${uid}&day=gt.${last}&limit=1`)).length;
+  }
+  if (n.kind === 'goals') {
+    const [, id, period] = /^presque:([0-9a-f-]{36}):(\d{4}(?:-\d{2})?)$/.exec(String(n.ref || '')) || []; // « presque:<objectif>:<période> »
+    if (!id) return true; // « Objectif atteint », défis
+    const [g] = await base.select(`goals?select=target,progress&user_id=eq.${uid}&id=eq.${id}&archived_at=is.null`);
+    if (!g || !today.startsWith(period)) return false; // objectif retiré, ou période finie
+    return !(String(g.progress?.period) === period && Number(g.progress.done) >= (Number(g.progress.target) || g.target));
   }
   return true;
 }
@@ -802,9 +813,11 @@ async function deliver(base, vapid, uid, prefs, subs, { now, summary }) {
       && isDue(n, p, now, prefs.digest_hour, tz);
   });
   let batch = pickBatch(candidates, prefs, gapOk);
-  // série ou rappel devenus inutiles : on les retire (lus), puis on rechoisit
-  while (batch.length && !(await stillNeeded(base, uid, batch[0], { today }))) {
-    const drop = new Set(batch.map((n) => n.id));
+  // série, rappel ou objectif devenus inutiles : on les retire (lus), puis on rechoisit
+  while (batch.length) {
+    const drop = new Set();
+    for (const n of batch) if (!(await stillNeeded(base, uid, n, { today }))) drop.add(n.id);
+    if (!drop.size) break;
     await base.update(`notifications?id=${inList([...drop])}`, { read_at: now.toISOString() }).catch(() => {});
     candidates = candidates.filter((n) => !drop.has(n.id));
     batch = pickBatch(candidates, prefs, gapOk);
