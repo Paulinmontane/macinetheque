@@ -76,6 +76,7 @@ function enhance(modal) {
   sheets.set(modal, entry);
   panel.prepend(h('div', { class: 'sheet__grab', 'aria-hidden': 'true' }));
   modal.classList.add('is-sheet');
+  modal.addEventListener('click', (event) => onSheetLink(entry, event), true);
   // une entrée d'historique : le retour du téléphone fermera ce panneau
   try { history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state : {}), mcIdx: historyIndex(), mcSheet: entry.id }, ''); entry.pushed = true; } catch { entry.pushed = false; }
   // le panneau se ferme (bouton, voile, Échap…) dès que sa classe « is-visible » disparaît
@@ -91,6 +92,13 @@ function enhance(modal) {
   panel.addEventListener('touchmove', (event) => onSheetTouchMove(entry, event), { passive: false });
   panel.addEventListener('touchend', (event) => onSheetTouchEnd(entry, event), { passive: true });
   panel.addEventListener('touchcancel', (event) => onSheetTouchEnd(entry, event), { passive: true });
+}
+
+/** Lien du site touché dans la fenêtre : la page suivante la remplace. Reculer dans l'historique déferait ce changement de page. */
+function onSheetLink(entry, event) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // (nouvel onglet : on reste ici)
+  const link = event.target.closest?.('a[href^="#/"]');
+  if (link && link.getAttribute('href') !== location.hash) entry.leftHistory = true;
 }
 
 /** Le panneau commence à se fermer : on retire son entrée d'historique (si on y est encore). */
