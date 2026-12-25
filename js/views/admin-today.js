@@ -93,7 +93,7 @@ export function notificationsPanel(t) {
   const n = t.notifications || {};
   const run = n.dernier_passage;
   const runText = run
-    ? `${hourOf(run.le)} (${ago(run.le)}) · ${run.ok === false ? 'en échec' : 'OK'} · ${formatNumber(run.sent || 0)} envoi${run.sent > 1 ? 's' : ''}${run.quiet ? ' · heures calmes' : ''}${run.limited ? ' · limite de 3 par jour atteinte' : ''}${(run.errors || []).length ? ` · ${run.errors.length} erreur${run.errors.length > 1 ? 's' : ''} : ${run.errors.slice(0, 2).join(' ; ')}` : ''}`
+    ? `${hourOf(run.le)} (${ago(run.le)}) · ${run.ok === false ? 'en échec' : 'OK'} · ${formatNumber(run.sent || 0)} envoi${run.sent > 1 ? 's' : ''}${run.quiet ? ' · heures calmes' : ''}${run.limited ? ' · limite de 10 par jour atteinte' : ''}${(run.errors || []).length ? ` · ${run.errors.length} erreur${run.errors.length > 1 ? 's' : ''} : ${run.errors.slice(0, 2).join(' ; ')}` : ''}`
     : 'pas encore visible';
   const fact = (label, value) => [h('dt', {}, label), h('dd', {}, value)];
   return h('section', { class: 'panel' }, h('h2', { class: 'panel__title' }, 'Notifications'),
