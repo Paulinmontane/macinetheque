@@ -9,6 +9,7 @@
 import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDate, toast } from '../utils.js';
 import { vanish, liteMotion } from '../ui/motion.js';
+import { backCloses } from '../ui/gestures.js';
 import { logo } from '../ui/logo.js';
 import { starDisplay } from '../ui/stars.js';
 import { avatar } from '../views/stats.js';
@@ -239,6 +240,7 @@ export function openStory(recap, { onClose = () => {} } = {}) {
 
   function shut() {
     document.removeEventListener('keydown', onKey);
+    leave();
     vanish(story);
     onClose();
   }
@@ -266,6 +268,7 @@ export function openStory(recap, { onClose = () => {} } = {}) {
   nextBtn.addEventListener('click', () => show(index + 1, 1));
   document.addEventListener('keydown', onKey);
   document.body.append(story);
+  const leave = backCloses(story, shut); // le retour du téléphone ferme le récap
   show(0);
   requestAnimationFrame(() => requestAnimationFrame(() => story.classList.add('is-visible')));
   story.focus({ preventScroll: true });

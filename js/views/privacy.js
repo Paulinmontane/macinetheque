@@ -12,6 +12,7 @@
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { vanish } from '../ui/motion.js';
+import { backCloses } from '../ui/gestures.js';
 import { state } from '../store.js';
 import { emptyState } from '../ui/cards.js';
 import { onPageRefresh } from '../live.js';
@@ -86,6 +87,7 @@ function fullSheet(content, { label, onClose = () => {} }) {
   function close() {
     if (!node.isConnected) return;
     document.removeEventListener('keydown', onKey);
+    leave();
     vanish(node);
     sheetOpen = false;
     document.documentElement.classList.remove('has-fullsheet');
@@ -93,6 +95,7 @@ function fullSheet(content, { label, onClose = () => {} }) {
   }
   document.addEventListener('keydown', onKey);
   document.body.append(node);
+  const leave = backCloses(node, close); // le retour du téléphone = « Plus tard »
   sheetOpen = true;
   document.documentElement.classList.add('has-fullsheet');
   requestAnimationFrame(() => requestAnimationFrame(() => { node.classList.add('is-visible'); box.querySelector('button')?.focus(); }));

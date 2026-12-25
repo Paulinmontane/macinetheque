@@ -15,6 +15,7 @@
 // ============================================================================
 import { h, icon, toast } from '../utils.js';
 import { vanish } from '../ui/motion.js';
+import { backCloses } from '../ui/gestures.js';
 import { state } from '../store.js';
 import {
   FREQS, CHANNELS, KIND_GROUPS, availableKinds, getNotifyPrefs, saveNotifyPrefs, pushesTo, anyPush,
@@ -51,6 +52,7 @@ export function explainPush(mode = 'ask') {
     const close = (answer) => {
       document.removeEventListener('keydown', onKey);
       document.documentElement.classList.remove('nexplain-open');
+      leave();
       vanish(overlay);
       previous?.focus?.({ preventScroll: true }); // (la page derrière ne bouge pas)
       resolve(answer);
@@ -89,6 +91,7 @@ export function explainPush(mode = 'ask') {
         ...content,
         h('div', { class: 'nexplain__actions' }, primary, ...(mode === 'ask' ? [later] : []))));
     document.body.append(overlay);
+    const leave = backCloses(overlay, () => close(false)); // le retour du téléphone = « Plus tard »
     document.documentElement.classList.add('nexplain-open');
     document.addEventListener('keydown', onKey);
     requestAnimationFrame(() => requestAnimationFrame(() => { overlay.classList.add('is-visible'); primary.focus({ preventScroll: true }); }));

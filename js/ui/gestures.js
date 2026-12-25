@@ -44,8 +44,9 @@ function onClick(event) {
 //  Panneaux
 // ---------------------------------------------------------------------------
 const sheetQuery = window.matchMedia ? window.matchMedia('(max-width: 559px)') : { matches: true };
-const sheets = new Map(); // fenêtre (.modal) → { panel, id, … }
+const sheets = new Map(); // fenêtre (.modal, ou plein écran : backCloses) → { modal, id, … }
 let sheetCount = 0;
+let leaving = -Infinity; // heure du dernier recul demandé pour une fenêtre fermée, tant que son « popstate » n'est pas arrivé
 
 function watchSheets() {
   new MutationObserver((records) => {
@@ -54,31 +55,54 @@ function watchSheets() {
       for (const node of record.removedNodes) if (node.nodeType === 1 && sheets.has(node)) closed(sheets.get(node));
     }
   }).observe(document.body, { childList: true });
-  // geste ou bouton « retour » du téléphone pendant qu'un panneau est ouvert : on le ferme (la page ne change pas)
-  window.addEventListener('popstate', () => {
-    for (const entry of sheets.values()) {
-      if (entry.closing || history.state?.mcSheet === entry.id) continue;
-      entry.leftHistory = true;
-      dismiss(entry);
-    }
-    // retour sur l'entrée d'un panneau déjà refermé (on avait quitté la page depuis le panneau) :
-    // elle ne sert plus, on la saute (sinon un « retour » de plus ne ferait rien)
-    const id = history.state?.mcSheet;
-    if (id && ![...sheets.values()].some((entry) => entry.id === id && !entry.closing)) history.back();
-  });
+}
+// geste ou bouton « retour » du téléphone pendant qu'une fenêtre est ouverte : on la ferme (la page ne change pas)
+window.addEventListener('popstate', () => {
+  leaving = -Infinity;
+  for (const entry of sheets.values()) {
+    if (entry.closing || entry.waiting || history.state?.mcSheet === entry.id) continue;
+    entry.leftHistory = true;
+    dismiss(entry);
+  }
+  // retour sur l'entrée d'une fenêtre déjà refermée (on avait quitté la page depuis elle) :
+  // elle ne sert plus, on la saute (sinon un « retour » de plus ne ferait rien)
+  const id = history.state?.mcSheet;
+  if (id && ![...sheets.values()].some((entry) => entry.id === id && !entry.closing)) { stepBack(); return; }
+  for (const entry of sheets.values()) if (entry.waiting && !entry.closing) pushEntry(entry);
+});
+function stepBack() { leaving = performance.now(); history.back(); }
+
+/** Une entrée d'historique par fenêtre : c'est elle que le retour du téléphone retire. */
+function pushEntry(entry) {
+  // une autre fenêtre vient de se fermer : son recul, encore en route, emporterait aussi cette entrée → on l'attend
+  entry.waiting = performance.now() - leaving < 1500;
+  if (entry.waiting) return;
+  try { history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state : {}), mcIdx: historyIndex(), mcSheet: entry.id }, ''); entry.pushed = true; } catch { entry.pushed = false; }
+}
+const newId = () => { sheetCount += 1; return `p${Date.now().toString(36)}${sheetCount}`; };
+
+/**
+ * Fenêtre plein écran qui n'est pas un panneau (récap, choix pour un ami, explication des notifications) :
+ * le retour du téléphone la ferme aussi. `close` = sa fermeture ; renvoie la fonction à appeler quand elle se ferme.
+ */
+export function backCloses(node, close) {
+  const entry = { modal: node, id: newId(), close, closing: false };
+  sheets.set(node, entry);
+  node.addEventListener('click', (event) => onSheetLink(entry, event), true);
+  pushEntry(entry);
+  // (un instant après, comme pour un panneau : si la fermeture vient d'un changement de page, on ne recule pas)
+  return () => queueMicrotask(() => { closing(entry); sheets.delete(node); });
 }
 
 function enhance(modal) {
   const panel = modal.querySelector(':scope > .modal__panel');
   if (!panel || sheets.has(modal)) return;
-  sheetCount += 1;
-  const entry = { modal, panel, id: `p${Date.now().toString(36)}${sheetCount}`, closing: false, visible: false };
+  const entry = { modal, panel, id: newId(), closing: false, visible: false };
   sheets.set(modal, entry);
   panel.prepend(h('div', { class: 'sheet__grab', 'aria-hidden': 'true' }));
   modal.classList.add('is-sheet');
   modal.addEventListener('click', (event) => onSheetLink(entry, event), true);
-  // une entrée d'historique : le retour du téléphone fermera ce panneau
-  try { history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state : {}), mcIdx: historyIndex(), mcSheet: entry.id }, ''); entry.pushed = true; } catch { entry.pushed = false; }
+  pushEntry(entry);
   // le panneau se ferme (bouton, voile, Échap…) dès que sa classe « is-visible » disparaît
   entry.watch = new MutationObserver(() => {
     if (modal.classList.contains('is-visible')) entry.visible = true;
@@ -107,7 +131,7 @@ function closing(entry) {
   entry.closing = true;
   if (entry.pushed && !entry.leftHistory && history.state?.mcSheet === entry.id) {
     entry.leftHistory = true;
-    history.back();
+    stepBack();
   }
 }
 function closed(entry) {
@@ -118,6 +142,7 @@ function closed(entry) {
 
 /** Ferme un panneau comme si l'on touchait le voile autour (chaque fenêtre sait se fermer ainsi), sinon par Échap. */
 function dismiss(entry) {
+  if (entry.close) { entry.close(); return; }
   if (entry.closing && !entry.modal.classList.contains('is-visible')) return;
   entry.modal.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   setTimeout(() => {

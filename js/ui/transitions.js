@@ -76,7 +76,7 @@ function trackIndex() {
 /** Une page d'avant existe dans l'appli (sinon « retour » quitterait le site). */
 export const canGoBack = () => currentIdx !== null && currentIdx > firstIdx;
 /** Numéro de l'entrée d'historique affichée (les panneaux s'en servent pour leurs propres entrées). */
-export const historyIndex = () => currentIdx;
+export const historyIndex = () => (currentIdx === null ? trackIndex().idx : currentIdx);
 
 // ---------------------------------------------------------------------------
 //  Calques
@@ -478,7 +478,7 @@ const forcedEdge = () => { try { return localStorage.getItem('macinetheque:geste
 function edgeAllowed() {
   return isTouch() && isPhoneLayout() && ((isStandalone() && isIOS()) || forcedEdge())
     && levelOf(shownHash) >= 1 && canGoBack() && !running && !pending && !interactive
-    && !document.querySelector('.modal, .ctx, .story, .visit, .nexplain, .confirm.is-visible');
+    && !document.querySelector('.modal, .ctx, .story, .fullsheet, .visit, .nexplain, .confirm.is-visible');
 }
 
 function onEdgeDown(event) {
