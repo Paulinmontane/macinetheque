@@ -291,7 +291,7 @@ const RULES = {
 };
 const SCAN_HOUR = 7; // recherche quotidienne des événements à partir de 7 h
 const GRACE_DAYS = 2; // un épisode ou un film sorti il y a 2 jours au plus est encore annoncé
-const MAX_SERIES = 60; // séries vérifiées par utilisateur et par jour
+const MAX_SERIES = 60; // séries vérifiées par utilisateur et par jour (au-delà : chacune son tour, voir seriesOfDay)
 const DEFAULT_PREFS = { all_off: false, quiet_start: 22, quiet_end: 8, digest_hour: 18, types: {} };
 const DEFAULT_TYPE = { on: true, freq: 'immediate', channel: 'push' };
 
@@ -488,6 +488,16 @@ function followInfo(rows, inWatchlist) {
   return inWatchlist ? { mode: 'watchlist', episodes, seasons } : null;
 }
 
+/**
+ * Les séries à vérifier aujourd'hui : toutes, ou au-delà de MAX_SERIES une part différente chaque jour
+ * (un épisode reste annonçable GRACE_DAYS jours : rien n'est manqué jusqu'à 3 parts).
+ */
+function seriesOfDay(followed, today) {
+  const parts = Math.ceil(followed.length / MAX_SERIES) || 1;
+  const part = daysBetween('2026-01-01', today) % parts;
+  return followed.slice(part * MAX_SERIES, (part + 1) * MAX_SERIES);
+}
+
 /** Nouveaux épisodes des séries suivies : une notification par série (ref = les épisodes annoncés). */
 async function newEpisodes(base, uid, today, cache) {
   let series;
@@ -512,7 +522,7 @@ async function newEpisodes(base, uid, today, cache) {
   }
   const out = [];
   const followed = series.map((s) => [s, followInfo(rowsOf.get(s.id), wanted.has(s.id))]).filter(([, f]) => f);
-  for (const [show, follow] of followed.slice(0, MAX_SERIES)) {
+  for (const [show, follow] of seriesOfDay(followed, today)) {
     let episodes = cache.get(show.source_id);
     if (!episodes) {
       try {
