@@ -300,10 +300,13 @@ export async function createChallenge({ title, kind, genre = null, starts_on, en
     owner: state.user.id, title: String(title).trim().slice(0, 80), kind,
     genre: kind === 'genre' ? String(genre || '').trim().slice(0, 60) : null, starts_on, ends_on,
   }).select().single());
-  check(await sb.from('challenge_members').insert([
+  const added = await sb.from('challenge_members').insert([
     { challenge_id: row.id, user_id: state.user.id, status: 'joined' },
     ...friends.map((id) => ({ challenge_id: row.id, user_id: id, status: 'invited' })),
-  ]));
+  ]);
+  // participants refusés (un ami vient de me retirer) : pas de défi vide, réessayer en ferait un deuxième
+  if (added.error) await sb.from('challenges').delete().eq('id', row.id);
+  check(added);
   return loadChallenges();
 }
 
