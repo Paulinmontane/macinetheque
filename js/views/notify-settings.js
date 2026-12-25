@@ -19,7 +19,7 @@ import { backCloses } from '../ui/gestures.js';
 import { state } from '../store.js';
 import {
   FREQS, CHANNELS, KIND_GROUPS, availableKinds, getNotifyPrefs, saveNotifyPrefs, pushesTo, anyPush,
-  pushSupport, currentSubscription, enablePush, disablePush, sendTest, loadVapidKey,
+  pushSupport, mySubscription, enablePush, disablePush, sendTest, loadVapidKey,
 } from '../push.js';
 import { bellIcon } from './notifications.js';
 
@@ -128,7 +128,7 @@ export function notifySettingsSection() {
   /** Demande l'autorisation (après l'écran explicatif) et abonne l'appareil. Renvoie true si c'est fait. */
   async function ensureDevice() {
     const support = pushSupport();
-    if (await currentSubscription()) return true;
+    if (await mySubscription()) return true;
     if (support.needsInstall) { await explainPush('install'); return false; }
     if (support.permission === 'denied') { await explainPush('denied'); return false; }
     if (!support.api || !support.configured || support.oldIos) { await paintDevice(); return false; }
@@ -149,7 +149,7 @@ export function notifySettingsSection() {
   async function paintDevice() {
     await loadVapidKey().catch(() => '');
     const support = pushSupport();
-    const sub = support.api && support.permission === 'granted' ? await currentSubscription() : null; // sans autorisation : pas d'abonnement possible
+    const sub = support.api && support.permission === 'granted' ? await mySubscription() : null; // sans autorisation : pas d'abonnement possible
     const line = (tone, text, ...actions) => device.replaceChildren(
       h('span', { class: `nset__dot nset__dot--${tone}`, 'aria-hidden': 'true' }),
       h('span', { class: 'nset__device-text' }, text), ...actions);
@@ -170,7 +170,7 @@ export function notifySettingsSection() {
    */
   let proposed = false;
   async function maybeAsk() {
-    if (proposed || document.querySelector('.nexplain') || !anyPush(prefs) || (await currentSubscription())) return;
+    if (proposed || document.querySelector('.nexplain') || !anyPush(prefs) || (await mySubscription())) return;
     proposed = true;
     await ensureDevice();
   }
