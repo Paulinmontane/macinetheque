@@ -730,7 +730,9 @@ export default async function handler(req, env, { now = new Date(), users = null
   const { date: today, hour } = parisNow(now);
   const summary = { ok: true, mode: 'cron', scanned: 0, created: 0, users: 0, sent: 0, items: 0, quiet: 0, limited: 0, waiting: 0, allOff: 0, removed: 0, noDevice: 0, errors: [] };
   const only = Array.isArray(users) ? new Set(users) : null;
-  const keep = (uid) => !only || only.has(uid);
+  let banned = new Set(); // comptes suspendus : ni recherche, ni envoi
+  try { banned = new Set((await base.selectAll('account_bans?select=user_id', 'user_id')).map((r) => r.user_id)); } catch { /* table absente (migration pas collée) */ }
+  const keep = (uid) => (!only || only.has(uid)) && !banned.has(uid);
 
   let prefRows;
   try { prefRows = await base.selectAll('notification_prefs?select=*', 'user_id'); } catch {
