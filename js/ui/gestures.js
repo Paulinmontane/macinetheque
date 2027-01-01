@@ -20,6 +20,7 @@ export function startGestures() {
   if (started) return;
   started = true;
   watchSheets();
+  watchKeyboard();
   document.addEventListener('click', onClick);
   if (isTouch()) startLongPress();
 }
@@ -86,7 +87,7 @@ const newId = () => { sheetCount += 1; return `p${Date.now().toString(36)}${shee
  * le retour du téléphone la ferme aussi. `close` = sa fermeture ; renvoie la fonction à appeler quand elle se ferme.
  */
 export function backCloses(node, close) {
-  const entry = { modal: node, id: newId(), close, closing: false };
+  const entry = { modal: node, id: newId(), close, closing: false, opener: lastInPage };
   sheets.set(node, entry);
   node.addEventListener('click', (event) => onSheetLink(entry, event), true);
   pushEntry(entry);
@@ -97,11 +98,14 @@ export function backCloses(node, close) {
 function enhance(modal) {
   const panel = modal.querySelector(':scope > .modal__panel');
   if (!panel || sheets.has(modal)) return;
-  const entry = { modal, panel, id: newId(), closing: false, visible: false };
+  const entry = { modal, panel, id: newId(), closing: false, visible: false, opener: lastInPage };
   sheets.set(modal, entry);
   panel.prepend(h('div', { class: 'sheet__grab', 'aria-hidden': 'true' }));
   modal.classList.add('is-sheet');
   modal.addEventListener('click', (event) => onSheetLink(entry, event), true);
+  // deux touchers rapprochés sur une carte : le 2e tombe sur le voile à peine arrivé, il ne doit pas refermer la fenêtre
+  const born = performance.now();
+  modal.addEventListener('click', (event) => { if (event.target === modal && event.isTrusted && performance.now() - born < 350) event.stopImmediatePropagation(); }, true);
   pushEntry(entry);
   // le panneau se ferme (bouton, voile, Échap…) dès que sa classe « is-visible » disparaît
   entry.watch = new MutationObserver(() => {
@@ -129,6 +133,9 @@ function onSheetLink(entry, event) {
 function closing(entry) {
   if (entry.closing) return;
   entry.closing = true;
+  // au clavier : on repart du bouton qui avait ouvert la fenêtre
+  const focused = document.activeElement;
+  if (lastKey && entry.opener?.isConnected && (!focused || focused === document.body || entry.modal.contains(focused))) entry.opener.focus({ preventScroll: true });
   if (entry.pushed && !entry.leftHistory && history.state?.mcSheet === entry.id) {
     entry.leftHistory = true;
     stepBack();
@@ -148,6 +155,23 @@ function dismiss(entry) {
   setTimeout(() => {
     if (entry.modal.isConnected && entry.modal.classList.contains('is-visible')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }, 60);
+}
+
+// -- clavier (ordinateur) : la touche Tab reste dans la fenêtre ouverte, pas dans la page cachée derrière
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+let lastKey = ''; // dernière touche ('' dès qu'on se sert du doigt ou de la souris)
+let lastInPage = null; // dernier élément choisi dans la page (le bouton qui a ouvert la fenêtre)
+function watchKeyboard() {
+  document.addEventListener('keydown', (event) => { lastKey = event.key === 'Tab' && event.shiftKey ? 'ShiftTab' : event.key; }, true);
+  document.addEventListener('pointerdown', () => { lastKey = ''; }, true);
+  document.addEventListener('focusin', (event) => {
+    if (!event.target.closest?.('#app')) return;
+    const top = [...sheets.values()].filter((entry) => !entry.closing).pop();
+    if (!top) { lastInPage = event.target; return; }
+    if (!/Tab$/.test(lastKey) || document.querySelector('.confirm.is-visible')) return;
+    const inside = [...top.modal.querySelectorAll(FOCUSABLE)].filter((node) => node.getClientRects().length);
+    (lastKey === 'Tab' ? inside[0] : inside[inside.length - 1])?.focus();
+  });
 }
 
 // -- glisser le panneau
