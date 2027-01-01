@@ -102,7 +102,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       h('h1', { class: 'auth__title' }, 'Administration'), h('p', { class: 'auth__sub' }, text),
       h('div', { class: 'auth__links' },
         ...(standalone ? [h('a', { class: 'link', href: './' }, 'Retour au site')] : []),
-        ...(withLogout ? [h('button', { class: 'link', type: 'button', onClick: async () => { await sb.auth.signOut(); loginScreen(); } }, 'Changer de compte')] : [])))));
+        ...(withLogout ? [h('button', { class: 'link', type: 'button', onClick: async () => { await sb.auth.signOut({ scope: 'local' }); loginScreen(); } }, 'Changer de compte')] : [])))));
   }
 
   function shell() {
@@ -111,7 +111,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       h('div', { class: 'admin__head-actions' }, status,
         h('button', { class: 'btn btn--small', type: 'button', onClick: () => refresh(true) }, icon('refresh', 15), 'Rafraîchir'),
         ...(standalone ? [h('a', { class: 'btn btn--small', href: './' }, icon('back', 15), 'Le site'),
-          h('button', { class: 'btn btn--small', type: 'button', onClick: async () => { await sb.auth.signOut(); loginScreen(); } }, 'Se déconnecter')] : [])));
+          h('button', { class: 'btn btn--small', type: 'button', onClick: async () => { await sb.auth.signOut({ scope: 'local' }); loginScreen(); } }, 'Se déconnecter')] : [])));
     root.replaceChildren(...(standalone ? [h('div', { class: 'admin__page' }, head, tabs, body)] : [backLink('#/reglages', 'Réglages'), head, tabs, body])); // V7 : retour vers Moi → Réglages
   }
 

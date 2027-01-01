@@ -133,7 +133,7 @@ function showLoadError(error) {
     h('p', { class: 'muted' }, `Détail technique : ${error.message}`),
     h('div', { class: 'auth__links' },
       h('button', { class: 'btn btn--primary', type: 'button', onClick: () => location.reload() }, 'Réessayer'),
-      h('button', { class: 'btn', type: 'button', onClick: () => sb.auth.signOut() }, 'Se déconnecter')))));
+      h('button', { class: 'btn', type: 'button', onClick: () => sb.auth.signOut({ scope: 'local' }) }, 'Se déconnecter')))));
 }
 
 // ---------------------------------------------------------------------------
