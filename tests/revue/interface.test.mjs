@@ -376,6 +376,31 @@ await part(13, 'Clavier : Tab reste dans la fenêtre ouverte', async () => {
   check('la page n’est pas restée bloquée', (await where()) !== 'fenêtre' && !(await p.evaluate(() => document.getElementById('app').inert)));
 });
 
+await part(14, 'Lien reçu par email : il n’ouvre jamais un autre compte à la place du mien', async () => {
+  const S = await mk('s');
+  const session = async (u) => (await fetch('http://localhost:54321/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: (await import('../social/lib.mjs')).env.ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: u.email, password: 'motdepasse123', gotrue_meta_security: { captcha_token: 'XXXX.DUMMY.TOKEN.XXXX' } }) })).json();
+  const link = async (u, type) => { const t = await session(u); return `${SITE}?l=${Math.random()}#access_token=${t.access_token}&refresh_token=${t.refresh_token}&expires_in=3600&token_type=bearer&type=${type}`; };
+  const c = await context();
+  const q = await open(c);
+  await login(q, S);
+  const who = () => q.evaluate(() => JSON.parse(localStorage.getItem('sb-localhost-auth-token') || 'null')?.user?.id || null);
+  for (const type of ['magiclink', 'recovery']) {
+    await q.goto(await link(F, type));
+    await q.waitForSelector('.topbar', { timeout: 20000 });
+    check(`lien « ${type} » d’un autre compte : le mien reste ouvert, et c’est dit`, (await who()) === S.id && await q.evaluate(() => /autre compte/.test(document.querySelector('.toast.is-visible')?.textContent || '') && !location.hash.includes('token')), await who());
+  }
+  await q.goto(await link(S, 'recovery'));
+  await q.waitForSelector('input[autocomplete="new-password"]', { timeout: 15000 });
+  check('mon propre lien de mot de passe oublié marche toujours', (await who()) === S.id);
+  await c.close();
+  const c2 = await context();
+  const q2 = await open(c2);
+  await q2.goto(await link(S, 'signup'));
+  await q2.waitForSelector('.topbar', { timeout: 20000 });
+  check('personne de connecté : le lien d’un email connecte comme avant', await has(q2, '.topbar'));
+  await c2.close();
+});
+
 check('aucune erreur dans la page', !errors.length, errors.join(' | '));
 await b.close();
 done();

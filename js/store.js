@@ -1438,13 +1438,18 @@ setRemoteCache({
 //  V3 : acteurs (tables partagées people / item_cast)
 // ---------------------------------------------------------------------------
 
+// Distributions déjà lues pendant la visite (clé d'œuvre → acteurs, liste vide si personne ne les a encore
+// enregistrés). La table ne fait que grandir : ce qui a été lu reste vrai, on ne le redemande pas à chaque
+// ouverture des Statistiques (17 demandes à chaque fois avec une collection de 1 360 œuvres).
+const castKnown = new Map();
+
 /**
  * Acteurs déjà connus pour une liste d'œuvres (clés « wd:Q… » / « tm:… »).
  * Renvoie Map(clé → [{ id, name, photo, ord }]) (rôle principal en premier).
  */
 export async function loadCast(keys) {
-  const cast = new Map();
-  const unique = [...new Set(keys.filter(Boolean))];
+  const wanted = [...new Set(keys.filter(Boolean))];
+  const unique = wanted.filter((key) => !castKnown.has(key));
   // paquets de 80 œuvres (80 × 10 acteurs < 1 000 lignes, la limite d'une réponse), 5 demandes en même temps
   const batches = [];
   for (let i = 0; i < unique.length; i += 80) batches.push(unique.slice(i, i + 80));
@@ -1453,16 +1458,16 @@ export async function loadCast(keys) {
     while (next < batches.length) {
       const batch = batches[next++];
       const rows = check(await sb.from('item_cast').select('work, ord, person:people(id, name, photo_url)').in('work', batch));
+      const read = new Map(batch.map((key) => [key, []]));
       for (const row of rows) {
-        if (!row.person) continue;
-        if (!cast.has(row.work)) cast.set(row.work, []);
-        cast.get(row.work).push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
+        if (row.person) read.get(row.work)?.push({ id: row.person.id, name: row.person.name, photo: row.person.photo_url, ord: row.ord });
       }
+      for (const [key, list] of read) castKnown.set(key, list.sort((a, b) => a.ord - b.ord));
     }
   };
   await Promise.all(Array.from({ length: Math.min(5, batches.length) }, worker));
-  for (const list of cast.values()) list.sort((a, b) => a.ord - b.ord);
-  return cast;
+  // une œuvre sans acteur enregistré n'est pas dans la réponse (la page ira les chercher, puis saveCast)
+  return new Map(wanted.filter((key) => castKnown.get(key)?.length).map((key) => [key, castKnown.get(key)]));
 }
 
 /** Enregistre la distribution d'une œuvre (ajout seulement : rien n'est écrasé). */
@@ -1476,15 +1481,16 @@ export async function saveCast(work, people) {
     people.map((p, ord) => ({ work, person_id: p.id, ord })),
     { onConflict: 'work,person_id', ignoreDuplicates: true },
   ));
+  castKnown.set(work, people.map((p, ord) => ({ id: p.id, name: p.name, photo: p.photo || null, ord })));
 }
 
 // ---------------------------------------------------------------------------
 //  V3 : récaps
 // ---------------------------------------------------------------------------
-export async function readRecap(kind, period) {
-  const { data, error } = await sb.from('recaps').select('*').eq('kind', kind).eq('period', period).maybeSingle();
-  if (error) throw new Error(error.message);
-  return data;
+/** Mes récaps déjà préparés : Map(« kind:période » → données). Une seule lecture pour toute la page. */
+export async function readRecaps() {
+  const rows = check(await sb.from('recaps').select('kind, period, data'));
+  return new Map(rows.map((row) => [`${row.kind}:${row.period}`, row.data]));
 }
 
 export async function saveRecap(kind, period, signature, data) {
@@ -1531,6 +1537,8 @@ let errorsSent = 0;
 export function logError(message) {
   if (!sb || (state.loaded && !state.v4)) return;
   if (errorsSent >= 10 || /abort/i.test(String(message))) return; // une recherche annulée n'est pas une erreur
+  // avertissement sans gravité du navigateur (la base l'ignore déjà) : il prenait la place des vraies erreurs
+  if (/ResizeObserver loop/i.test(String(message))) return;
   errorsSent += 1;
   sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});
 }
