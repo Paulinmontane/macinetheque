@@ -432,6 +432,12 @@ export function toast(message, kind = 'info') {
  * de page. Sert aux liens « retour » : revenir en arrière dans l'historique quand on vient bien de là.
  */
 export const navTrail = { prev: null, current: null };
+/**
+ * Y a-t-il une page du site DERRIÈRE celle-ci dans l'historique ? (sinon history.back() ne ferait rien, ou quitterait
+ * le site). `navTrail.prev` et history.length ne le disent pas : ils comptent aussi les pages qui sont devant.
+ * Numéros posés par js/ui/transitions.js (chargé après la première image : d'ici là, non).
+ */
+export const canGoBack = () => { try { return history.state.mcIdx > Number(sessionStorage.getItem('macinetheque:nav-premier')); } catch { return false; } };
 
 /**
  * V8 : « cette fonction vient d'être utilisée » (page Découvertes et astuces, js/guide.js).

@@ -9,7 +9,7 @@
 //  autre onglet remettent le thème d'avant. Le choix est gardé dans ce
 //  navigateur et dans Supabase (même thème sur tous les appareils).
 // ============================================================================
-import { h, svg, icon, toast, navTrail, did } from '../utils.js';
+import { h, svg, icon, toast, navTrail, canGoBack, did } from '../utils.js';
 import { state, saveSettings } from '../store.js';
 import { logo } from '../ui/logo.js';
 import { isIOS, vanish } from '../ui/motion.js';
@@ -215,7 +215,7 @@ export function renderAppearance(root) {
 
   // ---- enregistrer / annuler
   const leave = () => {
-    if (navTrail.prev && navTrail.prev.split('?')[0] === '#/reglages') history.back();
+    if (navTrail.prev && navTrail.prev.split('?')[0] === '#/reglages' && canGoBack()) history.back();
     else location.hash = '#/reglages';
   };
   async function save() {

@@ -10,7 +10,7 @@
 //             en dessous est affichée en petit, à titre indicatif seulement.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort } from '../utils.js';
+import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort, canGoBack } from '../utils.js';
 import { loadItem, loadSeries, recall, remember, enrichFromWikidata, matchesSaved } from '../catalog.js';
 import {
   findItem, getRating, saveRating, deleteRating, markSeasonSeen, importViewings,
@@ -981,7 +981,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
   }
 
   function backLink() {
-    return h('button', { class: 'back', type: 'button', onClick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) },
+    return h('button', { class: 'back', type: 'button', onClick: () => (canGoBack() ? history.back() : (location.hash = '#/')) },
       icon('back', 18), 'Retour');
   }
 
