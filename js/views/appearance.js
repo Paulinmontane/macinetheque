@@ -227,9 +227,12 @@ export function renderAppearance(root) {
     T.preview(null);
     const after = T.iconFor(theme);
     const changed = before.design !== after.design || before.fg !== after.fg;
+    // tant qu'elle n'est pas enregistrée en ligne, on le note : sinon l'ancienne apparence du compte reviendrait à la prochaine ouverture (js/app.js)
+    if (state.v3) try { localStorage.setItem(T.WAITING_KEY, JSON.stringify({ user: state.user?.id, theme })); } catch { /* navigation privée */ }
     const online = state.v3 ? saveSettings(theme).then(() => true, (error) => { console.warn('[Apparence] non enregistrée en ligne :', error.message); return false; }) : Promise.resolve(true);
     leave();
     const ok = await online;
+    if (ok) try { localStorage.removeItem(T.WAITING_KEY); } catch { /* navigation privée */ }
     if (!ok) toast('Thème gardé sur cet appareil ; pas encore enregistré en ligne (connexion ?).', 'error');
     if (changed && (isIOS() || isAndroid())) iconMessage();
     else if (ok) toast('Apparence enregistrée');

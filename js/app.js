@@ -3,7 +3,7 @@
 // ============================================================================
 import { h, icon, toast, navTrail } from './utils.js';
 import { sb, isConfigured, urlAuth } from './supabase.js';
-import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError } from './store.js';
+import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError, saveSettings } from './store.js';
 import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
 import { renderCollection } from './views/collection.js';
 import { notificationBell } from './views/notifications.js';
@@ -490,6 +490,14 @@ async function bootFromDevice(user) {
  * même sur tous les appareils). Sans thème en ligne, on garde celui de cet appareil.
  */
 function applyRemoteTheme() {
+  // choisie ici pendant une coupure : plus récente que celle du compte, on l'envoie maintenant (js/views/appearance.js)
+  let waiting = null;
+  try { waiting = JSON.parse(localStorage.getItem(window.MCTheme.WAITING_KEY)); } catch { /* rien en attente */ }
+  if (waiting?.theme && waiting.user === state.user?.id && state.v3) {
+    window.MCTheme.set(window.MCTheme.normalize(waiting.theme));
+    saveSettings(waiting.theme).then(() => localStorage.removeItem(window.MCTheme.WAITING_KEY)).catch(() => {}); // (raté : à la prochaine ouverture)
+    return;
+  }
   const remote = state.settings?.theme;
   if (remote && remote.preset) {
     const current = window.MCTheme.get();
