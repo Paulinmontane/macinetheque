@@ -9,7 +9,7 @@
 //  Les appels aux API (Supabase, TVMaze, iTunes, Wikidata…) ne sont jamais
 //  mis en cache ici.
 // ============================================================================
-const CACHE = 'macinetheque-v39'; // à augmenter à chaque changement d'icône ou de liste de fichiers
+const CACHE = 'macinetheque-v40'; // à augmenter à chaque changement d'icône ou de liste de fichiers
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'lib/supabase.js',
   'js/app.js', 'js/config.js', 'js/utils.js', 'js/supabase.js', 'js/store.js', 'js/catalog.js',
@@ -53,7 +53,7 @@ const SHELL = [
   // V7 mission 4 : « Ce soir », listes partagées aux amis, alertes de plateforme, badges à niveaux, hors ligne
   'css/soir.css', 'js/alerts.js', 'js/ui/offline.js', 'js/reco/tonight.js', 'js/views/tonight.js',
   // V7 mission 6 : animations d'ajout, « Affiner mon classement »
-  'css/added.css', 'js/ui/added.js', 'js/ranking.js', 'js/views/ranking.js',
+  'css/added.css', 'js/ui/added.js', 'js/ui/friendsline.js', 'js/ranking.js', 'js/views/ranking.js',
   // V8 mission 4 : recommander à un ami, soirée ciné, « avec qui, où », bandeau « au cinéma »
   'css/potes.css', 'js/potes.js', 'js/cinema.js', 'js/ui/sheet.js', 'js/ui/withwhere.js', 'js/views/sharesheet.js', 'js/views/recos.js', 'js/views/movienight.js',
   // V8 mission 5 : rangement (portes, « Aller à »), premier lancement, astuces et page Aide

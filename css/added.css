@@ -35,6 +35,19 @@
 .added-bar__undo:active { transform: scale(0.96); }
 @media (min-width: 860px) { .added-bar { bottom: 24px; } }
 
+/* ---------------------------------------------------------------- notes des amis, après la mienne (V9) */
+.added-bar--friends { flex-wrap: wrap; row-gap: 9px; cursor: pointer; }
+.added-bar--friends .added-bar__text { flex: 1; }
+.friendsline {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0;
+  color: var(--text); font-size: 0.86rem; text-decoration: none;
+}
+.added-bar .friendsline { flex-basis: 100%; width: 0; padding-top: 9px; border-top: 1px solid var(--line); min-height: 34px; }
+.confirm .friendsline { justify-content: center; margin-top: 14px; }
+.friendsline__label { color: var(--muted); }
+.friendsline__one { overflow-wrap: anywhere; }
+.friendsline b { font-weight: 800; }
+
 /* ---------------------------------------------------------------- coche qui se dessine */
 /* Une fenêtre (overflow: hidden) glisse de gauche à droite sur la coche, qui recule d'autant : elle apparaît
    trait après trait. Les deux translations sont jouées par la carte graphique (js/ui/added.js, checkMark). */

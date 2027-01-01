@@ -56,7 +56,7 @@ export function rateHint(item, { onSaved = () => {} } = {}) {
           ...(date ? { watched_on: date.getValue() } : !current ? { watched_on: todayISO() } : {}),
           ...(tip.kind === 'episode' && tip.runtime ? { runtime: tip.runtime } : {}),
         });
-        showSaved({ label: rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title, detail: levelLabel(level.season ?? null, level.episode ?? null), rating, short: !rating });
+        showSaved({ label: rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title, detail: levelLabel(level.season ?? null, level.episode ?? null), rating, short: !rating, work: level.season == null && rating ? item : null });
         onSaved();
         update(); // passe à la suggestion suivante
       } catch (error) {

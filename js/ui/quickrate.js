@@ -128,6 +128,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
       showSaved({
         label: isNew ? 'Ajouté à ta collection' : rating ? 'Note enregistrée' : 'Marqué comme vu', title: item.title,
         detail: levelLabel(target.season ?? null, target.episode ?? null), rating, short: !rating,
+        work: target.season == null && rating ? item : null, // V9 : notes des amis
         from: origin, poster, to: isNew ? 'collection' : null,
         // « Annuler » : seulement pour une œuvre qui vient d'entrer (elle en ressort)
         onUndo: isNew && !result?.offline ? async () => { const saved = findItem(item.source, String(item.source_id)); if (saved) await deleteRating(saved.id, target.season ?? null, target.episode ?? null); onSaved(); } : null,
