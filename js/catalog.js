@@ -382,6 +382,16 @@ async function cached(map, key, load) {
 }
 
 /**
+ * Une série déjà chargée pendant la visite est-elle encore rangée comme ma copie enregistrée (même numérotation,
+ * mêmes épisodes ajoutés à la main) ? Sinon, ses numéros ne sont plus ceux de mes notes : il faut la recharger.
+ */
+export function matchesSaved(show, saved) {
+  if (!saved || saved.type !== 'serie' || !show?.numbering) return true;
+  return (!saved.numbering || saved.numbering === show.numbering)
+    && JSON.stringify(saved.custom_episodes || []) === JSON.stringify(show.customs || []);
+}
+
+/**
  * Fiche complète d'une série TVMaze, dans la bonne numérotation :
  *   - `numbering` imposé (sélecteur de la fiche), sinon le choix enregistré,
  *     sinon la règle de numbering.js (Netflix par défaut si rien n'est noté) ;
@@ -390,24 +400,29 @@ async function cached(map, key, load) {
  *   numbering  : clé choisie ('original' ou 'alt:17')
  *   numberings : [{ key, label, seasonCount, episodeCount }] (au moins l'origine)
  *   originalSeasons : saisons d'origine (pour convertir les notes)
- * Si les listes alternatives ne répondent pas, on reste sur l'origine.
+ *   customs    : épisodes ajoutés à la main pris en compte
+ * Si les listes alternatives ne répondent pas, on reste sur l'origine ; sauf si c'est l'une d'elles qui est
+ * demandée ou enregistrée : on lève une erreur, car mes notes seraient lues avec les mauvais numéros.
  */
 export async function loadSeries(id, signal, { numbering = null } = {}) {
-  const base = await tvmaze.getShow(id, signal);
+  const base = await tvmaze.patient(() => tvmaze.getShow(id, signal), signal);
   const original = withOwnIds(base.seasons);
   const options = [{ key: ORIGINAL, label: 'Diffusion d’origine', streaming: false, list: original }];
+  let missing = false; // une liste n'a pas répondu
   try {
-    const lists = await cached(altListsCache, String(id), () => tvmaze.alternateLists(id, signal));
+    const lists = await cached(altListsCache, String(id), () => tvmaze.patient(() => tvmaze.alternateLists(id, signal), signal));
     for (const list of lists) {
       try {
-        const alt = buildAlternate(original, await cached(altEpisodesCache, list.id, () => tvmaze.alternateEpisodes(list.id, signal)));
+        const alt = buildAlternate(original, await cached(altEpisodesCache, list.id, () => tvmaze.patient(() => tvmaze.alternateEpisodes(list.id, signal), signal)));
         if (alt) options.push({ key: altKey(list.id), label: list.label, streaming: list.streaming, list: alt });
-      } catch (error) { if (isAbort(error)) throw error; }
+      } catch (error) { if (isAbort(error)) throw error; missing = true; }
     }
-  } catch (error) { if (isAbort(error)) throw error; /* numérotations alternatives indisponibles */ }
+  } catch (error) { if (isAbort(error)) throw error; missing = true; /* numérotations alternatives indisponibles */ }
 
   const saved = findItem('tvmaze', id);
   const hasRows = !!saved && ratingsOf(saved.id).some((row) => row.season != null && row.season !== 0);
+  const kept = numbering || (state.v5 ? saved?.numbering : null);
+  if (missing && kept && !options.some((o) => o.key === kept)) throw new Error('La numérotation de cette série ne répond pas pour le moment');
   const wanted = numbering || chooseNumbering({ saved, options, hasRows, canStore: state.v5 });
   const chosen = options.find((o) => o.key === wanted) || options[0];
   const { seasons } = mergeCustom(chosen.list, saved?.custom_episodes);
@@ -416,6 +431,7 @@ export async function loadSeries(id, signal, { numbering = null } = {}) {
     seasons,
     upcomingSeasons: chosen.key === ORIGINAL ? base.upcomingSeasons : [],
     numbering: chosen.key,
+    customs: saved?.custom_episodes || null,
     numberings: options.map((o) => ({ key: o.key, label: o.label, seasonCount: describe(o.list).seasons, episodeCount: describe(o.list).episodes })),
     originalSeasons: original,
     alternates: Object.fromEntries(options.map((o) => [o.key, o.list])),

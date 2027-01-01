@@ -12,7 +12,8 @@ import { vanish } from '../ui/motion.js';
 import { state, findSameWork, withKnownId, ratingsOf, importViewings, addToWatchlist, saveRating, trackEvent } from '../store.js';
 import { pageHeader, poster } from '../ui/cards.js';
 import { loadItem, thumbnail, searchAll } from '../catalog.js';
-import { readHistory, groupViewings, assignEpisodes, onlyProfile } from '../import/parse.js';
+import { convertAll } from '../numbering.js';
+import { readHistory, groupViewings, assignEpisodes, unknownSeasons, onlyProfile } from '../import/parse.js';
 import { readFile } from '../import/files.js';
 import { matchAll, lookup, score } from '../import/match.js';
 import { datePicker } from '../ui/datepicker.js';
@@ -406,9 +407,24 @@ export function renderImport(root) {
         });
         let rows;
         if (item.type === 'serie') {
-          const eps = assignEpisodes(work, item.seasons || []);
+          const detailed = work.episodes.length + work.seasonsOnly.length > 0;
+          // TVMaze n'a pas répondu (fiche sans ses épisodes) : mieux vaut le dire que perdre les épisodes en silence
+          if (detailed && (item.offline || !item.seasons?.length)) throw new Error('épisodes indisponibles');
+          // ma numérotation ne connaît pas une saison du fichier (« Saison 2 » de Netflix, une seule à l'origine) :
+          // les épisodes sont placés dans la numérotation qui la connaît, puis convertis dans la mienne
+          let seasons = item.seasons || [];
+          let missing = unknownSeasons(work, seasons);
+          const other = missing.length ? Object.values(item.alternates || {}).find((list) => unknownSeasons(work, list).length < missing.length) : null;
+          if (other) { seasons = other; missing = unknownSeasons(work, seasons); }
+          const eps = assignEpisodes(work, seasons);
           job.guessed += eps.filter((e) => e.guessed).length;
           rows = eps.map((e) => ({ season: e.season, episode: e.episode, watched_on: e.date, runtime: e.runtime }));
+          if (other) {
+            const moved = convertAll(rows, other, item.alternates[item.numbering]);
+            rows = moved.rows.filter((row) => row.episode != null && !moved.kept.some((k) => k.season === row.season && k.episode === row.episode));
+          }
+          if (missing.length) (job.unknown ||= []).push(`${item.title} (${plural(missing.length, 'épisode')}, saison ${[...new Set(missing.map((e) => e.season))].join(', ')})`);
+          if (!rows.length && detailed) throw new Error('aucune saison reconnue');
           // titre sans détail d'épisode : la série est marquée vue, sans épisode
           if (!rows.length) rows = [{ season: null, episode: null, watched_on: work.date, runtime: null }];
         } else {
@@ -445,6 +461,7 @@ export function renderImport(root) {
         job.dated ? h('p', { class: 'muted' }, `${plural(job.dated, 'date complétée', 'dates complétées')} sur des œuvres que tu avais déjà.`) : null,
         job.guessed ? h('p', { class: 'muted' }, `${plural(job.guessed, 'épisode rattaché', 'épisodes rattachés')} à leur saison sans titre correspondant exactement : vérifie les numéros sur la fiche si besoin.`) : null,
         h('p', { class: 'muted' }, 'Aucune note n’a été donnée automatiquement, et tes notes existantes n’ont pas été modifiées.'),
+        job.unknown?.length ? h('p', { class: 'form__error' }, `Saison inconnue de la fiche, non ajoutée : ${job.unknown.join(', ')}.`) : null,
         job.failed.length ? h('p', { class: 'form__error' }, `Pas pu importer : ${job.failed.join(', ')}.`) : null,
         h('div', { class: 'import__actions' },
           h('a', { class: 'btn btn--primary', href: '#/?notes=aucune' }, icon('check', 16), 'Noter mes imports'),

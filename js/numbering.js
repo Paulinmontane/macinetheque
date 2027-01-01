@@ -110,11 +110,15 @@ export function chooseNumbering({ saved = null, options = [], hasRows = false, c
  *   - note de saison : recopiée sur chaque saison d'arrivée entièrement couverte
  *     par une seule saison de départ notée (moyenne s'il y en a plusieurs) ;
  *   - épisodes spéciaux (saison 0) : recopiés tels quels.
- * Renvoie [{ season, episode, rating, comment, watched_on, runtime }].
- *   options.halves : les notes moyennes peuvent être des demi-étoiles (state.v7)
+ *   - ligne sans équivalent (épisode absent de la numérotation d'arrivée, ajouté à la main…) : gardée telle quelle
+ *     si sa place est libre (elle reviendra à sa place en changeant à nouveau), sinon signalée dans `lost`.
+ * Renvoie { rows: [{ season, episode, rating, comment, watched_on, runtime }], kept: […], lost: […] }.
+ *   options.halves  : les notes moyennes peuvent être des demi-étoiles (state.v7)
+ *   options.customs : épisodes ajoutés à la main (items.custom_episodes)
  */
-export function convertRows(rows, from, to, { halves = false } = {}) {
+export function convertAll(rows, from, to, { halves = false, customs = null } = {}) {
   const out = [];
+  const used = new Set(); // lignes de départ retrouvées dans l'arrivée
   // moyenne des notes fusionnées : au demi-point si les demi-étoiles existent (migration V7), sinon à l'entier
   const averaged = (notes) => (notes.length ? (halves ? roundHalf : Math.round)(notes.reduce((a, b) => a + b, 0) / notes.length) : null);
   const seasonRows = new Map(rows.filter((r) => r.season != null && r.season !== 0 && r.episode == null).map((r) => [r.season, r]));
@@ -139,6 +143,7 @@ export function convertRows(rows, from, to, { halves = false } = {}) {
       const sources = (ep.ids || []).flatMap((id) => coverers.get(id) || []);
       if (!sources.length || !(ep.ids || []).every((id) => (coverers.get(id) || []).every((c) => seenRow(c)))) continue;
       const own = [...new Set(sources.map(ownRow).filter(Boolean))];
+      for (const r of sources.map(seenRow)) if (r.episode != null || (r.rating == null && !r.comment)) used.add(r);
       const dates = sources.map(seenRow).map((r) => r.watched_on || null);
       const notes = own.map((r) => r.rating).filter((n) => n != null);
       const comments = [...new Set(own.map((r) => r.comment).filter(Boolean))];
@@ -157,6 +162,7 @@ export function convertRows(rows, from, to, { halves = false } = {}) {
     const parents = [...new Set([...ids].flatMap((id) => (coverers.get(id) || []).map((c) => c.season)))];
     const parentRows = parents.map((n) => seasonRows.get(n)).filter(Boolean);
     if (parentRows.length && parentRows.length === parents.length) {
+      for (const r of parentRows) used.add(r);
       const notes = parentRows.map((r) => r.rating).filter((n) => n != null);
       const dates = parentRows.map((r) => r.watched_on).filter(Boolean).sort();
       const comments = [...new Set(parentRows.map((r) => r.comment).filter(Boolean))];
@@ -171,11 +177,24 @@ export function convertRows(rows, from, to, { halves = false } = {}) {
     }
   }
   // spéciaux : inchangés
+  const asIs = (r) => ({ season: r.season, episode: r.episode ?? null, rating: r.rating ?? null, comment: r.comment ?? null, watched_on: r.watched_on ?? null, runtime: r.runtime ?? null });
+  for (const r of rows) if (r.season === 0) out.push(asIs(r));
+  // sans équivalent : gardées si leur place est libre
+  const kept = [];
+  const lost = [];
   for (const r of rows) {
-    if (r.season === 0) out.push({ season: 0, episode: r.episode, rating: r.rating ?? null, comment: r.comment ?? null, watched_on: r.watched_on ?? null, runtime: r.runtime ?? null });
+    if (r.season == null || r.season === 0 || used.has(r)) continue;
+    const known = (list) => { const season = list.find((s) => s.number === r.season); return r.episode == null ? !!season : !!season?.episodes.some((ep) => ep.number === r.episode); };
+    // un numéro inconnu du départ est une ligne gardée lors d'un changement précédent : elle retrouve sa place d'avant
+    const back = !known(from) && !(customs || []).some((c) => c.season === r.season && c.number === r.episode);
+    const free = (back || !known(to)) && !out.some((o) => o.season === r.season && o.episode === (r.episode ?? null));
+    if (free) { kept.push(r); out.push(asIs(r)); } else lost.push(r);
   }
-  return out;
+  return { rows: out, kept, lost };
 }
+
+/** Seulement les lignes converties (voir convertAll). */
+export const convertRows = (rows, from, to, options) => convertAll(rows, from, to, options).rows;
 
 /**
  * Ajoute les épisodes saisis à la main (items.custom_episodes) qui manquent

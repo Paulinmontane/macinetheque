@@ -17,8 +17,9 @@ import { withWhere } from './withwhere.js';
 /**
  * Ouvre la fenêtre pour `item` (une œuvre au format du site).
  * `onSaved({ rating })` est appelée une fois la note enregistrée (sans argument après « Annuler »).
+ * Ce qui est déjà noté (note, avis, date) est toujours repris, et seul ce qui est changé est enregistré.
  * Pour la visite de départ :
- *   prefill    : ce qui est déjà noté (note, avis, date) est repris, rien ne se perd en renotant ;
+ *   prefill    : l'œuvre est aussi reconnue sous une autre source (même titre, même année) ;
  *   needRating : « Enregistrer » attend une note ;
  *   hint       : petite phrase sous les étoiles ;  onError : l'enregistrement a échoué.
  */
@@ -28,13 +29,16 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
   let rating = null;
   let level = 'serie'; // 'serie' | 'saison' | 'episode'
   let seasons = null; // saisons de la série (chargées à l'ouverture)
+  let show = null; // la série chargée : les numéros proposés sont ceux de SA numérotation
 
   const stars = starInput({ value: null, label: `Note de ${item.title}`, size: 'lg', onChange: (n) => { rating = n; syncSave(); } });
-  const date = datePicker(); // pré-rempli avec la date du jour
+  let dateChosen = false; // (sinon : la date déjà enregistrée, ou aujourd'hui)
+  const date = datePicker({ onChange: () => { dateChosen = true; } }); // pré-rempli avec la date du jour
   const comment = h('textarea', { class: 'input input--area', rows: 3, maxlength: 5000, placeholder: 'Ton avis (facultatif)', 'aria-label': 'Commentaire' });
   // « avec qui, où » (V8) : facultatif, replié ; seulement pour l'œuvre entière
   const mine = prefill ? findSameWork(item) : findItem(item.source, String(item.source_id));
   const company = state.potes ? withWhere({ value: (mine && getRating(mine.id)) || {} }) : null;
+  const shownCompany = company ? JSON.stringify(company.getValue()) : '';
   const save = h('button', { class: 'btn btn--primary', type: 'button' }, 'Enregistrer');
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Annuler');
   const close = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fermer' }, icon('close', 18));
@@ -50,12 +54,15 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
     save.disabled = (level !== 'serie' && !seasons?.length) || (needRating && !rating);
   }
   let filled = false; // les champs montrent une note déjà enregistrée
-  /** (prefill) Affiche ce qui est déjà noté pour le niveau choisi. */
+  /** Ce qui est déjà noté pour le niveau choisi (ou null). */
+  function existing() {
+    if (!mine || (level !== 'serie' && !seasons?.length)) return null;
+    return getRating(mine.id, level === 'serie' ? null : Number(seasonSelect.value), level === 'episode' ? Number(episodeSelect.value) : null);
+  }
+  /** L'affiche dans la fenêtre. */
   function showExisting() {
-    if (!prefill) return;
-    const season = level === 'serie' ? null : Number(seasonSelect.value);
-    const episode = level === 'episode' ? Number(episodeSelect.value) : null;
-    const row = mine ? getRating(mine.id, season, episode) : null;
+    const row = existing();
+    dateChosen = false;
     if (row) {
       rating = row.rating ?? null;
       stars.setValue(rating);
@@ -92,7 +99,8 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
   episodeSelect.addEventListener('change', showExisting);
 
   if (item.type === 'serie') {
-    loadSeries(item.source_id, controller.signal).then((show) => {
+    loadSeries(item.source_id, controller.signal).then((loaded) => {
+      show = loaded;
       seasons = show.seasons || [];
       seasonSelect.replaceChildren(...seasons.map((s) => h('option', { value: s.number }, seasonTitle(seasons, s))));
       fillEpisodes();
@@ -118,10 +126,17 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
     const isNew = !known || !ratingsOf(known.id).length; // l'œuvre entre dans ma collection
     const poster = origin?.closest?.('.reco, .card, .duo__card, article, li')?.querySelector('.poster') || (origin?.classList?.contains('poster') ? origin : null);
     try {
-      const result = await saveRating(item, target, {
-        rating, comment: comment.value.trim() || null, watched_on: date.getValue(),
+      // seulement ce qui a changé : ce qui a pu être écrit ailleurs entre-temps (avis, date) reste
+      const row = existing();
+      const text = comment.value.trim() || null;
+      // (série : la numérotation des numéros choisis est retenue avec eux)
+      const work = show && target.season != null ? { ...item, numbering: show.numbering, seasons: show.seasons } : item;
+      const result = await saveRating(work, target, {
+        ...(!row || rating !== (row.rating ?? null) ? { rating } : {}),
+        ...(text !== (row?.comment ?? null) ? { comment: text } : {}),
+        ...(dateChosen ? { watched_on: date.getValue() } : {}),
         ...(runtime !== undefined ? { runtime } : {}),
-        ...(company && target.season == null ? company.getValue() : {}),
+        ...(company && target.season == null && JSON.stringify(company.getValue()) !== shownCompany ? company.getValue() : {}),
       });
       shut();
       const done = { rating };

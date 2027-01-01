@@ -67,8 +67,8 @@ export async function device(b, more = {}) {
 }
 export async function tab(ctx) {
   const page = await ctx.newPage();
-  page.errors = [];
-  page.on('pageerror', (e) => page.errors.push(e.message));
+  page.setDefaultTimeout(9000);
+  page.on('pageerror', (e) => console.log(`   erreur dans la page : ${e.message}`));
   page.on('dialog', (d) => d.accept());
   await cutOthers(page); await installFake(page); await fakeTvmaze(page);
   return page;

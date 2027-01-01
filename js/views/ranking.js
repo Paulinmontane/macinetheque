@@ -14,7 +14,7 @@ import { state, collection, savePrefs } from '../store.js';
 import { formatRating } from '../rating.js';
 import { poster, pageHeader, emptyState, itemUrl } from '../ui/cards.js';
 import {
-  workKey, readClassement, refineEnabled, bucketEntries, refineCandidates,
+  bucketKey, workKey, readClassement, refineEnabled, bucketEntries, refineCandidates,
   startRefine, nextQuestion, answer, placed, withBucket,
 } from '../ranking.js';
 
@@ -43,6 +43,7 @@ export function refineQuiz(entry, { onEnd = () => {}, compact = false } = {}) {
   if (!others.length) return null;
   const byKey = new Map(ordered.map((e) => [workKey(e.item), e.item]));
   let st = startRefine(key, others);
+  const compared = new Set(); // œuvres vraiment montrées
 
   const choices = h('div', { class: 'refine__choices' });
   const step = h('span', { class: 'refine__step' });
@@ -69,10 +70,12 @@ export function refineQuiz(entry, { onEnd = () => {}, compact = false } = {}) {
   }
 
   async function pick(preferNew) {
+    compared.add(nextQuestion(st));
     st = answer(st, preferNew);
     if (nextQuestion(st)) { draw(); return; }
     // fini : la case est rangée (les œuvres jamais comparées restent après, non classées)
-    const list = placed(st);
+    const listed = new Set(classement[bucketKey(type, rating)] || []);
+    const list = placed(st).filter((k) => k === key || listed.has(k) || compared.has(k));
     choices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     try {
       await saveBucket(type, rating, list);

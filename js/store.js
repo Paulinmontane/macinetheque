@@ -821,6 +821,22 @@ async function writeOn(item, write) {
   }
 }
 
+/**
+ * Relit une œuvre et toutes ses notes dans la base, avant de les convertir vers une autre numérotation : d'autres
+ * ont pu être données sur un autre appareil. Renvoie { item, rows } (rows : ses notes, celles en attente comprises).
+ */
+export const reloadItem = serial(async (id) => {
+  const [item, notes] = await Promise.all([
+    sb.from('items').select('*').eq('id', id).single().then((result) => check(result)),
+    readPages(() => sb.from('ratings').select('*').eq('item_id', id).order('id')).then((result) => check(result)),
+  ]);
+  state.items.set(item.id, item);
+  state.ratings = state.ratings.filter((row) => row.item_id !== id).concat(notes);
+  overlayPending();
+  emit();
+  return { item, rows: ratingsOf(id) };
+});
+
 /** Complète une œuvre déjà enregistrée (résumé traduit, pays, réalisateurs trouvés après coup…). */
 export const updateItem = serial(async (id, patch) => {
   const allowed = itemFields();
@@ -888,7 +904,7 @@ export const saveTmdbRows = serial(async (rows) => {
 //  sauvegarde, page « Importer ») ni un changement de numérotation.
 // ---------------------------------------------------------------------------
 // Pages où les écritures viennent d'un import (Netflix / Prime Video, sauvegarde)
-const QUIET_PAGES = /^#\/(importer|compte)(?:[/?]|$)/;
+const QUIET_PAGES = /^#\/(importer|compte|reglages\/donnees)(?:[/?]|$)/;
 let quietDepth = 0;
 
 /** Exécute `fn` sans célébration ni fil d'activité (écritures en lot). */
@@ -1284,13 +1300,14 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
   return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: dateOf.size };
 });
 
-export const addToWatchlist = serial(async (itemData) => {
+/** `addedAt` : date d'ajout à remettre (« Annuler », sauvegarde importée) ; sinon maintenant. */
+export const addToWatchlist = serial(async (itemData, { addedAt = null } = {}) => {
   did('a-voir');
   let item = await ensureItemNow(itemData);
   if (!state.watchlist.has(item.id)) {
     let saved;
     [item, saved] = await writeOn(item, async (on) => check(await sb.from('watchlist')
-      .upsert({ user_id: state.user.id, item_id: on.id }, { onConflict: 'user_id,item_id', ignoreDuplicates: true })
+      .upsert({ user_id: state.user.id, item_id: on.id, ...(addedAt && Date.parse(addedAt) <= Date.now() ? { added_at: addedAt } : {}) }, { onConflict: 'user_id,item_id', ignoreDuplicates: true })
       .select()));
     state.watchlist.set(item.id, saved[0]?.added_at || new Date().toISOString());
   }

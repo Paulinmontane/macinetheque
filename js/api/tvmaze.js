@@ -6,6 +6,17 @@ import { fetchJson, stripHtml, countryName } from '../utils.js';
 
 const BASE = 'https://api.tvmaze.com';
 
+/** Fait une demande à TVMaze ; « trop de demandes » (429, 20 par 10 s au plus) : on patiente puis on réessaie, comme TVMaze le conseille. */
+export async function patient(fn, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await fn(); } catch (error) {
+      if (error?.status !== 429 || attempt >= 2 || signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    }
+  }
+}
+
 // TVMaze donne les genres en anglais : on les traduit une fois pour toutes.
 const GENRES_FR = {
   Action: 'Action', Adult: 'Adulte', Adventure: 'Aventure', Anime: 'Anime', Children: 'Jeunesse',
