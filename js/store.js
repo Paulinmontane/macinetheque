@@ -1537,6 +1537,8 @@ let errorsSent = 0;
 export function logError(message) {
   if (!sb || (state.loaded && !state.v4)) return;
   if (errorsSent >= 10 || /abort/i.test(String(message))) return; // une recherche annulée n'est pas une erreur
+  // avertissement sans gravité du navigateur (la base l'ignore déjà) : il prenait la place des vraies erreurs
+  if (/ResizeObserver loop/i.test(String(message))) return;
   errorsSent += 1;
   sb.rpc('log_error', { page: (location.hash || '#/').split('?')[0].slice(0, 120), message: String(message || '?').slice(0, 500), agent: navigator.userAgent.slice(0, 160) }).then(() => {}, () => {});
 }
