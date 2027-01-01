@@ -628,7 +628,7 @@ async function cinemaDates(base, uid, films, env, cache) {
       return r.json();
     };
     for (const film of films) {
-      const id = `${film.source}:${film.source_id}`;
+      const id = known.has(film.id) ? `tmdb:${known.get(film.id)}` : `${film.source}:${film.source_id}`; // (le même film peut avoir deux identifiants TMDB selon les comptes)
       if (!cache.has(id)) {
         try {
           const qid = film.source === 'wikidata' ? film.source_id : film.wikidata_id;

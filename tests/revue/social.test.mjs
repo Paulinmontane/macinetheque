@@ -16,12 +16,15 @@ const run = Date.now().toString(36).slice(-6);
 // ---------------------------------------------------------------------------
 const KEYS = await generateVapidKeys();
 const ENV = { SUPABASE_URL: 'http://localhost:54321', SUPABASE_ANON_KEY: env.ANON, SUPABASE_SERVICE_ROLE_KEY: env.SERVICE, CRON_SECRET: 'cron-social', VAPID_PUBLIC_KEY: KEYS.publicKey, VAPID_PRIVATE_KEY: KEYS.privateKey, PUSH_EXTRA_HOSTS: 'push.social.test', TMDB_API_KEY: 'x' };
+const tmdb = {}; // chemin de l'API TMDB (« movie/<id>/release_dates ») → réponse
 const tvmaze = {}; // « shows/<id>/episodes » ou « alternatelists/<id>/alternateepisodes » → réponse
 const real = globalThis.fetch;
 globalThis.fetch = (url, init) => {
   const s = String(url);
   if (s.startsWith('http://localhost')) return real(url, init);
   if (s.startsWith('https://push.social.test/')) return Promise.resolve(new Response('', { status: 201 }));
+  const film = /^https:\/\/api\.themoviedb\.org\/3\/([^?]+)/.exec(s)?.[1];
+  if (film in tmdb) return Promise.resolve(new Response(J(tmdb[film])));
   const path = /^https:\/\/api\.tvmaze\.com\/([^?]+)/.exec(s)?.[1];
   return Promise.resolve(path in tvmaze ? new Response(J(tvmaze[path])) : new Response('{}', { status: 404 }));
 };
@@ -178,6 +181,25 @@ const sent = async (u) => (await rest('service', `push_log?select=sent_at,title&
   await passage('2026-12-26T06:05:00Z', [U]);
   const encore = (await notifs(U, '&kind=eq.series')).length;
   check('rien n’est annoncé deux fois le lendemain', encore === 4, encore);
+}
+
+// ---------------------------------------------------------------------------
+//  Sortie au cinéma : chaque compte a sa propre fiche TMDB du film
+// ---------------------------------------------------------------------------
+{
+  const sortie = (jour) => ({ results: [{ iso_3166_1: 'FR', release_dates: [{ type: 3, release_date: `${jour}T00:00:00.000Z` }] }] });
+  tmdb['movie/101/release_dates'] = sortie('2027-03-10');
+  tmdb['movie/102/release_dates'] = sortie('2027-09-01');
+  const [A, B] = (await Promise.all([mk('sor_a'), mk('sor_b')])).sort((x, y) => (x.id < y.id ? -1 : 1)); // (traités dans cet ordre)
+  const source_id = `Q77${Date.now() % 1e7}`;
+  for (const [u, id] of [[A, 101], [B, 102]]) {
+    const f = await item(u, { title: 'Attendu', year: 2027, source_id });
+    await rest(u, 'watchlist', { method: 'POST', body: { item_id: f.id } });
+    await rest(u, 'item_tmdb', { method: 'POST', body: { item_id: f.id, tmdb_id: id } });
+  }
+  await passage('2027-03-10T09:00:00Z', [A, B]);
+  const de = async (u) => (await notifs(u, '&kind=eq.releases')).map((n) => n.title).join();
+  check('film attendu : annoncé à qui sa fiche dit « aujourd’hui », pas à l’autre', /Attendu/.test(await de(A)) && !(await de(B)), J([await de(A), await de(B)]));
 }
 
 // ---------------------------------------------------------------------------
