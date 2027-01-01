@@ -1487,10 +1487,10 @@ export async function saveCast(work, people) {
 // ---------------------------------------------------------------------------
 //  V3 : récaps
 // ---------------------------------------------------------------------------
-export async function readRecap(kind, period) {
-  const { data, error } = await sb.from('recaps').select('*').eq('kind', kind).eq('period', period).maybeSingle();
-  if (error) throw new Error(error.message);
-  return data;
+/** Mes récaps déjà préparés : Map(« kind:période » → données). Une seule lecture pour toute la page. */
+export async function readRecaps() {
+  const rows = check(await sb.from('recaps').select('kind, period, data'));
+  return new Map(rows.map((row) => [`${row.kind}:${row.period}`, row.data]));
 }
 
 export async function saveRecap(kind, period, signature, data) {

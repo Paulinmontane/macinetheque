@@ -5,7 +5,7 @@
 import { todayISO } from '../utils.js';
 import { state, saveRecap, markRecapSeen } from '../store.js';
 import { recap as computeRecap } from '../moteur.js';
-import { viewingsOf, availableRecaps, recapSignature, monthName } from '../stats/core.js';
+import { viewingsOf, availableRecaps, recapSignature, monthName, inPeriod, workKey } from '../stats/core.js';
 
 /** La date du jour (heure de Paris). Les tests peuvent la fixer avec window.__MC_TODAY. */
 export function recapToday() {
@@ -81,21 +81,50 @@ export function bannerText(recap) {
 }
 
 /**
- * Données d'un récap : relues du cache si les notes de la période n'ont pas
+ * Œuvres de la période dont les acteurs sont connus : quand il en arrive de nouveaux, l'écran « acteur du mois »
+ * est à refaire. Seulement celles de la période : sinon un film ajouté aujourd'hui ferait recalculer tous les
+ * récaps, même ceux d'il y a deux ans.
+ */
+function knownCasts(period, cast) {
+  const works = new Set();
+  for (const row of state.ratings) {
+    // (une saison notée en bloc peut compter dans n'importe quelle période, comme dans recapSignature)
+    if (!inPeriod(row.watched_on, period) && !(row.season != null && row.episode == null)) continue;
+    const item = state.items.get(row.item_id);
+    const work = item && workKey(item);
+    if (work && cast.has(work)) works.add(work);
+  }
+  return works.size;
+}
+
+// Récaps déjà prêts pendant la visite (compte + période → { signature, data }) : rouvrir la page ne relit rien,
+// et ils restent lisibles sans réseau.
+const ready = new Map();
+
+/**
+ * Données d'un récap : relues de la base si les notes de la période n'ont pas
  * changé depuis le dernier calcul, sinon recalculées puis enregistrées.
  *   cast : distribution des œuvres (pour l'écran « acteur du mois »)
+ *   fetchCached(clé) : les données gardées dans la base (js/store.js, readRecaps)
  */
 export async function getRecap(recap, cast, { fetchCached }) {
   const period = { kind: recap.kind, key: recap.key };
-  const signature = `${recapSignature(state.ratings, state.items, period)}:${cast.size}`;
-  const row = state.recaps.get(`${recap.kind}:${recap.key}`);
-  if (row && row.signature === signature) {
-    const cached = await fetchCached(recap.kind, recap.key).catch(() => null);
-    if (cached?.data?.minutes != null) return { ...cached.data, provisional: recap.provisional, fromCache: true };
+  const key = `${recap.kind}:${recap.key}`;
+  const mine = `${state.user?.id}:${key}`;
+  const signature = `${recapSignature(state.ratings, state.items, period)}:${knownCasts(period, cast)}`;
+  if (ready.get(mine)?.signature === signature) return { ...ready.get(mine).data, provisional: recap.provisional, fromCache: true };
+  if (state.recaps.get(key)?.signature === signature) {
+    const data = await fetchCached(key).catch(() => null);
+    if (data?.minutes != null) {
+      ready.set(mine, { signature, data });
+      return { ...data, provisional: recap.provisional, fromCache: true };
+    }
   }
   const result = await computeRecap(period, recapToday(), cast);
-  if (result) await saveRecap(recap.kind, recap.key, signature, result).catch((error) => console.warn('[Récaps] cache non enregistré :', error.message));
-  return result ? { ...result, provisional: recap.provisional, fromCache: false } : null;
+  if (!result) return null;
+  ready.set(mine, { signature, data: result });
+  await saveRecap(recap.kind, recap.key, signature, result).catch((error) => console.warn('[Récaps] cache non enregistré :', error.message));
+  return { ...result, provisional: recap.provisional, fromCache: false };
 }
 
 export { markRecapSeen };

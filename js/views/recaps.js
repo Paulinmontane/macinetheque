@@ -3,7 +3,7 @@
 //  plus ancien. Un récap s'ouvre en plein écran (js/recap/story.js).
 // ============================================================================
 import { h, icon, formatNumber, formatTime, isAbort } from '../utils.js';
-import { state, readRecap } from '../store.js';
+import { state, readRecaps } from '../store.js';
 import { emptyState, pageHeader } from '../ui/cards.js';
 import { ensureStatsData } from '../stats/complete.js';
 import { listRecaps, getRecap, recapName, markRecapSeen, yearRecapOn } from '../recap/service.js';
@@ -36,6 +36,8 @@ export function renderRecaps(root, { open = null } = {}) {
   root.replaceChildren(pageHeader('Récaps', 'Tes mois et tes années de films et de séries.'), ...(yearNote ? [yearNote] : []), note, grid);
   let cast = new Map();
   const loaded = new Map(); // « kind:clé » → données
+  let stored = null; // récaps gardés dans la base : lus tous ensemble, une fois, et seulement s'il en faut un
+  const fetchCached = async (key) => { stored ??= readRecaps(); stored.catch(() => { stored = null; }); return (await stored).get(key); };
 
   function card(recap) {
     const key = `${recap.kind}:${recap.key}`;
@@ -59,8 +61,8 @@ export function renderRecaps(root, { open = null } = {}) {
     let data = loaded.get(key);
     if (!data) {
       note.replaceChildren(h('span', { class: 'spinner' }), 'Préparation du récap…');
-      data = await getRecap(recap, cast, { fetchCached: readRecap }).catch((error) => { console.error(error); return null; });
-      note.replaceChildren();
+      data = await getRecap(recap, cast, { fetchCached }).catch((error) => { console.error(error); return null; });
+      note.replaceChildren(...(data ? [] : ['Ce récap ne peut pas être préparé pour le moment.']));
       if (!data) return;
       loaded.set(key, data);
     }
@@ -81,13 +83,16 @@ export function renderRecaps(root, { open = null } = {}) {
     try {
       cast = await ensureStatsData(controller.signal, (text) => note.replaceChildren(h('span', { class: 'spinner' }), text));
       note.replaceChildren();
-      for (const recap of recaps) {
+      // un an à la fois, du plus récent au plus ancien : les demandes faites ensemble partent dans un seul envoi
+      for (let i = 0; i < recaps.length; i += 12) {
         if (controller.signal.aborted) return;
-        const data = await getRecap(recap, cast, { fetchCached: readRecap });
-        if (!data) continue;
-        const key = `${recap.kind}:${recap.key}`;
-        loaded.set(key, data);
-        [...grid.children].find((el) => el.dataset.recap === key)?.replaceWith(card(recap)); // (seulement cette ligne : les autres affiches ne se rechargent pas)
+        await Promise.all(recaps.slice(i, i + 12).map(async (recap) => {
+          const data = await getRecap(recap, cast, { fetchCached });
+          if (!data) return;
+          const key = `${recap.kind}:${recap.key}`;
+          loaded.set(key, data);
+          [...grid.children].find((el) => el.dataset.recap === key)?.replaceWith(card(recap)); // (seulement cette ligne : les autres affiches ne se rechargent pas)
+        }));
       }
       if (open && !controller.signal.aborted) {
         const target = recaps.find((r) => `${r.kind}:${r.key}` === open);
