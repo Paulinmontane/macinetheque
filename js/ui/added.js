@@ -37,6 +37,7 @@ const MODE_KEY = 'macinetheque:ajout';
 export const MODES = [['leger', 'Légère'], ['bandeau', 'Bandeau seul'], ['grand', 'Grand écran']];
 const BAR_MS = 2600; // bandeau sans « Annuler »
 const BAR_UNDO_MS = 4500; // … avec « Annuler » (le temps de lire et d'appuyer)
+const BAR_FRIENDS_MS = 6000; // … avec les notes des amis (V9)
 const FLY_MS = 380; // trajet de l'affiche (< 0,4 s)
 
 /** Mode choisi sur cet appareil : « leger » (par défaut), « bandeau » ou « grand ». */
@@ -69,13 +70,16 @@ export function closeBar(immediate = false) {
  * Un seul bandeau à la fois. V8 (mission 8) : si le précédent est encore affiché (deux ajouts de suite), c'est
  * LUI qui change de texte. Avant, il était retiré net et un autre remontait : le bas de l'écran clignotait.
  */
-export function showBar({ label, title = '', rating = null, onUndo = null }) {
+// friends (V9) : promesse d'une ligne « Tes amis » (js/ui/friendsline.js), ajoutée dès qu'elle arrive
+export function showBar({ label, title = '', rating = null, onUndo = null, friends = null }) {
   document.querySelector('.undo-bar')?.remove(); // l'autre bandeau « Annuler » (refus d'une suggestion) : jamais deux l'un sur l'autre
   const undo = onUndo ? h('button', { class: 'added-bar__undo', type: 'button' }, 'Annuler') : null;
   const shown = bar?.node.isConnected ? bar.node : null;
   clearTimeout(bar?.timer);
   const node = shown || h('div', { class: 'added-bar', role: 'status', 'aria-live': 'polite' });
   const mine = { node, timer: null }; // ce message-ci (le bandeau peut servir au suivant avant que « Annuler » ait répondu)
+  node.classList.remove('added-bar--friends');
+  node.onclick = null;
   node.replaceChildren(
     h('span', { class: 'added-bar__mark', 'aria-hidden': 'true' }, icon('check', 16)),
     h('span', { class: 'added-bar__text' },
@@ -85,6 +89,7 @@ export function showBar({ label, title = '', rating = null, onUndo = null }) {
   if (undo) {
     undo.addEventListener('click', async () => {
       undo.disabled = true;
+      mine.undoing = true;
       if (bar === mine) clearTimeout(mine.timer);
       try {
         await onUndo();
@@ -92,6 +97,7 @@ export function showBar({ label, title = '', rating = null, onUndo = null }) {
         node.querySelector('.added-bar__label').textContent = 'Annulé';
         node.querySelector('.added-bar__title')?.remove();
         undo.remove();
+        dropFriends(node);
         mine.timer = setTimeout(() => closeBar(), 1200);
       } catch (error) {
         if (bar !== mine) { toast(`Impossible d’annuler : ${error.message}`, 'error'); return; } // (le bandeau sert déjà à un autre ajout)
@@ -107,7 +113,28 @@ export function showBar({ label, title = '', rating = null, onUndo = null }) {
     document.body.append(node);
     requestAnimationFrame(() => requestAnimationFrame(() => { if (bar?.node === node) node.classList.add('is-visible'); }));
   }
+  friends?.then((line) => {
+    if (!line || bar !== mine || mine.undoing) return;
+    const before = node.offsetHeight;
+    node.classList.add('added-bar--friends');
+    node.append(line);
+    // le bandeau grandit en glissant vers le haut, sans saut
+    const grown = node.offsetHeight - before;
+    if (grown > 0 && !liteMotion()) node.animate?.([{ transform: `translate(-50%, ${grown}px)` }, { transform: 'translate(-50%, 0)' }], { duration: 240, easing: EASE_OUT });
+    // tout le bandeau ouvre la fiche (sauf « Annuler »)
+    node.onclick = (event) => { if (!event.target.closest('button, a')) line.click(); };
+    line.addEventListener('click', () => closeBar());
+    clearTimeout(mine.timer);
+    mine.timer = setTimeout(() => closeBar(), BAR_FRIENDS_MS);
+  });
   return node;
+}
+
+/** Retire la ligne « Tes amis » (ajout annulé). */
+function dropFriends(node) {
+  node.querySelector('.friendsline')?.remove();
+  node.classList.remove('added-bar--friends');
+  node.onclick = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -287,14 +314,14 @@ export function startAdded({ from = null, poster = null, to = null } = {}) {
  *   started : départ déjà joué au toucher (startAdded) : seulement le bandeau
  * Renvoie false si le mode « Grand écran » est choisi (la page affiche alors l'ancienne confirmation).
  */
-export function playAdded({ label, title = '', rating = null, from = null, poster = null, to = null, onUndo = null, started = null } = {}) {
+export function playAdded({ label, title = '', rating = null, from = null, poster = null, to = null, onUndo = null, started = null, friends = null } = {}) {
   const mode = addMode();
   if (mode === 'grand') return false;
   if (!started && lightMode()) {
     if (from) drawCheck(from);
     if (to) flyToTab(poster, to, from);
   }
-  showBar({ label, title, rating, onUndo });
+  showBar({ label, title, rating, onUndo, friends });
   return true;
 }
 

@@ -806,6 +806,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
           ...(isNew ? { label: 'Ajouté à ta collection', to: 'collection', poster: page.querySelector('.item__poster') } : {}),
           ...(light && result.removedFromWatchlist ? { detail: [about.detail, 'retiré de À voir'].filter(Boolean).join(' · ') } : {}),
           onUndo, started,
+          work: season == null && patch.rating != null ? item : null, // V9 : notes des amis
         });
         if (result.removedFromWatchlist && !light) toast('Retiré de ta liste à voir.');
         // « Affiner mon classement » : juste après une note de l'œuvre entière (fiche), si d'autres ont la même note.
