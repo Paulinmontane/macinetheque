@@ -5,7 +5,7 @@
 // ============================================================================
 import { h, icon, isAbort, todayISO } from '../utils.js';
 import { vanish } from './motion.js';
-import { state, saveRating, deleteRating, findItem, findSameWork, ratingsOf, getRating } from '../store.js';
+import { state, saveRating, deleteRating, findSameWork, ratingsOf, getRating } from '../store.js';
 import { loadSeries } from '../catalog.js';
 import { seasonTitle } from '../anime.js';
 import { starInput } from './stars.js';
@@ -18,13 +18,13 @@ import { withWhere } from './withwhere.js';
  * Ouvre la fenêtre pour `item` (une œuvre au format du site).
  * `onSaved({ rating })` est appelée une fois la note enregistrée (sans argument après « Annuler »).
  * Ce qui est déjà noté (note, avis, date) est toujours repris, et seul ce qui est changé est enregistré.
+ * L'œuvre est reconnue même enregistrée depuis une autre source (iTunes / Wikidata) : jamais de doublon.
  * Pour la visite de départ :
- *   prefill    : l'œuvre est aussi reconnue sous une autre source (même titre, même année) ;
  *   needRating : « Enregistrer » attend une note ;
  *   hint       : petite phrase sous les étoiles ;  onError : l'enregistrement a échoué.
  */
 // origin (V7, mission 6) : bouton ou affiche d'où vient la demande → coche, et affiche qui file vers la Collection
-export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill = false, needRating = false, hint = null, onError = () => {} } = {}) {
+export function openQuickRate(item, { onSaved = () => {}, origin = null, needRating = false, hint = null, onError = () => {} } = {}) {
   const controller = new AbortController();
   let rating = null;
   let level = 'serie'; // 'serie' | 'saison' | 'episode'
@@ -36,7 +36,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
   const date = datePicker({ onChange: () => { dateChosen = true; } }); // pré-rempli avec la date du jour
   const comment = h('textarea', { class: 'input input--area', rows: 3, maxlength: 5000, placeholder: 'Ton avis (facultatif)', 'aria-label': 'Commentaire' });
   // « avec qui, où » (V8) : facultatif, replié ; seulement pour l'œuvre entière
-  const mine = prefill ? findSameWork(item) : findItem(item.source, String(item.source_id));
+  const mine = findSameWork(item);
   const company = state.potes ? withWhere({ value: (mine && getRating(mine.id)) || {} }) : null;
   const shownCompany = company ? JSON.stringify(company.getValue()) : '';
   const save = h('button', { class: 'btn btn--primary', type: 'button' }, 'Enregistrer');
@@ -122,15 +122,14 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
       }
     }
     save.disabled = true;
-    const known = findItem(item.source, String(item.source_id));
-    const isNew = !known || !ratingsOf(known.id).length; // l'œuvre entre dans ma collection
+    const isNew = !mine || !ratingsOf(mine.id).length; // l'œuvre entre dans ma collection
     const poster = origin?.closest?.('.reco, .card, .duo__card, article, li')?.querySelector('.poster') || (origin?.classList?.contains('poster') ? origin : null);
     try {
       // seulement ce qui a changé : ce qui a pu être écrit ailleurs entre-temps (avis, date) reste
       const row = existing();
       const text = comment.value.trim() || null;
       // (série : la numérotation des numéros choisis est retenue avec eux)
-      const work = show && target.season != null ? { ...item, numbering: show.numbering, seasons: show.seasons } : item;
+      const work = { ...item, id: mine?.id, ...(show && target.season != null ? { numbering: show.numbering, seasons: show.seasons } : {}) };
       const result = await saveRating(work, target, {
         ...(!row || rating !== (row.rating ?? null) ? { rating } : {}),
         ...(text !== (row?.comment ?? null) ? { comment: text } : {}),
@@ -146,7 +145,7 @@ export function openQuickRate(item, { onSaved = () => {}, origin = null, prefill
         work: target.season == null && rating ? item : null, // V9 : notes des amis
         from: origin, poster, to: isNew ? 'collection' : null,
         // « Annuler » : seulement pour une œuvre qui vient d'entrer (elle en ressort)
-        onUndo: isNew && !result?.offline ? async () => { const saved = findItem(item.source, String(item.source_id)); if (saved) await deleteRating(saved.id, target.season ?? null, target.episode ?? null); onSaved(); } : null,
+        onUndo: isNew && !result?.offline ? async () => { await deleteRating(result.item.id, target.season ?? null, target.episode ?? null); onSaved(); } : null,
       });
       onSaved(done);
     } catch (error) {

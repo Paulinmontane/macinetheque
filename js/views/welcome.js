@@ -316,7 +316,7 @@ function run(list, { required }) {
         if (mine !== asked || signal.aborted || !field.isConnected) return;
         const work = withKnownId(full?.offline ? item : full);
         sheet = openQuickRate(work, {
-          prefill: true, needRating: true,
+          needRating: true,
           hint: state.v7 ? 'Moitié gauche d’une étoile : demi-étoile. Tu peux aussi glisser le doigt.' : 'Tu peux aussi glisser le doigt.',
           onError: () => setStuck(true),
           onSaved: (saved) => {

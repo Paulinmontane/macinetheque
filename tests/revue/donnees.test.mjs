@@ -213,6 +213,8 @@ await parts([
     const open = async (src, id) => { await p.evaluate(async ([a, c]) => { const m = await import('/js/ui/quickrate.js'); const st = await import('/js/store.js'); m.openQuickRate({ ...st.findItem(a, c) }); }, [src, id]); await p.waitForTimeout(900); };
     await open('wikidata', 'Q9301'); same('la fenêtre montre l’avis', await p.inputValue('.modal textarea'), 'Mon avis de 2024'); await p.locator('.modal .star').nth(4).click(); await p.locator('.modal .btn--primary').click(); await p.waitForTimeout(900);
     const r = (await notes(u, f.id))[0]; same('seules les étoiles changent', [r.rating, r.comment, r.watched_on, r.seen_with, r.seen_where], [5, 'Mon avis de 2024', '2024-03-02', ['Léa'], 'Cinéma']);
+    await p.evaluate(async () => { const m = await import('/js/ui/quickrate.js'); m.openQuickRate({ source: 'itunes', source_id: '555', type: 'film', title: 'Film Appui Long', year: 2010, genres: [], countries: [] }); }); await p.waitForTimeout(500); await p.locator('.modal .star').nth(3).click(); await p.locator('.modal .btn--primary').click(); await p.waitForTimeout(900);
+    same('le même film venu d’iTunes : pas de doublon', [(await rest(u, 'items?select=id&type=eq.film')).data.length, (await notes(u, f.id))[0].rating], [1, 4]);
     await open('tvmaze', String(CASA)); await p.click('[data-level=episode]'); await p.waitForTimeout(200); await p.locator('.modal .star').nth(3).click(); await p.locator('.modal .btn--primary').click(); await p.waitForTimeout(900);
     const e = (await notes(u, s.id))[0]; same('pareil pour un épisode', [e.rating, e.comment, e.watched_on], [4, 'avis pilote', '2024-02-02']);
     await ctx.close();
