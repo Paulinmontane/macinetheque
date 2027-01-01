@@ -570,6 +570,7 @@ function start() {
     const stored = storedUser();
     if (stored) early = { id: stored.id, ready: bootFromDevice(stored) };
   }
+  if (urlAuth.otherAccount) toast('Ce lien est pour un autre compte. Déconnecte-toi d’abord pour l’ouvrir.', 'error');
   window.addEventListener('hashchange', () => {
     // Les liens reçus par email mettent un jeton après le « # » : ce n'est pas une page.
     if (location.hash && !location.hash.startsWith('#/')) return;

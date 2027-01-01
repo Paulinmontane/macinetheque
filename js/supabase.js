@@ -24,7 +24,17 @@ export const urlAuth = {
   type: hashParams.get('type'), // « recovery » = lien de mot de passe oublié
   error: hashParams.get('error_description') || hashParams.get('error'),
   errorCode: hashParams.get('error_code'),
+  otherAccount: false, // le lien était pour un autre compte que celui connecté ici : ignoré
 };
+// Un lien ne remplace jamais le compte déjà connecté par un autre (on noterait ses films chez quelqu'un d'autre sans le voir).
+try {
+  const owner = JSON.parse(atob(hashParams.get('access_token').split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+  const saved = JSON.parse(localStorage.getItem(`sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`));
+  if (saved?.user?.id && saved.user.id !== owner) {
+    Object.assign(urlAuth, { type: null, otherAccount: true });
+    history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+  }
+} catch { /* pas de lien, ou personne de connecté ici */ }
 
 // (une copie hébergée ailleurs n'a pas de connexion à la base : js/verrou.js)
 export const sb = isConfigured && hostAllowed(location.hostname)
