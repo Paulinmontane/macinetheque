@@ -17,6 +17,7 @@
   'use strict';
 
   var STORAGE_KEY = 'macinetheque:theme';
+  var WAITING_KEY = 'macinetheque:theme-attente'; // apparence pas encore enregistrée sur le compte : { user, theme }
 
   // ---- couleurs au choix -------------------------------------------------------
   // « d » : version sombre d'Apple (plus vive), « l » : version claire (plus profonde).
@@ -138,6 +139,7 @@
     accent = ensureContrast(accent, ink, 4.5);
     // texte coloré (liens, onglet actif) : lisible sur le fond ET sur les pastilles
     var text = ensureContrast(ensureContrast(accent, p.bg, 4.6), p['surface-2'], 4.6);
+    text = ensureContrast(text, mix(p['surface-2'], accent, mode === 'light' ? 0.12 : 0.16), 4.6); // … et sur une pastille teintée (accent-soft)
     var inkIsDark = ink !== '#FFFFFF';
     p.accent = accent;
     p['accent-text'] = text;
@@ -284,6 +286,7 @@
   syncIcons(current);
 
   window.MCTheme = {
+    WAITING_KEY: WAITING_KEY,
     PRESETS: PRESETS,
     DEFAULT: normalize(DEFAULT),
     DEFAULT_CUSTOM: DEFAULT_CUSTOM,

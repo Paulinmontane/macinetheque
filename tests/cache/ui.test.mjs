@@ -131,7 +131,7 @@ if (want(1)) {
   await p.waitForSelector('#view .card__title');
   await p.evaluate(async (id) => { const s = await import('./js/store.js'); const it = s.state.items.get(id); await s.saveRating(it, null, { comment: 'écrit pendant la vérification' }); }, films[4].it.id);
   const versionDone = log2.find((r) => /rpc\/my_data_version/.test(r.url))?.done || 0;
-  const write = log2.find((r) => /\/ratings\?on_conflict/.test(r.url) && r.method === 'POST');
+  const write = log2.find((r) => /\/ratings\?/.test(r.url) && ['POST', 'PATCH'].includes(r.method));
   check('une modification faite pendant la vérification part APRÈS elle', !!write && write.t >= versionDone, JSON.stringify({ write: write?.t, versionDone }));
   await p.unroute(/localhost:54321\/rest\/v1\//);
 

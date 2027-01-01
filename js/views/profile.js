@@ -8,10 +8,11 @@
 //  section absente n'est simplement pas affichée, sans message d'erreur.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, icon, listIcon, toast, formatNumber, formatDate } from '../utils.js';
+import { h, icon, listIcon, toast, formatNumber, formatDate, todayISO } from '../utils.js';
 import { vanish } from '../ui/motion.js';
 import { state, findItem, getRating, isInWatchlist, addToWatchlist, seriesAverage, collection, savePrefs } from '../store.js';
 import { onPageRefresh } from '../live.js';
+import { dayInParis, periodOf, shiftPeriod } from '../stats/core.js';
 import { showThenRefresh } from '../remember.js';
 import { poster, itemUrl, typeLabel, emptyState, backLink } from '../ui/cards.js';
 import { starDisplay } from '../ui/stars.js';
@@ -25,6 +26,7 @@ import {
   profileView, friendWork, DEFAULT_VIEWER, loadFriendShares, defaultShares, friendRequest, friendAccept,
   follow, unfollow, saveProfile, myWorkRatings, compatibility, activityText, CATEGORY_KEYS, sharedCount,
 } from '../friends.js';
+import { formatAmount } from '../goals.js';
 import { privacyBadge, chooseForFriend, sharesSummary, initialsOf, socialMigrationBanner, mountPrivacy } from './privacy.js';
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -312,13 +314,18 @@ function build(view, { mine, preview, choice, redraw }) {
   if (sh.goals && goals.length) {
     out.push(section('Objectifs en cours', h('ul', { class: 'progress-list' }, goals.map((g) => {
       const pr = g.progress || {};
-      const doneN = Number(pr.done) || 0;
+      // instantané d'une période finie (la personne n'a pas rouvert le site depuis) : on repart de 0
+      const now = periodOf(g.period, todayISO());
+      const doneN = pr.period === now.key ? Number(pr.done) || 0 : 0;
+      // la série tient encore si la période juste avant était réussie
+      const streak = pr.period === now.key || (pr.period === shiftPeriod(now, -1).key && pr.done >= g.target) ? pr.streak : 0;
+      const amount = (n) => (g.kind === 'minutes' ? formatAmount('minutes', n) : n);
       const percent = Math.min(100, Math.round((doneN / g.target) * 100));
       return h('li', { class: 'progress-row progress-row--goal' },
         h('span', { class: 'progress-row__text' },
           h('strong', {}, g.title || goalLabel(g)),
-          h('span', { class: 'progress-row__label' }, `${doneN} / ${g.target}${pr.streak > 1 ? ` · ${pr.streak} d’affilée` : ''}`),
-          h('span', { class: `pbar${doneN >= g.target ? ' is-done' : ''}`, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': g.target, 'aria-valuenow': Math.min(doneN, g.target), 'aria-label': `${g.title || goalLabel(g)} : ${doneN} sur ${g.target}` }, h('span', { class: 'pbar__fill', style: { width: `${percent}%` } }))));
+          h('span', { class: 'progress-row__label' }, `${amount(doneN)} / ${amount(g.target)}${streak > 1 ? ` · ${streak} d’affilée` : ''}`),
+          h('span', { class: `pbar${doneN >= g.target ? ' is-done' : ''}`, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': g.target, 'aria-valuenow': Math.min(doneN, g.target), 'aria-label': `${g.title || goalLabel(g)} : ${amount(doneN)} sur ${amount(g.target)}` }, h('span', { class: 'pbar__fill', style: { width: `${percent}%` } }))));
     })), ...(mine ? [h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')] : [])));
   } else if (mine) out.push(section('Objectifs', h('p', { class: 'muted' }, 'Fixe-toi des objectifs (1 film par soirée, 3 films par semaine…).'), h('a', { class: 'btn btn--small', href: '#/objectifs' }, 'Mes objectifs')));
 
@@ -349,7 +356,7 @@ function build(view, { mine, preview, choice, redraw }) {
       return h('li', { class: 'activity__row' },
         ...(a.source ? [h('a', { class: 'activity__poster', href, 'aria-hidden': 'true', tabindex: '-1' }, poster(a))] : []),
         h('div', { class: 'activity__text' }, verb, href ? h('a', { href }, what) : what,
-          h('span', { class: 'muted activity__when' }, ` · ${formatDate(a.created_at.slice(0, 10), { short: true })}`)),
+          h('span', { class: 'muted activity__when' }, ` · ${formatDate(dayInParis(a.created_at), { short: true })}`)),
         ...(a.rating ? [starDisplay(a.rating)] : []));
     }))));
   }
@@ -362,8 +369,8 @@ function build(view, { mine, preview, choice, redraw }) {
 }
 
 const PERIOD = { day: 'par jour', week: 'par semaine', month: 'ce mois-ci', year: 'cette année' };
-const KIND = { films: 'films', series: 'séries terminées', episodes: 'épisodes', minutes: 'minutes', genre: 'œuvres' };
-function goalLabel(g) { return `${g.target} ${g.kind === 'genre' ? `${g.genre}` : KIND[g.kind] || ''} ${PERIOD[g.period] || ''}`.trim(); }
+const KIND = { films: 'films', series: 'séries terminées', episodes: 'épisodes', genre: 'œuvres' };
+function goalLabel(g) { return [g.kind === 'minutes' ? formatAmount('minutes', g.target) : g.target, g.kind === 'genre' ? g.genre : KIND[g.kind], PERIOD[g.period]].filter(Boolean).join(' '); }
 
 function actionButton(label, fn, cls) {
   const button = h('button', { class: cls, type: 'button' }, label);

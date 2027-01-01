@@ -14,6 +14,7 @@ const hslHex = (h, s, l) => { // conversion indépendante de celle du site
   const a = s * Math.min(l, 1 - l); const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
   return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
 };
+const mix = (a, b, t) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 const errors = []; let count = 0;
 const colors = [];
 for (let h = 0; h <= 360; h += 1) for (const s of [0.25, 0.55, 0.85, 1]) for (const l of [0.2, 0.45, 0.6, 0.75, 0.9]) colors.push(hslHex(h % 360, s, l));
@@ -30,6 +31,8 @@ for (const accent of colors) for (const mode of ['dark', 'light']) {
   const c = (a, b) => T.contrast(a, b);
   if (c(p['accent-ink'], p.accent) < 4.5) errors.push(`${accent}/${mode} : texte du bouton ${c(p['accent-ink'], p.accent).toFixed(2)}`);
   if (c(p['accent-ink'], p['accent-strong']) < 4.5 || c(p['accent-ink'], p['accent-press']) < 4.5) errors.push(`${accent}/${mode} : survol/appui illisible`);
+  const soft = mix(p['surface-2'], p.accent, mode === 'light' ? 0.12 : 0.16); // pastille teintée (accent-soft) posée sur une carte
+  if (c(p['accent-text'], soft) < 4.5) errors.push(`${accent}/${mode} : texte coloré illisible sur sa pastille ${c(p['accent-text'], soft).toFixed(2)}`);
   if (c(p['accent-text'], p.bg) < 4.5) errors.push(`${accent}/${mode} : lien illisible ${c(p['accent-text'], p.bg).toFixed(2)}`);
   if (c(p.accent, p.bg) < 3) errors.push(`${accent}/${mode} : accent invisible`);
   if (c(p.text, p.bg) < 7 || c(p.muted, p.surface) < 4.5) errors.push(`${accent}/${mode} : texte illisible`);

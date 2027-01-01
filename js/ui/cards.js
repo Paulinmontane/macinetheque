@@ -2,7 +2,7 @@
 //  Affiches, grilles, squelettes de chargement et états vides.
 // ============================================================================
 import { isAnime } from '../anime.js';
-import { h, icon, navTrail } from '../utils.js';
+import { h, icon, navTrail, canGoBack } from '../utils.js';
 
 /** Adresse de la fiche d'une œuvre. */
 export function itemUrl(item) {
@@ -147,7 +147,7 @@ export function backLink(parent, label) {
   const elsewhere = !fromParent && prev && prev !== navTrail.current;
   const link = h('a', { class: 'back', href: parent }, icon('back', 18), elsewhere ? 'Retour' : label);
   link.addEventListener('click', (event) => {
-    if (fromParent || elsewhere) { event.preventDefault(); history.back(); }
+    if ((fromParent || elsewhere) && canGoBack()) { event.preventDefault(); history.back(); }
   });
   return link;
 }

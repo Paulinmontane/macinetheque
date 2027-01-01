@@ -514,12 +514,16 @@ export function groupViewings(viewings, platform, today, { keep = 'first' } = {}
   }).sort((a, b) => (b.last || '').localeCompare(a.last || '') || a.title.localeCompare(b.title, 'fr'));
 }
 
+/** Épisodes (ou saisons entières) du fichier dont la saison n'existe pas dans `seasons`. */
+export const unknownSeasons = (work, seasons) => [...(work.episodes || []), ...(work.seasonsOnly || [])].filter((e) => !seasons.some((s) => s.number === e.season));
+
 /**
  * Associe les épisodes importés aux vrais numéros d'épisodes de la série.
  *   seasons : [{ number, episodes: [{ number, title, runtime }] }] (fiche TVMaze)
  * Par ordre de confiance : numéro donné (« Épisode 3 »), titre identique, puis,
  * pour ce qui reste, le plus petit numéro libre dans l'ordre où ils ont été vus
  * (Netflix donne les titres d'épisodes en français, TVMaze en anglais).
+ * Les épisodes d'une saison que la fiche ne connaît pas ne sont pas placés : voir unknownSeasons.
  * Renvoie [{ season, episode, date, runtime, guessed }] (sans doublon).
  */
 export function assignEpisodes(work, seasons) {

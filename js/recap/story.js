@@ -9,10 +9,11 @@
 import { formatRating, binValue } from '../rating.js';
 import { h, icon, formatNumber, formatTime, formatDate, toast } from '../utils.js';
 import { vanish, liteMotion } from '../ui/motion.js';
+import { backCloses } from '../ui/gestures.js';
 import { logo } from '../ui/logo.js';
 import { starDisplay } from '../ui/stars.js';
 import { avatar } from '../views/stats.js';
-import { recapTitle, recapName } from './service.js';
+import { recapTitle, recapName, recapToday } from './service.js';
 import { shareRecap } from './share.js';
 import { periodLabel } from '../stats/core.js';
 import { state } from '../store.js';
@@ -160,7 +161,7 @@ export function buildScreens(r) {
     add('top', kicker('Ton top de l’année'), top('Films', r.top5Films), top('Séries', r.top5Series));
   }
   // 11 bis. badges gagnés pendant l'année (écran sauté s'il n'y en a pas)
-  const earned = r.kind === 'year' ? (r.badges || badgesOfYear(state.items, state.ratings, r.key, { rev: state.rev })) : [];
+  const earned = r.kind === 'year' ? (r.badges || badgesOfYear(state.items, state.ratings, r.key, { rev: state.rev, goals: state.goals || [], today: recapToday() })) : [];
   if (earned.length) {
     add('badges', kicker(`Tes badges de ${r.key}`),
       h('p', { class: 'story__big story__big--sm' }, `${formatNumber(earned.length)} ${plural(earned.length, 'badge', 'badges')}`),
@@ -239,6 +240,7 @@ export function openStory(recap, { onClose = () => {} } = {}) {
 
   function shut() {
     document.removeEventListener('keydown', onKey);
+    leave();
     vanish(story);
     onClose();
   }
@@ -266,6 +268,7 @@ export function openStory(recap, { onClose = () => {} } = {}) {
   nextBtn.addEventListener('click', () => show(index + 1, 1));
   document.addEventListener('keydown', onKey);
   document.body.append(story);
+  const leave = backCloses(story, shut); // le retour du téléphone ferme le récap
   show(0);
   requestAnimationFrame(() => requestAnimationFrame(() => story.classList.add('is-visible')));
   story.focus({ preventScroll: true });

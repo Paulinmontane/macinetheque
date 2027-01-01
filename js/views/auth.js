@@ -255,6 +255,7 @@ export function renderAuth(root, { mode = 'login', notice = null, onRecovered = 
 function renderCodeStep(root, address) {
   let wrongCodes = 0;
   let lockedUntil = 0;
+  let accepted = null; // code déjà accepté par le serveur : il ne sert qu'une fois, on ne le renvoie pas
   const message = h('p', { class: 'form__message form__message--success', role: 'alert' },
     `Email envoyé à ${address} (regarde aussi dans les indésirables). Il contient un code à 6 chiffres à taper ci-dessous, ou un lien : clique simplement dessus pour choisir ton nouveau mot de passe.`);
   const show = (text, kind = 'error') => { message.hidden = false; message.textContent = text; message.className = `form__message form__message--${kind}`; };
@@ -285,6 +286,7 @@ function renderCodeStep(root, address) {
     captcha.reset();
     if (error) { show(authMessage(error)); resend.disabled = false; return; }
     wrongCodes = 0;
+    accepted = null;
     show('Nouveau code envoyé.', 'success');
     wait = 60;
     const again = setInterval(() => { wait -= 1; resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Renvoyer un code (${wait} s)` : 'Renvoyer un code'; if (wait <= 0) clearInterval(again); }, 1000);
@@ -303,11 +305,14 @@ function renderCodeStep(root, address) {
     submit.classList.add('is-loading');
     codeReset.active = true; // la vérification connecte le compte : app.js attend la fin
     try {
-      const { error } = await sb.auth.verifyOtp({ email: address, token: code.value, type: 'recovery' });
-      if (error) {
-        wrongCodes += 1;
-        if (wrongCodes >= 5) lockedUntil = Date.now() + 60000; // limite anti-abus (la base limite aussi)
-        throw error;
+      if (accepted !== code.value) {
+        const { error } = await sb.auth.verifyOtp({ email: address, token: code.value, type: 'recovery' });
+        if (error) {
+          wrongCodes += 1;
+          if (wrongCodes >= 5) lockedUntil = Date.now() + 60000; // limite anti-abus (la base limite aussi)
+          throw error;
+        }
+        accepted = code.value;
       }
       const { error: updateError } = await sb.auth.updateUser({ password: pass.input.value });
       if (updateError && !/different from the old/i.test(updateError.message)) throw updateError;
@@ -316,7 +321,7 @@ function renderCodeStep(root, address) {
       codeReset.active = false;
       codeReset.done?.();
     } catch (error) {
-      codeReset.active = false;
+      codeReset.active = !!accepted; // code accepté mais mot de passe pas encore changé : on reste sur cet écran
       show(authMessage(error));
     } finally {
       submit.disabled = false;
@@ -324,6 +329,13 @@ function renderCodeStep(root, address) {
       passwordsMatch();
     }
   });
+  /** Retour à la connexion : si le code avait déjà connecté le compte, on referme cette connexion. */
+  const giveUp = async () => {
+    clearInterval(tick);
+    if (accepted) await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+    codeReset.active = false;
+    renderAuth(root, { mode: 'login', email: address });
+  };
 
   root.replaceChildren(h('main', { class: 'auth' },
     h('div', { class: 'auth__card' },
@@ -332,6 +344,6 @@ function renderCodeStep(root, address) {
       h('p', { class: 'auth__sub' }, 'Tape le code à 6 chiffres reçu par email, puis choisis ton nouveau mot de passe.'),
       form,
       h('div', { class: 'auth__links' }, resend,
-        h('button', { class: 'link', type: 'button', onClick: () => { clearInterval(tick); renderAuth(root, { mode: 'login', email: address }); } }, 'Retour à la connexion')))));
+        h('button', { class: 'link', type: 'button', onClick: giveUp }, 'Retour à la connexion')))));
   code.focus({ preventScroll: true });
 }

@@ -8,7 +8,7 @@
 //  Identifiant : « Q2263 » (Wikidata) ou « tm14245 » (TVMaze, acteurs des stats).
 //  Si une source est en panne, la page l'explique et propose de réessayer.
 // ============================================================================
-import { h, icon, toast, normalize, isAbort, formatNumber } from '../utils.js';
+import { h, icon, toast, normalize, isAbort, formatNumber, canGoBack } from '../utils.js';
 import { state, collection, findItem, isInWatchlist, addToWatchlist } from '../store.js';
 import { loadItem } from '../catalog.js';
 import { getPerson, getFilmography } from '../api/people.js';
@@ -56,7 +56,7 @@ export function renderPerson(root, id) {
   const head = h('header', { class: 'person__head' });
   const bio = h('div', { class: 'person__bio' });
   const body = h('div', { class: 'person__body' });
-  const back = h('button', { class: 'btn btn--small person__back', type: 'button', onClick: () => { if (history.length > 1) history.back(); else location.hash = '#/stats'; } },
+  const back = h('button', { class: 'btn btn--small person__back', type: 'button', onClick: () => { if (canGoBack()) history.back(); else location.hash = '#/stats'; } },
     icon('back', 16), 'Retour');
   root.replaceChildren(h('div', { class: 'person' }, back, head, bio, body));
 

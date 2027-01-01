@@ -13,7 +13,7 @@
 import { h, icon, toast, todayISO, shiftDate, formatDuration, isAbort } from '../utils.js';
 import { vanish } from '../ui/motion.js';
 import { state, saveRating, updateItem } from '../store.js';
-import { loadSeries } from '../catalog.js';
+import { loadSeries, matchesSaved } from '../catalog.js';
 import { episodeCode, seasonsOfMeta } from '../anime.js';
 import { poster, itemUrl } from '../ui/cards.js';
 import { seriesProgress, compareEpisodes } from '../stats/core.js';
@@ -30,7 +30,8 @@ const codeOf = (item, ep) => episodeCode(seasonsOfMeta(item.seasons_meta), ep.se
 
 /** Tous les épisodes d'une série (ordre saison/épisode), ou null si on ne les connaît pas encore. */
 function episodesOf(item) {
-  const show = shows.get(item.id);
+  let show = shows.get(item.id);
+  if (show && !matchesSaved(show, item)) { shows.delete(item.id); show = null; } // numérotation changée entre-temps : à recharger
   if (show) {
     return show.seasons.flatMap((s) => s.episodes.map((ep) => (
       { season: s.number, episode: ep.number, title: ep.title, runtime: ep.runtime, airdate: ep.airdate })));

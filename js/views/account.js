@@ -5,6 +5,7 @@
 import { h, icon, toast } from '../utils.js';
 import { sb } from '../supabase.js';
 import { state, collection } from '../store.js';
+import { leavePush } from '../push.js';
 import { authMessage } from './auth.js';
 import { passwordField, linkConfirmation, NEW_PASSWORD_MIN } from '../ui/password.js';
 
@@ -40,8 +41,9 @@ export function accountPanels() {
   const logout = h('button', { class: 'btn btn--danger', type: 'button' }, 'Se déconnecter');
   logout.addEventListener('click', async () => {
     logout.disabled = true;
-    const { error } = await sb.auth.signOut();
-    if (error) { logout.disabled = false; toast(authMessage(error), 'error'); }
+    const endPush = await leavePush(); // plus de notifications de ce compte sur cet appareil (3 s au plus)
+    const { error } = await sb.auth.signOut({ scope: 'local' });
+    if (error) { logout.disabled = false; toast(authMessage(error), 'error'); } else endPush();
     // l'écran de connexion s'affiche via onAuthStateChange (app.js)
   });
 

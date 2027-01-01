@@ -64,14 +64,7 @@ const tvmazeTurn = limiter(2);
 const wikidataTurn = limiter(4);
 const WORKERS = 5;
 /** Demande à TVMaze ; « trop de demandes » (429) : on patiente puis on réessaie (conseil de TVMaze). */
-async function askTvmaze(fn, signal) {
-  for (let attempt = 0; ; attempt += 1) {
-    try { return await tvmazeTurn(fn); } catch (error) {
-      if (error?.status === 429 && attempt < 2 && !signal?.aborted) { await wait(1500 * (attempt + 1)); continue; }
-      throw error;
-    }
-  }
-}
+const askTvmaze = (fn, signal) => tvmaze.patient(() => tvmazeTurn(fn), signal);
 const exact = (c, work) => [c.item.title, ...(c.item.altTitles || [])].some((t) => titleKey(t) === titleKey(work.title)) && c.item.type === work.kind;
 
 /**

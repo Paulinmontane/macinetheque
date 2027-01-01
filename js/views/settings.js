@@ -21,6 +21,7 @@ import { renderAppearance } from './appearance.js';
 import { isStandalone } from '../ui/motion.js';
 import { getNotifyPrefs, availableKinds } from '../push.js';
 import { autoRefreshEnabled } from '../live.js';
+import { yearGoalFilms } from '../goals.js';
 import { findPages, inSettings } from '../pages.js';
 import { pageRows } from '../ui/pagerows.js';
 
@@ -80,7 +81,7 @@ export function renderSettings(root, { section = null } = {}) {
         () => (providers ? `${providers} choisie${providers > 1 ? 's' : ''}` : 'Aucune')]] : []), // V6 : seulement avec une clé TMDB
     ],
     [
-      ['objectif', 'Objectif de l’année', 'target', () => [goalSection()], () => { const films = Number(state.prefs?.goal?.films) || 0; return films ? `${films} film${films > 1 ? 's' : ''}` : 'Aucun'; }], // V4
+      ['objectif', 'Objectif de l’année', 'target', () => [goalSection()], () => { const films = yearGoalFilms(); return films ? `${films} film${films > 1 ? 's' : ''}` : 'Aucun'; }], // V4
       ['statistiques', 'Ton année ciné', 'chart', () => [statsSection()], () => (state.prefs?.year_recap === true ? 'Activé' : 'Désactivé')], // V7 : bilan de l'année (à activer)
       ['actualisation', 'Mise à jour automatique', 'refresh', () => [autoRefreshSection()], () => (autoRefreshEnabled() ? 'Automatique' : 'Coupée')], // V5
     ],

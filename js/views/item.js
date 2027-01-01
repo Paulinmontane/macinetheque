@@ -10,14 +10,14 @@
 //             en dessous est affichée en petit, à titre indicatif seulement.
 // ============================================================================
 import { formatRating } from '../rating.js';
-import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort } from '../utils.js';
-import { loadItem, loadSeries, recall, remember, enrichFromWikidata } from '../catalog.js';
+import { h, icon, toast, formatDate, formatDuration, formatNumber, todayISO, isAbort, canGoBack } from '../utils.js';
+import { loadItem, loadSeries, recall, remember, enrichFromWikidata, matchesSaved } from '../catalog.js';
 import {
   findItem, getRating, saveRating, deleteRating, markSeasonSeen, importViewings,
   addToWatchlist, removeFromWatchlist, isInWatchlist, updateItem, ratingsOf,
-  seasonAverage, seriesAverage, seasonsMetaOf, changeNumbering, saveCustomEpisodes, state,
+  seasonAverage, seriesAverage, seasonsMetaOf, changeNumbering, reloadItem, flushPending, saveCustomEpisodes, state,
 } from '../store.js';
-import { ORIGINAL, convertRows, findGaps } from '../numbering.js';
+import { ORIGINAL, convertAll, findGaps } from '../numbering.js';
 import { isAnime, isYearly, absoluteOffsets, seasonTitle } from '../anime.js';
 import * as jikan from '../api/jikan.js';
 import { datePicker } from '../ui/datepicker.js';
@@ -51,6 +51,17 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
   // Commentaires en cours de frappe : enregistrés si on quitte la fiche sans
   // être sorti du champ (pour ne rien perdre).
   const pendingComments = new Set();
+  const editors = new Map(); // « saison|épisode » → avis affiché par ce dessin (pour le retrouver au dessin suivant)
+  // La fiche se redessine quand la source répond : jamais pendant qu'on tape (sur iPhone le texte en cours serait perdu
+  // et le clavier se fermerait). Le dessin attend la sortie du champ ; un texte pas encore enregistré suit.
+  const typing = () => page.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=date])');
+  let later = null; // dessin qui attend
+  page.addEventListener('focusout', () => setTimeout(() => {
+    if (!later || typing() || signal.aborted) return;
+    const [item, options] = later;
+    draw(item, options);
+  }, 0));
+  let drafts = new Map(); // « saison|épisode » → avis tapé, pas encore enregistré
   let drawing = null; // sert à retirer les écouteurs du dessin précédent
   /** Prévient toute la fiche qu'une note a changé (moyennes indicatives, liste à voir…). */
   const notify = () => page.dispatchEvent(new CustomEvent('mc:rated'));
@@ -79,7 +90,9 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
 
   // 1) Affichage immédiat de ce qu'on connaît déjà (suggestion cliquée, ou
   //    copie de la collection), sinon un squelette de chargement.
-  const known = recall(source, id) || findItem(source, id);
+  const mine = findItem(source, id);
+  const seenBefore = recall(source, id);
+  const known = (seenBefore && matchesSaved(seenBefore, mine) ? seenBefore : null) || mine; // (numérotation changée ailleurs depuis : on repart de ma copie)
   if (known?.redirect) { location.replace(`#/oeuvre/${known.redirect.source}/${encodeURIComponent(known.redirect.id)}`); return () => controller.abort(); }
   // Fiche complète déjà chargée pendant cette visite (retour arrière, par
   // exemple) : on l'affiche telle quelle, sans la recharger — sinon la page
@@ -150,7 +163,12 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
   }
 
   // ------------------------------------------------------------------ dessin
-  function draw(item, { loading }) {
+  /** `force` : la personne vient de le demander (bouton, formulaire envoyé) : pas d'attente. */
+  function draw(item, { loading, force = false }) {
+    if (!force && typing()) { later = [item, { loading }]; return; }
+    later = null;
+    drafts = new Map([...editors].filter(([, editor]) => editor.dirty()).map(([key, editor]) => [key, editor.text()]));
+    editors.clear();
     drawing?.abort();
     drawing = new AbortController();
     pendingComments.clear();
@@ -310,7 +328,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       try {
         const { fresh, newEpisodes: added } = await refreshItem(saved, signal);
         if (signal.aborted) return;
-        draw(fresh, { loading: false }); // le bouton est redessiné avec la fiche
+        draw(fresh, { loading: false, force: true }); // le bouton est redessiné avec la fiche
         toast(added > 0 ? `Fiche actualisée · ${added} nouve${added > 1 ? 'aux épisodes' : 'l épisode'}` : 'Fiche actualisée');
       } catch (error) {
         if (isAbort(error) || signal.aborted) return;
@@ -370,22 +388,37 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
 
     async function switchTo(option) {
       const saved = findItem(item.source, item.source_id);
-      const rows = saved ? ratingsOf(saved.id).filter((row) => row.season != null) : [];
       const from = item.alternates?.[item.numbering];
       const to = item.alternates?.[option.key];
       if (!from || !to) return;
-      if (rows.length && !window.confirm(`Passer à la numérotation « ${option.key === ORIGINAL ? 'Diffusion d’origine' : option.label} » ? Tes épisodes vus, tes notes, tes dates et tes commentaires seront convertis.`)) return;
+      const help = status.textContent;
+      const ready = () => { buttons.forEach((b) => { b.disabled = false; }); status.textContent = help; };
       buttons.forEach((b) => { b.disabled = true; });
       status.replaceChildren(h('span', { class: 'spinner' }), ' Changement de numérotation…');
       try {
+        // mes notes telles qu'elles sont maintenant dans la base : celles données ailleurs, et celles qui attendaient d'être envoyées
+        let rows = [];
+        if (saved) {
+          await flushPending();
+          const now = await reloadItem(saved.id);
+          if (signal.aborted) return;
+          if (now.item.numbering && now.item.numbering !== item.numbering) { renderItem(root, { source, id }); return; } // déjà changée sur un autre appareil
+          rows = now.rows.filter((row) => row.season != null);
+        }
+        const result = convertAll(rows, from, to, { halves: state.v7, customs: saved?.custom_episodes });
+        const codes = (list) => `${list.slice(0, 8).map((r) => (r.episode == null ? `saison ${r.season}` : `S${r.season}E${r.episode}`)).join(', ')}${list.length > 8 ? '…' : ''}`;
+        const where = option.key === ORIGINAL ? 'Diffusion d’origine' : option.label;
+        if (rows.length && !window.confirm([`Passer à la numérotation « ${where} » ? Tes épisodes vus, tes notes, tes dates et tes commentaires seront convertis.`,
+          ...(result.kept.length ? [`Sans équivalent dans « ${where} » : ${codes(result.kept)}. ${result.kept.length > 1 ? 'Ils restent enregistrés et reviendront' : 'Il reste enregistré et reviendra'} si tu changes à nouveau.`] : []),
+          ...(result.lost.length ? [`ATTENTION, impossible à convertir, ce sera effacé : ${codes(result.lost)}.`] : [])].join('\n\n'))) { ready(); return; }
         const fresh = await loadSeries(item.source_id, signal, { numbering: option.key });
         if (saved) {
-          if (rows.length) await changeNumbering(fresh, option.key, fresh.seasons, convertRows(rows, from, to, { halves: state.v7 }));
+          if (rows.length) await changeNumbering(fresh, option.key, fresh.seasons, result.rows);
           else await updateItem(saved.id, { numbering: option.key, seasons_meta: seasonsMetaOf(fresh.seasons), meta_at: new Date().toISOString() });
         }
         if (signal.aborted) return;
         remember(fresh);
-        draw(fresh, { loading: false });
+        draw(fresh, { loading: false, force: true });
         notify();
         toast(rows.length ? 'Numérotation changée · tes notes ont été converties' : 'Numérotation changée');
       } catch (error) {
@@ -459,7 +492,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
           const fresh = await loadSeries(item.source_id, signal, { numbering: item.numbering });
           if (signal.aborted) return;
           remember(fresh);
-          draw(fresh, { loading: false });
+          draw(fresh, { loading: false, force: true });
           toast(`Épisode ${number} de la saison ${season} ajouté`);
         } catch (error) {
           if (isAbort(error)) return;
@@ -478,7 +511,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
             try {
               await saveCustomEpisodes(item, customs().filter((_, j) => j !== i));
               const fresh = await loadSeries(item.source_id, signal, { numbering: item.numbering });
-              if (!signal.aborted) { remember(fresh); draw(fresh, { loading: false }); }
+              if (!signal.aborted) { remember(fresh); draw(fresh, { loading: false, force: true }); }
             } catch (error) { if (!isAbort(error)) toast(error.message, 'error'); }
           } }, 'Retirer'))))] : []));
     }
@@ -500,7 +533,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
         try {
           const { fresh, newEpisodes: added } = await refreshItem(saved, signal);
           if (signal.aborted) return;
-          if (added > 0) { draw(fresh, { loading: false }); toast(`${added} nouve${added > 1 ? 'aux épisodes trouvés' : 'l épisode trouvé'}`); return; }
+          if (added > 0) { draw(fresh, { loading: false, force: true }); toast(`${added} nouve${added > 1 ? 'aux épisodes trouvés' : 'l épisode trouvé'}`); return; }
         } catch (error) { if (isAbort(error)) return; }
       }
       body.replaceChildren(form());
@@ -716,7 +749,9 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
     const about = { title: item.title, detail: levelLabel(season, episode) };
     // Date qui sera enregistrée au premier enregistrement : aujourd'hui (heure
     // de Paris) par défaut, modifiable avec le sélecteur avant même de noter.
-    let pendingDate = todayISO();
+    // (calculée au moment d'enregistrer : la fiche peut rester ouverte d'un jour à l'autre)
+    let pendingDate;
+    const firstDate = () => (pendingDate === undefined ? todayISO() : pendingDate);
     // « Affiner mon classement » (V7, mission 6) : place de l'encadré, seulement pour l'œuvre entière
     const refineSlot = !compact && season == null && episode == null ? h('div', { class: 'refine-slot' }) : null;
     /**
@@ -736,7 +771,6 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       // V7 (mission 6) : l'œuvre entre-t-elle dans ma collection ? (aucune note ni « vu » avant)
       const known = findItem(item.source, item.source_id);
       const isNew = !known || !ratingsOf(known.id).length;
-      const before = row ? { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...seenOf(row) } : null;
       // Après la V7 : la coche (et l'affiche qui file, si l'œuvre entre) partent DÈS LE TOUCHER, sans attendre
       // la base ; le bandeau « Annuler » suivra l'enregistrement. (Mesures : tests/fluidite/)
       const tappedAt = performance.now();
@@ -744,14 +778,17 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       const started = feedback.from ? startAdded({ from: feedback.from, ...(isNew ? { poster: page.querySelector('.item__poster'), to: 'collection' } : {}) }) : null;
       const full = {
         ...(runtime != null ? { runtime } : {}),
-        ...(!row && !('watched_on' in patch) ? { watched_on: pendingDate } : {}),
+        ...(!row && !('watched_on' in patch) ? { watched_on: firstDate() } : {}),
         // un commentaire tapé mais pas encore enregistré (après une panne, par
         // exemple) part avec cet envoi : rien de ce qui est saisi ne se perd
         ...(!('comment' in patch) && commentDirty() && document.activeElement !== comment ? { comment: comment.value.trim() || null } : {}),
         ...patch,
       };
+      // ce que « Annuler » remettra : seulement ce qui est changé ici
+      const before = row ? Object.fromEntries(Object.keys(full).map((key) => [key, row[key] ?? null])) : null;
       try {
         const result = await saveRating(item, { season, episode }, full);
+        if ('comment' in full) shownComment = full.comment || '';
         steady(() => { sync(); notify(); });
         const light = addMode() !== 'grand';
         // « Annuler » : remet la ligne comme avant (ou la retire), et l'œuvre dans « À voir » si la note l'en avait sortie
@@ -760,7 +797,8 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
           const saved = findItem(item.source, item.source_id);
           if (before) await saveRating(item, { season, episode }, before);
           else if (saved) await deleteRating(saved.id, season, episode);
-          pendingDate = todayISO();
+          pendingDate = undefined;
+          if ('comment' in full) comment.value = shownComment = current()?.comment || '';
           steady(() => { sync(); notify(); refineSlot?.replaceChildren(); });
         };
         showSaved({
@@ -809,8 +847,8 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
         const saved = findItem(item.source, item.source_id);
         const before = { rating: row.rating, comment: row.comment, watched_on: row.watched_on, ...seenOf(row), ...(row.runtime != null ? { runtime: row.runtime } : {}) };
         await deleteRating(saved.id, season, episode);
-        pendingDate = todayISO();
-        comment.value = '';
+        pendingDate = undefined;
+        comment.value = shownComment = '';
         sync();
         notify();
         refineSlot?.replaceChildren();
@@ -847,8 +885,14 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
 
     // ---- commentaire (enregistré quand on quitte le champ)
     const comment = h('textarea', { class: 'input input--area', rows: compact ? 2 : 3, maxlength: 5000, placeholder: 'Ton avis, ce que tu as aimé ou non… (facultatif)', 'aria-label': 'Commentaire' });
-    comment.value = current()?.comment || '';
-    const commentDirty = () => (comment.value.trim() || null) !== (current()?.comment ?? null);
+    // L'avis mis dans le champ par le site. « À enregistrer » = la personne a tapé autre chose ; comparer à la base ne
+    // suffit pas : un avis écrit entre-temps sur un autre appareil serait effacé par ce champ resté vide.
+    let shownComment = current()?.comment || '';
+    comment.value = shownComment;
+    const commentDirty = () => ![shownComment.trim(), current()?.comment || ''].includes(comment.value.trim());
+    const slot = `${season ?? ''}|${episode ?? ''}`;
+    if (drafts.has(slot)) { comment.value = drafts.get(slot); drafts.delete(slot); }
+    editors.set(slot, { dirty: commentDirty, text: () => comment.value });
     const saveComment = () => {
       if (!commentDirty()) return;
       const text = comment.value.trim();
@@ -860,11 +904,13 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
     // ---- « avec qui, où » (V8) : pour l'œuvre entière, une fois vue. Facultatif, replié, visible par moi seul.
     const seenValue = () => ({ seen_with: current()?.seen_with ?? null, seen_where: current()?.seen_where ?? null });
     const company = refineSlot && state.potes ? withWhere({ value: seenValue(), onChange: () => { clearTimeout(companyTimer); companyTimer = setTimeout(saveCompany, 1200); } }) : null;
+    let shownCompany = company ? JSON.stringify(company.getValue()) : ''; // (même règle que pour l'avis)
     let companyTimer = 0; // on touche souvent deux ou trois boutons de suite : un seul enregistrement
     const saveCompany = () => {
       clearTimeout(companyTimer); companyTimer = 0;
-      if (!company || !current() || JSON.stringify(company.getValue()) === JSON.stringify(seenValue())) return;
+      if (!company || !current() || JSON.stringify(company.getValue()) === shownCompany) return;
       const next = company.getValue();
+      shownCompany = JSON.stringify(next);
       const text = withWhereText(next);
       save(next, { label: text ? 'C’est noté' : 'Avec qui, où : effacé', detail: text, short: true });
     };
@@ -894,9 +940,10 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
       value.textContent = row?.rating ? `${formatRating(row.rating)}/5` : row ? 'Vu, pas encore noté' : 'Pas encore noté';
       clearRating.hidden = !row?.rating;
       if (picker) picker.setValue(row ? row.watched_on : pendingDate);
-      if (document.activeElement !== comment && !commentDirty()) comment.value = row?.comment || '';
+      if (comment.value.trim() === (row?.comment || '')) shownComment = comment.value; // ce qui est tapé est enregistré
+      else if (document.activeElement !== comment && !commentDirty()) comment.value = shownComment = row?.comment || '';
       removeBtn.hidden = !row;
-      if (company) { company.hidden = !row; if (!companyTimer) company.setValue(seenValue()); }
+      if (company) { company.hidden = !row; if (!companyTimer) { company.setValue(seenValue()); shownCompany = JSON.stringify(company.getValue()); } }
       seenBtn.hidden = !!row;
       seenToggle.classList.toggle('is-seen', !!row);
       seenToggle.setAttribute('aria-pressed', String(!!row));
@@ -934,7 +981,7 @@ export function renderItem(root, { source, id, focusRating = false, reco = null 
   }
 
   function backLink() {
-    return h('button', { class: 'back', type: 'button', onClick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) },
+    return h('button', { class: 'back', type: 'button', onClick: () => (canGoBack() ? history.back() : (location.hash = '#/')) },
       icon('back', 18), 'Retour');
   }
 

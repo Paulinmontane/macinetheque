@@ -15,7 +15,7 @@ const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 let bar = null;
 let label = null;
 let button = null;
-let doneTimer = 0;
+let doneTimer = 0; // (différent de 0 : un résultat est affiché quelques secondes)
 let lastOffline = null; // la dernière vérification auprès de Supabase a échoué faute de réseau (null = pas encore vérifié)
 let refresh = null; // actualisation du site (js/live.js), donnée au démarrage
 
@@ -49,6 +49,7 @@ function paint(message = '') {
   if (message) { label.textContent = message; button.hidden = true; bar.hidden = false; bar.classList.remove('is-off'); return; }
   if (!offline && !pending) { bar.hidden = true; return; }
   clearTimeout(doneTimer);
+  doneTimer = 0;
   bar.hidden = false;
   bar.classList.toggle('is-off', offline);
   label.textContent = offline
@@ -58,16 +59,24 @@ function paint(message = '') {
   button.textContent = offline ? 'Réessayer' : 'Envoyer';
 }
 
-/** Envoie les notes en attente, puis dit le résultat quelques secondes. */
+/** Envoie les notes en attente, puis dit le résultat quelques secondes (plus longtemps si la base en a refusé une). */
 async function sendPending() {
   const before = pendingCount();
   if (!before) { paint(); return; }
-  const { sent, left } = await flushPending().catch(() => ({ sent: 0, left: before }));
-  if (sent && !left) {
-    paint(`${plural(sent, 'note envoyée', 'notes envoyées')}, tout est à jour.`);
+  const { sent, left, refused } = await flushPending().catch(() => ({ sent: 0, left: before, refused: [] }));
+  const news = [sent ? plural(sent, 'note envoyée', 'notes envoyées') : '', refused.length ? `${plural(refused.length, 'note refusée', 'notes refusées')} (${refused[0].replace(/\.$/, '')})` : ''].filter(Boolean);
+  if (refused.length || (sent && !left)) {
+    paint(refused.length ? `${news.join(', ')}.` : `${news[0]}, tout est à jour.`);
     clearTimeout(doneTimer);
-    doneTimer = setTimeout(() => paint(), 3000);
+    doneTimer = setTimeout(() => { doneTimer = 0; paint(); }, refused.length ? 9000 : 3000);
   } else paint();
+}
+
+/** Les données viennent d'être vérifiées auprès de Supabase : le réseau marche, les notes en attente partent
+ *  (le navigateur ne signale pas toujours le retour du réseau : Safari se croit « en ligne » dans le métro). */
+export function afterSync() {
+  lastOffline = false;
+  if (pendingCount()) sendPending(); else if (!doneTimer) paint();
 }
 
 async function retry() {
@@ -85,3 +94,5 @@ async function retry() {
 globalThis.addEventListener?.('online', () => { lastOffline = false; sendPending().then(() => refresh?.()).catch(() => {}); });
 globalThis.addEventListener?.('offline', () => paint());
 globalThis.addEventListener?.('mc:pending', () => paint());
+// un autre onglet a ajouté ou envoyé une note : le compte suit
+globalThis.addEventListener?.('storage', (event) => { if (event.key?.startsWith('macinetheque:attente:')) paint(); });

@@ -9,7 +9,7 @@
 //  autre onglet remettent le thème d'avant. Le choix est gardé dans ce
 //  navigateur et dans Supabase (même thème sur tous les appareils).
 // ============================================================================
-import { h, svg, icon, toast, navTrail, did } from '../utils.js';
+import { h, svg, icon, toast, navTrail, canGoBack, did } from '../utils.js';
 import { state, saveSettings } from '../store.js';
 import { logo } from '../ui/logo.js';
 import { isIOS, vanish } from '../ui/motion.js';
@@ -215,7 +215,7 @@ export function renderAppearance(root) {
 
   // ---- enregistrer / annuler
   const leave = () => {
-    if (navTrail.prev && navTrail.prev.split('?')[0] === '#/reglages') history.back();
+    if (navTrail.prev && navTrail.prev.split('?')[0] === '#/reglages' && canGoBack()) history.back();
     else location.hash = '#/reglages';
   };
   async function save() {
@@ -227,9 +227,12 @@ export function renderAppearance(root) {
     T.preview(null);
     const after = T.iconFor(theme);
     const changed = before.design !== after.design || before.fg !== after.fg;
+    // tant qu'elle n'est pas enregistrée en ligne, on le note : sinon l'ancienne apparence du compte reviendrait à la prochaine ouverture (js/app.js)
+    if (state.v3) try { localStorage.setItem(T.WAITING_KEY, JSON.stringify({ user: state.user?.id, theme })); } catch { /* navigation privée */ }
     const online = state.v3 ? saveSettings(theme).then(() => true, (error) => { console.warn('[Apparence] non enregistrée en ligne :', error.message); return false; }) : Promise.resolve(true);
     leave();
     const ok = await online;
+    if (ok) try { localStorage.removeItem(T.WAITING_KEY); } catch { /* navigation privée */ }
     if (!ok) toast('Thème gardé sur cet appareil ; pas encore enregistré en ligne (connexion ?).', 'error');
     if (changed && (isIOS() || isAndroid())) iconMessage();
     else if (ok) toast('Apparence enregistrée');

@@ -232,7 +232,7 @@ export function openNight(night, { onChange = () => {}, stale = true } = {}) {
           h('span', { class: 'night-win__cup' }, icon('trophy', 30)),
           h('a', { class: 'night-win__poster', href: itemUrl(film), 'aria-label': `Voir la fiche de ${film.title}` }, nightPoster(film)),
           h('p', { class: 'night-win__title' }, `${film.title} gagne`),
-          h('p', { class: 'muted' }, `${when}, avec ${names(others)}`)),
+          h('p', { class: 'muted' }, `${when}${others.length ? `, avec ${names(others)}` : ''}`)),
         bars(), rule(), ...(night.mine && new Date(night.starts_at) > new Date() ? [cancel()] : []));
       return;
     }

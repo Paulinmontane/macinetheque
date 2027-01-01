@@ -11,10 +11,11 @@ import { h } from '../utils.js';
 import { TURNSTILE_SITE_KEY } from '../config.js';
 
 const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+const LOAD_MS = 15000; // au-delà, on considère que le script ne viendra pas
 export const CAPTCHA_ERROR = 'La vérification anti-robot n’a pas pu se faire. Vérifie ta connexion internet (ou désactive ton bloqueur de publicité pour ce site), puis réessaie.';
 let loading = null;
 
-/** Charge le script de Cloudflare une seule fois (renvoie null s'il ne se charge pas). */
+/** Charge le script de Cloudflare une seule fois (renvoie null s'il ne se charge pas : l'appel suivant le redemande). */
 function loadTurnstile() {
   if (window.turnstile) return Promise.resolve(window.turnstile);
   if (!loading) {
@@ -22,8 +23,10 @@ function loadTurnstile() {
       const script = document.createElement('script');
       script.src = SCRIPT;
       script.async = true;
-      script.addEventListener('load', () => resolve(window.turnstile || null));
-      script.addEventListener('error', () => { loading = null; script.remove(); resolve(null); });
+      const give = (turnstile) => { clearTimeout(late); if (!turnstile) { loading = null; script.remove(); } resolve(turnstile); };
+      const late = setTimeout(() => give(window.turnstile || null), LOAD_MS);
+      script.addEventListener('load', () => give(window.turnstile || null));
+      script.addEventListener('error', () => give(null));
       document.head.append(script);
     });
   }
@@ -47,8 +50,11 @@ export function captchaBox() {
   let waiting = [];
   const wake = () => { waiting.forEach((resolve) => resolve()); waiting = []; };
 
-  const ready = loadTurnstile().then((turnstile) => {
-    if (!turnstile) { failed = true; wake(); return; }
+  // (pas de réseau à l'ouverture de l'écran : « ready » redevient vide, et chaque essai redemande le script)
+  let ready = null;
+  const start = () => loadTurnstile().then((turnstile) => {
+    if (!turnstile) { failed = true; ready = null; wake(); return; }
+    failed = false;
     widget = turnstile.render(el, {
       sitekey: TURNSTILE_SITE_KEY,
       language: 'fr',
@@ -61,8 +67,10 @@ export function captchaBox() {
       'error-callback': () => { failed = true; wake(); }, // Cloudflare réessaie tout seul
     });
   });
+  ready = start();
 
   async function token() {
+    ready ||= start();
     await ready;
     if (!current && !failed) {
       // la case peut demander un clic : on laisse une minute

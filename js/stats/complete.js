@@ -48,6 +48,7 @@ async function ensureDurations(signal, onProgress) {
     if (signal?.aborted) return;
     try {
       const show = await loadSeries(item.source_id, signal);
+      if (item.numbering && show.numbering !== item.numbering) throw new Error('numérotation indisponible');
       await updateItem(item.id, { seasons_meta: seasonsMetaOf(show.seasons), runtime: item.runtime || show.runtime || null, meta_at: stamp() });
     } catch (error) {
       if (isAbort(error)) return;

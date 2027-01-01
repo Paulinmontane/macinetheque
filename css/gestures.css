@@ -40,7 +40,7 @@ html, body { overscroll-behavior-y: none; }
   .chipbtn:active, .tn-chip:active, .tn-mood:active, .start__tile:active, .subs__item:active, .explore-map:active, .door-card:active, .perso__design:active, .stats-tab:active, .recap-card:active { transform: scale(0.97); }
   .taste__remove:active { transform: scale(0.88); }
   .link:active, .back:active, .brand:active, .privacy-badge:active, .perso__link:active, .ww__toggle:active, .nset__name:active, .pw__eye:active,
-  .lrowlink:active, .lrow__title:active, .lrow__poster:active, .lrow__handle:active, .rank-row__link:active, .nitem:active, .switch:active,
+  .goals-card__link:active, .friendsline:active, .lrowlink:active, .lrow__title:active, .lrow__poster:active, .lrow__handle:active, .rank-row__link:active, .nitem:active, .switch:active,
   #view summary:active, #view a:not([class]):active, #view button:not([class]):active { opacity: 0.55; }
 }
 /* au lâcher, le bouton revient en douceur (poids nul : une transition déjà écrite ailleurs reste prioritaire) */

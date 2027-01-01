@@ -20,6 +20,7 @@
 import { sb } from './supabase.js';
 import { state, syncAll } from './store.js';
 import { h, toast } from './utils.js';
+import { afterSync } from './ui/offline.js';
 
 // retour sur le site : vérifier s'il y a du nouveau (autre appareil) si la dernière vérification date de plus de 15 s
 // (une toute petite requête : l'empreinte des données ; seules les différences sont ensuite téléchargées)
@@ -113,6 +114,7 @@ async function run(source) {
   bar.hidden = false;
   try {
     const changed = await syncAll({ force: manual, boot: source === 'boot' });
+    afterSync(); // (notes données sans réseau : elles partent dès que Supabase répond)
     // ouverture : la page vient d'être dessinée avec la copie de l'appareil ; si la base a changé ailleurs, on la
     // redessine, fiche d'une œuvre comprise (ses étoiles et le bandeau « Tu as vu S01E05 ? » en dépendent)
     if (source === 'boot') { if (changed) rerender({ evenItem: true }); }

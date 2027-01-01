@@ -289,13 +289,16 @@ export function renderUpcoming(root) {
   async function loadMine({ force = false } = {}) {
     const started = new Set(state.ratings.filter((r) => r.episode != null).map((r) => r.item_id));
     const shows = [...state.items.values()].filter((it) => it.type === 'serie' && it.source === 'tvmaze' && it.status !== 'abandoned'
-      && (started.has(it.id) || state.watchlist.has(it.id))).slice(0, 60);
+      && (started.has(it.id) || state.watchlist.has(it.id)));
     const cache = { ...(kept(`mine:${me}`)?.value || {}) };
     const now = Date.now();
     const limit = now - FRESH.mine * 3600000;
     const stale = (saved) => force || !cache[saved.id] || cache[saved.id].t < limit;
     await confirmUnchanged(shows.filter(stale), cache, now, { force });
-    const todo = shows.filter(stale);
+    // 60 demandes au plus par visite (TVMaze en limite le nombre) : d'abord les séries jamais vérifiées, puis les plus
+    // anciennes ; les suivantes passeront à la prochaine visite, et celles déjà connues restent affichées
+    const age = (saved) => cache[saved.id]?.t || 0;
+    const todo = shows.filter(stale).sort((a, b) => age(a) - age(b) || b.id - a.id).slice(0, 60);
     const rebuild = () => {
       data.mine = shows.map((saved) => cache[saved.id]).filter((e) => e?.next).map((e) => ({ show: e.show, next: e.next, mine: true }));
     };

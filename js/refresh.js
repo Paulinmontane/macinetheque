@@ -45,13 +45,16 @@ export function refreshPatch(saved, fresh) {
   const patch = {};
   if (!saved || !fresh || fresh.offline) return { patch, newEpisodes: 0 };
 
-  if (fresh.poster_url && fresh.poster_url !== saved.poster_url) patch.poster_url = fresh.poster_url;
+  // (fiche incomplète : une des sources n'a pas répondu, l'affiche et le résumé français déjà là restent)
+  const whole = !fresh.partial;
+  if (fresh.poster_url && fresh.poster_url !== saved.poster_url && (whole || !saved.poster_url)) patch.poster_url = fresh.poster_url;
 
   // Résumé : s'il a changé, l'ancienne traduction n'est plus valable.
-  if (fresh.summary_original && fresh.summary_original !== saved.summary_original) {
+  const keep = !whole && !!saved.summary_fr;
+  if (!keep && fresh.summary_original && fresh.summary_original !== saved.summary_original) {
     patch.summary_original = fresh.summary_original;
     patch.summary_fr = fresh.summary_fr || null;
-  } else if (fresh.summary_fr && fresh.summary_fr !== saved.summary_fr) {
+  } else if (!keep && fresh.summary_fr && fresh.summary_fr !== saved.summary_fr) {
     patch.summary_fr = fresh.summary_fr; // film Wikidata : le résumé français vient de Wikipédia
   }
 
@@ -59,18 +62,22 @@ export function refreshPatch(saved, fresh) {
     if (fresh[field] && fresh[field] !== saved[field]) patch[field] = fresh[field];
   }
   for (const field of ['genres', 'countries']) {
+    // (film iTunes : un seul genre à la source ; les genres complets, trouvés ensuite sur Wikidata, restent)
+    if (fresh.source === 'itunes' && saved[field]?.length >= (fresh[field]?.length || 0)) continue;
     if (fresh[field]?.length && !same(fresh[field], saved[field])) patch[field] = fresh[field];
   }
 
   // Série : durée de chaque épisode, et épisodes apparus depuis la dernière vérification.
   let added = 0;
-  if (fresh.type === 'serie' && state.v3 && fresh.seasons?.length) {
+  // Jamais dans une autre numérotation que la mienne : mes notes garderaient les anciens numéros (seul changeNumbering les convertit).
+  const other = state.v5 && saved.numbering && fresh.numbering && fresh.numbering !== saved.numbering;
+  if (fresh.type === 'serie' && state.v3 && fresh.seasons?.length && !other) {
     const meta = seasonsMetaOf(fresh.seasons);
     if (saved.seasons_meta) added = Math.max(0, countEpisodes(meta) - countEpisodes(saved.seasons_meta));
     if (!same(meta, saved.seasons_meta)) patch.seasons_meta = meta;
     patch.meta_at = new Date().toISOString();
     // V5 : on garde la trace de la numérotation utilisée pour ces épisodes
-    if (state.v5 && fresh.numbering && fresh.numbering !== saved.numbering) patch.numbering = fresh.numbering;
+    if (state.v5 && fresh.numbering && !saved.numbering) patch.numbering = fresh.numbering;
   }
   return { patch, newEpisodes: added };
 }

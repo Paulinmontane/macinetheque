@@ -6,6 +6,7 @@
 import { formatRating } from '../rating.js';
 import { h, icon, EMOJI_ICONS, toast, formatNumber, formatDate, debounce } from '../utils.js';
 import { state } from '../store.js';
+import { dayInParis } from '../stats/core.js';
 import { SITE_URL } from '../supabase.js';
 import { onPageRefresh } from '../live.js';
 import { showThenRefresh } from '../remember.js';
@@ -281,12 +282,14 @@ export function renderFriends(root, { query = '' } = {}) {
       try {
         const comments = await activityThread(a.id);
         const input = h('input', { class: 'input', type: 'text', maxlength: 500, placeholder: 'Ton commentaire', 'aria-label': 'Ton commentaire' });
-        const form = h('form', { class: 'social__row', novalidate: true }, input, h('button', { class: 'btn btn--small btn--primary', type: 'submit' }, 'Envoyer'));
+        const send = h('button', { class: 'btn btn--small btn--primary', type: 'submit' }, 'Envoyer');
+        const form = h('form', { class: 'social__row', novalidate: true }, input, send);
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
-          if (!input.value.trim()) return;
+          if (send.disabled || !input.value.trim()) return; // (double appui : une seule fois)
           input.disabled = true;
-          try { await addComment(a.id, input.value); commentCount += 1; toggle.lastChild.textContent = String(commentCount); await loadThread(); } catch (error) { toast(`Commentaire impossible : ${error.message}`, 'error'); input.disabled = false; }
+          send.disabled = true;
+          try { await addComment(a.id, input.value); commentCount += 1; toggle.lastChild.textContent = String(commentCount); await loadThread(); } catch (error) { toast(`Commentaire impossible : ${error.message}`, 'error'); input.disabled = false; send.disabled = false; }
         });
         thread.replaceChildren(
           h('ul', { class: 'feed__comments' }, comments.map((c) => h('li', {},
@@ -311,7 +314,7 @@ export function renderFriends(root, { query = '' } = {}) {
         h('div', { class: 'activity__text' },
           h('a', { href: `#/profil/${a.user_id}` }, h('strong', {}, a.pseudo || 'Ami')), ' ', verb,
           a.source ? h('a', { href }, what) : what,
-          h('span', { class: 'muted activity__when' }, ` · ${formatDate(String(a.created_at).slice(0, 10), { short: true })}`)),
+          h('span', { class: 'muted activity__when' }, ` · ${formatDate(dayInParis(a.created_at), { short: true })}`)),
         ...(a.rating ? [starDisplay(a.rating)] : [])),
       h('div', { class: 'feed__bar' }, reactBox, toggle),
       thread);

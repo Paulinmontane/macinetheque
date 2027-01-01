@@ -83,11 +83,12 @@ export function renderWatchlist(root) {
     remove.addEventListener('click', async () => {
       remove.disabled = true;
       try {
-        const copy = { ...item };
+        const copy = { ...item }; // (sa date d'ajout aussi : « Annuler » la remet à sa place)
+        const addedAt = state.watchlist.get(item.id);
         await removeFromWatchlist(item.id);
         renderWatchlist(root);
         // V7 : « Annuler » pendant quelques secondes (comme en glissant la carte)
-        undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy); renderWatchlist(root); });
+        undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy, { addedAt }); renderWatchlist(root); });
       } catch (error) {
         toast(`Impossible de retirer : ${error.message}`, 'error');
         remove.disabled = false;
@@ -108,9 +109,10 @@ export function renderWatchlist(root) {
         label: 'Retirer', iconName: 'trash',
         run: async () => {
           const copy = { ...item };
+          const addedAt = state.watchlist.get(item.id);
           await removeFromWatchlist(item.id);
           renderWatchlist(root);
-          undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy); renderWatchlist(root); });
+          undoBar(`Retiré de À voir · ${item.title}`, async () => { await addToWatchlist(copy, { addedAt }); renderWatchlist(root); });
         },
       },
     });

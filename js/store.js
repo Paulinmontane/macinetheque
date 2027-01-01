@@ -70,6 +70,7 @@ export const state = {
   settings: null, // réglages enregistrés (thème) ou null
   loaded: false,
   rev: 0, // augmente à chaque changement des données (sert aux calculs mis en mémoire)
+  syncMark: null, // empreinte de la base à la dernière vérification (voir « Synchronisation »)
   syncedAt: 0, // dernière lecture complète des données dans Supabase (millisecondes)
   // Données affichées depuis la copie gardée sur l'appareil (js/localdata.js), pas encore comparées à
   // Supabase : vrai pendant la fraction de seconde de vérification qui suit l'ouverture du site.
@@ -107,14 +108,24 @@ export function subscribe(fn) { listeners.add(fn); return () => listeners.delete
 function emit() { state.rev += 1; for (const fn of listeners) fn(); saveCopySoon(); }
 
 /** Lève une erreur lisible si Supabase répond par une erreur. */
-function check({ data, error }, quiet = false) {
+function check({ data, error, status }, quiet = false) {
   if (error) {
     if (!quiet) console.error('[Supabase]', error); // (quiet : une table facultative absente n'est pas une erreur à signaler)
     // limite anti-abus de la base (audit de sécurité) : message lisible
-    if (error.message === 'limite_atteinte') throw new Error(error.hint || 'Limite atteinte : réessaie plus tard.');
-    throw new Error(error.message || 'Erreur de base de données');
+    const later = error.message === 'limite_atteinte';
+    const text = later ? error.hint || 'Limite atteinte : réessaie plus tard.' : error.message || 'Erreur de base de données';
+    // le code et le statut restent sur l'erreur : ils disent si c'est un vrai refus ou une panne passagère (isRefusal)
+    throw Object.assign(new Error(text), { code: error.code || '', status: status || 0, later });
   }
   return data;
+}
+
+/** Refus définitif (valeur interdite, droit manquant, date dans le futur…) : réessayer plus tard ne changerait rien.
+ *  Tout le reste est passager : base en panne, session à renouveler (401), trop de demandes, compte suspendu. */
+function isRefusal(error) {
+  if (error?.refused) return true;
+  if (!error || error.later || error.status === 401 || error.status === 429 || error.status >= 500 || /compte_suspendu/.test(error.message)) return false;
+  return /^(22|23|42|P0001$)/.test(error.code || '');
 }
 
 /**
@@ -228,7 +239,6 @@ function applySmall(user, { probe, probe3, probe4, probe5, probeS, probe6, probe
   state.prefs = Object.assign({}, (state.v4 && probe4[1].data?.prefs) || {}, ...pendingPrefs);
   state.badges = new Map((state.v4 ? probe4[2].data : []).map((row) => [row.badge, row.earned_at]));
   state.v5 = state.v4 && probe5.every((result) => !result.error);
-  state.dataVersion = state.v5 ? probe5[1].data : null;
   state.social = state.v4 && probeS.every((result) => !result.error);
   state.goals = state.social ? probeS[0].data || [] : [];
   state.notifyPrefs = state.social ? probeS[1].data : null;
@@ -256,6 +266,7 @@ export async function loadAll(user) {
   const { big, small } = await readAll(user);
   if (generation !== loadGeneration) return; // déconnecté pendant le chargement
   applyBig(big);
+  state.syncMark = markOf(big);
   applySmall(user, small);
   state.syncedAt = Date.now();
   state.fromDevice = false;
@@ -280,7 +291,7 @@ function snapshot() {
     badges: [...state.badges.entries()],
     settings: state.settings, profile: state.profile, prefs: state.prefs, goals: state.goals, notifyPrefs: state.notifyPrefs,
     flags: { v2: state.v2, v3: state.v3, v4: state.v4, v5: state.v5, social: state.social, v6: state.v6, v7: state.v7, notifV8: state.notifV8, potes: state.potes, admin: state.isAdmin, owner: state.isOwner },
-    dataVersion: state.dataVersion,
+    syncMark: state.syncMark,
   };
 }
 
@@ -302,7 +313,7 @@ function applyCopy(data) {
   for (const key of ['v2', 'v3', 'v4', 'v5', 'social', 'v6', 'v7', 'notifV8', 'potes']) state[key] = !!flags[key];
   state.isAdmin = !!flags.admin;
   state.isOwner = !!flags.owner;
-  state.dataVersion = data.dataVersion ?? null;
+  state.syncMark = data.syncMark ?? null; // (copie faite avant ce réglage : tout est relu une fois)
   overlayPending();
 }
 
@@ -359,11 +370,13 @@ globalThis.document?.addEventListener('visibilitychange', () => { if (document.v
 // ---------------------------------------------------------------------------
 //  Synchronisation : ne relire que ce qui a changé
 //  L'empreinte de la base (my_data_version, migration V5) donne pour chaque grosse table son nombre de
-//  lignes, sa dernière modification et (notes, liste à voir) la somme de ses identifiants. On calcule la
-//  même chose sur les données en mémoire : si c'est pareil, rien à télécharger. Sinon, seulement les lignes
-//  modifiées depuis la dernière modification connue (avec 2 minutes de marge) ; s'il manque encore quelque
-//  chose (lignes effacées sur un autre appareil), la liste des identifiants, puis les lignes manquantes.
-//  Dernier recours : relecture complète de la table. Résultat garanti identique à une relecture complète.
+//  lignes, sa dernière modification et (notes, liste à voir) la somme de ses identifiants. On garde celle de
+//  la dernière vérification réussie (state.syncMark) : si la base donne toujours la même, rien à télécharger.
+//  Sinon, seulement les lignes modifiées depuis cette vérification (avec 2 minutes de marge) ; s'il manque
+//  encore quelque chose (lignes effacées sur un autre appareil), la liste des identifiants, puis les lignes
+//  manquantes. Dernier recours : relecture complète de la table.
+//  On ne part JAMAIS de la dernière modification en mémoire : elle peut être la mienne, faite après un
+//  changement venu d'un autre appareil, qui passerait alors inaperçu pour toujours.
 // ---------------------------------------------------------------------------
 const MARGIN = 2 * 60 * 1000;
 
@@ -380,18 +393,19 @@ export function stampKey(value) {
 const latest = (rows, column) => rows.reduce((max, row) => { const key = stampKey(row[column]); return key > max ? key : max; }, '');
 const total = (values) => values.reduce((sum, value) => sum + (Number(value) || 0), 0);
 
+const itemsVersion = (rows) => [rows.length, latest(rows, 'updated_at')];
+const ratingsVersion = (rows) => [rows.length, latest(rows, 'updated_at'), total(rows.map((row) => row.id))];
+const watchVersion = (rows) => [rows.length, latest(rows, 'added_at'), total(rows.map((row) => row.item_id))];
+
 /** Empreinte des données en mémoire, au même format que my_data_version (dates comparables). */
 export function localVersion() {
-  const items = [...state.items.values()];
-  const watch = [...state.watchlist.entries()];
-  const ratings = savedRatings();
   return {
-    items: [items.length, latest(items, 'updated_at')],
-    ratings: [ratings.length, latest(ratings, 'updated_at'), total(ratings.map((row) => row.id))],
-    watchlist: [watch.length, watch.reduce((max, [, at]) => (stampKey(at) > max ? stampKey(at) : max), ''), total(watch.map(([id]) => id))],
+    items: itemsVersion([...state.items.values()]),
+    ratings: ratingsVersion(savedRatings()),
+    watchlist: watchVersion([...state.watchlist.entries()].map(([item_id, added_at]) => ({ item_id, added_at }))),
   };
 }
-/** Même empreinte pour une table ? (local : calculé par localVersion ; server : réponse de my_data_version) */
+/** Même empreinte pour une table ? (local : calculée ici ; server : réponse de my_data_version) */
 export function sameTable(local, server) {
   if (!Array.isArray(local) || !Array.isArray(server)) return false;
   return Number(local[0]) === Number(server[0]) && local[1] === stampKey(server[1])
@@ -419,16 +433,16 @@ async function readIds(table, count) {
 
 /**
  * Met une grosse table (items ou ratings) à jour par différence. Renvoie la nouvelle liste de lignes
- * (triée par identifiant, comme fetchAll) ou null si rien n'a changé.
- *   rows : lignes en mémoire ; server : empreinte de la base pour cette table
+ * (triée par identifiant, comme fetchAll) ou null si rien n'a changé depuis la dernière vérification.
+ *   rows : lignes connues ; mark : empreinte de la dernière vérification ; server : empreinte actuelle de la base
  */
-async function syncTable(table, rows, server, versionOf) {
-  if (sameTable(versionOf(rows), server)) return null;
-  if (!rows.length || !Number(server?.[0])) return fetchAll(table, 'id'); // rien en mémoire (ou plus rien en ligne) : lecture simple
+async function syncTable(table, rows, mark, server, versionOf) {
+  if (sameTable(mark, server)) return null;
+  if (!mark?.[1] || !rows.length || !Number(server?.[0])) return fetchAll(table, 'id'); // rien de vérifié ici (ou plus rien en ligne) : lecture simple
   const byId = new Map(rows.map((row) => [row.id, row]));
   const done = () => [...byId.values()].sort((a, b) => a.id - b.id);
-  // 1) les lignes modifiées ou ajoutées depuis la dernière modification connue
-  const since = new Date(Date.parse(`${latest(rows, 'updated_at').slice(0, 23)}Z`) - MARGIN).toISOString();
+  // 1) les lignes modifiées ou ajoutées depuis la dernière vérification (les miennes comprises)
+  const since = new Date(Date.parse(`${mark[1].slice(0, 23)}Z`) - MARGIN).toISOString();
   for (const row of await readSince(table, since)) byId.set(row.id, row);
   if (sameTable(versionOf(done()), server)) return done();
   // 2) encore une différence : des lignes ont été effacées (ou ajoutées avec une date plus ancienne)
@@ -443,19 +457,36 @@ async function syncTable(table, rows, server, versionOf) {
   // 3) dernier recours (modification simultanée sur deux appareils…) : relecture complète
   return fetchAll(table, 'id');
 }
-const itemsVersion = (rows) => [rows.length, latest(rows, 'updated_at')];
-const ratingsVersion = (rows) => [rows.length, latest(rows, 'updated_at'), total(rows.map((row) => row.id))];
 
 /** Les grosses tables, par différence avec l'empreinte `server` (une table inchangée vaut null). */
-async function readDelta(server) {
-  const local = localVersion();
+async function readDelta(server, mark = state.syncMark) {
   const [items, ratings, watchlist] = await Promise.all([
-    syncTable('items', [...state.items.values()], server.items, itemsVersion),
-    syncTable('ratings', savedRatings(), server.ratings, ratingsVersion),
+    syncTable('items', [...state.items.values()], mark?.items, server.items, itemsVersion),
+    syncTable('ratings', savedRatings(), mark?.ratings, server.ratings, ratingsVersion),
     // liste à voir : petite, et ses lignes ne sont jamais modifiées (ajout / retrait) : relue entière si elle a changé
-    sameTable(local.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at,item_id'),
+    sameTable(mark?.watchlist, server.watchlist) ? null : fetchAll('watchlist', 'added_at,item_id'),
   ]);
   return { items, ratings, watchlist };
+}
+
+/** L'empreinte actuelle de la base (null si la réponse est inattendue). */
+async function serverVersion() {
+  const data = check(await sb.rpc('my_data_version'));
+  return data?.items && data?.ratings && data?.watchlist ? data : null;
+}
+
+/** L'empreinte des données lues : celle de chaque table relue, l'ancienne pour une table qui n'avait pas changé. */
+const markOf = (big, mark = state.syncMark) => ({
+  items: big.items ? itemsVersion(big.items) : mark?.items,
+  ratings: big.ratings ? ratingsVersion(big.ratings) : mark?.ratings,
+  watchlist: big.watchlist ? watchVersion(big.watchlist) : mark?.watchlist,
+});
+
+/** Les données lues apportent-elles du nouveau ? (sinon : seulement mes propres écritures, déjà en mémoire) */
+function bringsNews({ items, ratings, watchlist }) {
+  const news = (rows, known) => !!rows && (rows.length !== known.size || rows.some((row) => known.get(row.id)?.updated_at !== row.updated_at));
+  return news(items, state.items) || (!!ratings && news(ratings, new Map(savedRatings().map((row) => [row.id, row]))))
+    || (!!watchlist && (watchlist.length !== state.watchlist.size || watchlist.some((row) => !state.watchlist.has(row.item_id))));
 }
 
 /** Résumé court des petites données (pour savoir s'il faut redessiner la page après une vérification). */
@@ -484,25 +515,38 @@ async function syncNow({ force, boot }) {
   if (!state.user || !state.loaded) return false;
   const user = state.user;
   const generation = loadGeneration;
-  if (state.v5 && !force && !boot && !state.fromDevice) {
-    const { data, error } = await sb.rpc('my_data_version');
-    if (error) throw new Error(error.message);
-    const local = localVersion();
-    if (data && ['items', 'ratings', 'watchlist'].every((table) => sameTable(local[table], data[table]))) { state.dataVersion = data; state.syncedAt = Date.now(); return false; }
+  const gone = () => generation !== loadGeneration || state.user?.id !== user.id; // déconnecté entre-temps
+  let small = null;
+  let server = null;
+  const quick = state.v5 && !force && !boot && !state.fromDevice;
+  if (quick) {
+    server = await serverVersion();
+    if (gone()) return false;
+    if (server && state.syncMark && ['items', 'ratings', 'watchlist'].every((table) => sameTable(state.syncMark[table], server[table]))) { state.syncedAt = Date.now(); return false; }
+  } else if (!force) {
+    small = await readSmall(user);
+    const probe = small.probe5;
+    server = !probe.some((result) => result.error) && probe[1].data?.items && probe[1].data?.ratings && probe[1].data?.watchlist ? probe[1].data : null;
   }
   const before = signature();
   const beforeSmall = smallSignature();
-  let big;
-  let small;
-  if (force) ({ big, small } = await readAll(user));
-  else {
-    small = await readSmall(user);
-    const server = small.probe5?.[1]?.data;
-    const deltaReady = !small.probe5.some((result) => result.error) && server?.items && server?.ratings && server?.watchlist;
-    big = deltaReady ? await readDelta(server) : (await readAll(user)).big;
+  // Une note donnée PENDANT la lecture n'est peut-être pas dans la réponse : on ne remplace jamais la mémoire par une
+  // lecture plus ancienne qu'elle. On relit alors les différences (3 essais ; ensuite, ce sera pour la prochaine fois).
+  let big = null;
+  for (let attempt = 0; ; attempt += 1) {
+    if (writing) await writing;
+    const started = writes;
+    if (attempt && server) server = await serverVersion();
+    if (server) big = await readDelta(server);
+    else { const all = await readAll(user); big = all.big; small = all.small; }
+    if (gone()) return false;
+    const mark = markOf(big);
+    if (quick && writes === started && !bringsNews(big)) { state.syncMark = mark; state.syncedAt = Date.now(); return false; } // rien que mes propres écritures
+    if (!small) small = await readSmall(user);
+    if (gone()) return false;
+    if (writes === started) { applyBig(big); state.syncMark = mark; break; }
+    if (attempt >= 2) return false;
   }
-  if (generation !== loadGeneration || state.user?.id !== user.id) return false; // déconnecté entre-temps
-  applyBig(big);
   applySmall(user, small);
   const wasFromDevice = state.fromDevice;
   state.fromDevice = false;
@@ -554,7 +598,7 @@ export function reset() {
   tmdbLoading = null;
   state.goals = [];
   state.notifyPrefs = null;
-  state.dataVersion = null;
+  state.syncMark = null;
   state.recaps = new Map();
   state.settings = null;
   state.profile = null;
@@ -696,11 +740,20 @@ export const collection = () => collectionOf(state.items, state.ratings); // (ca
 // modifications rapprochées (changer la date puis le commentaire) partiraient
 // en même temps et la seconde écraserait la première.
 let queue = Promise.resolve();
+// Nombre d'écritures commencées ou finies, et celle qui est en cours : une lecture commencée avant une écriture
+// ne la contient pas, elle ne doit pas remplacer la mémoire (syncNow).
+let writes = 0;
+let writing = null;
 /** Attend la fin des écritures en cours (js/moteur.js : le serveur doit lire mes données à jour). */
 export const writesDone = () => queue;
 function serial(fn) {
   return (...args) => {
-    const run = queue.then(() => fn(...args));
+    const run = queue.then(async () => {
+      writes += 1;
+      let over = () => {};
+      writing = new Promise((resolve) => { over = resolve; });
+      try { return await fn(...args); } finally { writes += 1; writing = null; over(); }
+    });
     queue = run.catch(() => {}); // une erreur ne bloque pas les écritures suivantes
     return run;
   };
@@ -715,8 +768,11 @@ async function ensureItemNow(data) {
     // noté, avec les durées des épisodes dans cette numérotation.
     if (state.v5 && data.type === 'serie' && data.numbering && !existing.numbering && data.seasons?.length
       && !ratingsOf(existing.id).some((row) => row.season != null && row.season !== 0)) {
-      const saved = check(await sb.from('items').update({ numbering: data.numbering, seasons_meta: seasonsMetaOf(data.seasons), meta_at: new Date().toISOString() })
-        .eq('id', existing.id).select().single());
+      // (seulement si elle n'a pas été choisie entre-temps sur un autre appareil : sinon, c'est celle-là qu'on prend)
+      const [changed] = check(await sb.from('items').update({ numbering: data.numbering, seasons_meta: seasonsMetaOf(data.seasons), meta_at: new Date().toISOString() })
+        .eq('id', existing.id).is('numbering', null).select());
+      const saved = changed || check(await sb.from('items').select('*').eq('id', existing.id).maybeSingle());
+      if (!saved) return existing;
       state.items.set(saved.id, saved);
       return saved;
     }
@@ -730,11 +786,56 @@ async function ensureItemNow(data) {
     if (LIST_FIELDS.includes(field)) row[field] = Array.isArray(data[field]) ? data[field] : [];
     else row[field] = data[field] ?? null;
   }
-  const saved = check(await sb.from('items')
-    .upsert(row, { onConflict: 'user_id,source,source_id' }).select().single());
+  // Déjà enregistrée sur un autre appareil (cette mémoire ne le sait pas encore) : sa fiche reste telle quelle
+  // (numérotation, épisodes ajoutés à la main, « abandonnée », résumé traduit), on la relit avec ce qui s'y rattache.
+  const [created] = check(await sb.from('items')
+    .upsert(row, { onConflict: 'user_id,source,source_id', ignoreDuplicates: true }).select());
+  const saved = created || check(await sb.from('items').select('*')
+    .eq('user_id', row.user_id).eq('source', row.source).eq('source_id', String(row.source_id)).single());
+  if (!created) {
+    const [notes, watch] = await Promise.all([
+      readPages(() => sb.from('ratings').select('*').eq('item_id', saved.id).order('id')).then((result) => check(result)),
+      sb.from('watchlist').select('added_at').eq('item_id', saved.id).then((result) => check(result)),
+    ]);
+    state.ratings = state.ratings.filter((r) => r.item_id !== saved.id).concat(notes);
+    if (watch.length) state.watchlist.set(saved.id, watch[0].added_at);
+  }
   state.items.set(saved.id, saved);
   return saved;
 }
+
+/**
+ * Écrit sur une œuvre connue d'ici. Si elle a été effacée ailleurs entre-temps (plus rien ne s'y rattachait),
+ * elle est réenregistrée, puis l'écriture est refaite. Renvoie [œuvre, réponse de la base].
+ */
+async function writeOn(item, write) {
+  try { return [item, await write(item)]; } catch (error) {
+    if (!/^(42501|23503)$/.test(error.code || '')) throw error;
+    const { data, error: unread } = await sb.from('items').select('id').eq('id', item.id).maybeSingle();
+    if (unread || data) throw error; // elle existe bien : c'est un autre refus
+    state.items.delete(item.id);
+    state.watchlist.delete(item.id);
+    state.ratings = state.ratings.filter((row) => row.item_id !== item.id);
+    const again = await ensureItemNow({ ...item, id: undefined });
+    return [again, await write(again)];
+  }
+}
+
+/**
+ * Relit une œuvre et toutes ses notes dans la base, avant de les convertir vers une autre numérotation : d'autres
+ * ont pu être données sur un autre appareil. Renvoie { item, rows } (rows : ses notes, celles en attente comprises).
+ */
+export const reloadItem = serial(async (id) => {
+  const [item, notes] = await Promise.all([
+    sb.from('items').select('*').eq('id', id).single().then((result) => check(result)),
+    readPages(() => sb.from('ratings').select('*').eq('item_id', id).order('id')).then((result) => check(result)),
+  ]);
+  state.items.set(item.id, item);
+  state.ratings = state.ratings.filter((row) => row.item_id !== id).concat(notes);
+  overlayPending();
+  emit();
+  return { item, rows: ratingsOf(id) };
+});
 
 /** Complète une œuvre déjà enregistrée (résumé traduit, pays, réalisateurs trouvés après coup…). */
 export const updateItem = serial(async (id, patch) => {
@@ -803,7 +904,7 @@ export const saveTmdbRows = serial(async (rows) => {
 //  sauvegarde, page « Importer ») ni un changement de numérotation.
 // ---------------------------------------------------------------------------
 // Pages où les écritures viennent d'un import (Netflix / Prime Video, sauvegarde)
-const QUIET_PAGES = /^#\/(importer|compte)(?:[/?]|$)/;
+const QUIET_PAGES = /^#\/(importer|compte|reglages\/donnees)(?:[/?]|$)/;
 let quietDepth = 0;
 
 /** Exécute `fn` sans célébration ni fil d'activité (écritures en lot). */
@@ -815,13 +916,13 @@ export async function quietly(fn) {
 /** État d'une œuvre avant une écriture (ou null si on ne doit rien signaler). */
 function beforeFinish(item) {
   if (!state.user || quietDepth > 0 || QUIET_PAGES.test(globalThis.location?.hash || '')) return null;
-  return ratingsOf(item.id);
+  return savedRatingsOf(item.id);
 }
 
 /** Après l'écriture : célébration et fil d'activité si quelque chose vient de se terminer. */
 function afterFinish(item, before) {
   if (!before) return;
-  const t = finishTransitions(item, before, ratingsOf(item.id));
+  const t = finishTransitions(item, before, savedRatingsOf(item.id)); // (les notes en attente compteront à leur envoi)
   if (!t.any) return;
   // (chargés à la demande : ces modules dépendent eux-mêmes de store.js)
   import('./activity.js').then(({ publishActivity }) => {
@@ -848,8 +949,11 @@ function ratingRemoved(item, season, previous) {
  */
 export const saveRating = serial(async (itemData, target, patch) => {
   try {
-    const done = await saveRatingNow(itemData, target, patch);
-    dropPending(done.item.id, target); // la note en attente (déjà comprise dans celle-ci) ne doit pas repasser par-dessus
+    // une note attend déjà d'être envoyée pour cette cible (autre onglet compris) : ce qu'elle contient part avec
+    const known = itemData.id ? state.items.get(itemData.id) : findItem(itemData.source, itemData.source_id);
+    const waiting = known && readOutbox().find((entry) => entry.key === targetKey(known.id, target?.season, target?.episode));
+    const done = await saveRatingNow(itemData, target, { ...(waiting?.patch || {}), ...patch });
+    if (waiting) dropPending(waiting); // (déjà comprise : elle ne doit pas repasser par-dessus)
     return done;
   } catch (error) {
     if (!isNetworkError(error)) throw error;
@@ -859,30 +963,50 @@ export const saveRating = serial(async (itemData, target, patch) => {
     return queueRating(known, target, patch);
   }
 });
+
+/** Valeurs d'une note prêtes pour la base : avis sans espaces autour, étoiles arrondies, pas de date future. */
+function cleanRating(patch) {
+  const clean = { ...patch };
+  if (typeof clean.comment === 'string') clean.comment = clean.comment.trim() || null;
+  // une note vaut 0,5 à 5 par demi-étoiles ; sans la migration V7 la colonne n'accepte que les entiers
+  if (clean.rating != null) clean.rating = state.v7 ? roundHalf(clean.rating) : Math.min(5, Math.max(1, Math.round(clean.rating)));
+  if (clean.watched_on && clean.watched_on > todayISO()) throw Object.assign(new Error('Une date de visionnage ne peut pas être dans le futur.'), { refused: true });
+  return clean;
+}
+
+/** Les notes d'une œuvre telles que la base les connaît (sans celles qui attendent sur l'appareil). */
+const savedRatingsOf = (itemId) => ratingsOf(itemId).map(savedRow).filter(Boolean);
+
+/**
+ * Seul ce qui change part dans la base (`patch`) : renvoyer la ligne entière, d'après la mémoire de cet appareil,
+ * effacerait l'avis ou la date écrits entre-temps sur un autre.
+ */
 async function saveRatingNow(itemData, target, patch) {
-  const item = await ensureItemNow(itemData);
+  const changes = cleanRating(patch);
+  let item = await ensureItemNow(itemData);
   const season = target?.season ?? null;
   const episode = target?.episode ?? null;
-  const current = getRating(item.id, season, episode);
+  const shown = getRating(item.id, season, episode); // (peut-être une note en attente)
+  const current = savedRow(shown);
   const before = beforeFinish(item);
-  const row = {
-    user_id: state.user.id,
-    item_id: item.id,
-    season,
-    episode,
-    rating: current?.rating ?? null,
-    comment: current?.comment ?? null,
-    watched_on: current ? current.watched_on : todayISO(), // 1re fois : aujourd'hui, sauf indication contraire
-    runtime: current?.runtime ?? null,
-    ...patch,
-  };
-  if (typeof row.comment === 'string') row.comment = row.comment.trim() || null;
-  // une note vaut 0,5 à 5 par demi-étoiles ; sans la migration V7 la colonne n'accepte que les entiers
-  if (row.rating != null) row.rating = state.v7 ? roundHalf(row.rating) : Math.min(5, Math.max(1, Math.round(row.rating)));
-  if (row.watched_on && row.watched_on > todayISO()) throw new Error('Une date de visionnage ne peut pas être dans le futur.');
-  const saved = check(await sb.from('ratings')
-    .upsert(row, { onConflict: 'user_id,item_id,season,episode' }).select().single());
-  state.ratings = state.ratings.filter((r) => r.id !== saved.id && r !== current).concat(saved);
+  const update = (where) => (Object.keys(changes).length ? where(sb.from('ratings').update(changes)).select() : where(sb.from('ratings').select('*')));
+  let saved = current ? check(await update((query) => query.eq('id', current.id)))[0] : null;
+  if (!saved) {
+    // première note (aujourd'hui, sauf indication contraire), ou note effacée ailleurs entre-temps (on la remet entière)
+    const details = current ? Object.fromEntries(['rating', 'comment', 'watched_on', 'runtime', ...(state.potes ? ['seen_with', 'seen_where'] : [])].map((key) => [key, current[key] ?? null]))
+      : { rating: null, comment: null, watched_on: todayISO(), runtime: null };
+    let created;
+    [item, created] = await writeOn(item, async (on) => check(await sb.from('ratings')
+      .upsert({ user_id: state.user.id, item_id: on.id, season, episode, ...details, ...changes }, { onConflict: 'user_id,item_id,season,episode', ignoreDuplicates: true }).select()));
+    // déjà notée sur un autre appareil : là aussi, seulement ce qui change
+    saved = created[0] || check(await update((query) => {
+      const mine = query.eq('user_id', state.user.id).eq('item_id', item.id);
+      const inSeason = season === null ? mine.is('season', null) : mine.eq('season', season);
+      return episode === null ? inSeason.is('episode', null) : inSeason.eq('episode', episode);
+    }))[0];
+    if (!saved) throw new Error('La note n’a pas pu être enregistrée. Réessaie.');
+  }
+  state.ratings = state.ratings.filter((r) => r.id !== saved.id && r !== shown).concat(saved);
 
   // Noter l'œuvre elle-même la retire de la liste « à voir ».
   let removedFromWatchlist = false;
@@ -915,11 +1039,27 @@ function readOutbox(uid = state.user?.id) {
   if (!uid) return [];
   try { const list = JSON.parse(localStorage.getItem(OUTBOX(uid)) || '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
 }
-function writeOutbox(list, uid = state.user?.id) {
-  if (!uid) return;
-  try { if (list.length) localStorage.setItem(OUTBOX(uid), JSON.stringify(list)); else localStorage.removeItem(OUTBOX(uid)); } catch { /* stockage plein */ }
+/**
+ * Change la file. Elle est relue juste avant d'écrire : un autre onglet a pu y ajouter ou en envoyer une note.
+ * Renvoie faux si l'appareil n'a plus de place (la file reste alors comme avant).
+ */
+function changeOutbox(change, uid = state.user?.id) {
+  if (!uid) return false;
+  const list = change(readOutbox(uid));
+  const write = () => { if (list.length) localStorage.setItem(OUTBOX(uid), JSON.stringify(list)); else localStorage.removeItem(OUTBOX(uid)); };
+  try { write(); } catch {
+    // plus de place : on vide ce qui se retélécharge tout seul, puis on réessaie une fois
+    try { makeRoom(); write(); } catch { return false; }
+  }
   globalThis.dispatchEvent?.(new CustomEvent('mc:pending', { detail: { count: list.length } }));
+  return true;
 }
+/** Efface les caches jetables du navigateur (textes et calendriers relus en ligne au besoin). */
+function makeRoom() {
+  for (const key of Object.keys(localStorage)) if (/^macinetheque:(memoire:|prochainement:|jikan|sorties)/.test(key)) localStorage.removeItem(key);
+}
+/** Retire une note de la file (sauf si elle a été changée entre-temps). */
+const dropPending = (done) => { if (readOutbox().some((entry) => entry.key === done.key)) changeOutbox((list) => list.filter((entry) => !(entry.key === done.key && entry.at === done.at))); };
 
 /** Nombre de notes données hors ligne, pas encore envoyées. */
 export const pendingCount = () => readOutbox().length;
@@ -961,12 +1101,8 @@ function overlayPending() {
   state.ratings = [...byKey.values()];
 }
 
-/** Retire de la file la note en attente de cette cible (envoyée autrement, ou supprimée). */
-function dropPending(itemId, target) {
-  const list = readOutbox();
-  const key = targetKey(itemId, target?.season ?? null, target?.episode ?? null);
-  if (list.some((entry) => entry.key === key)) writeOutbox(list.filter((entry) => entry.key !== key));
-}
+/** De quoi réenregistrer l'œuvre si elle est effacée ailleurs avant l'envoi (sans les longs textes, relus en ligne). */
+const workOf = (item) => Object.fromEntries(itemFields().filter((key) => item[key] != null && !['summary_fr', 'summary_original', 'seasons_meta', 'meta_at', 'refreshed_at'].includes(key)).map((key) => [key, item[key]]));
 
 /** Note donnée sans réseau : gardée sur l'appareil et affichée tout de suite. */
 function queueRating(item, target, patch) {
@@ -974,51 +1110,60 @@ function queueRating(item, target, patch) {
   const episode = target?.episode ?? null;
   const key = targetKey(item.id, season, episode);
   const current = getRating(item.id, season, episode);
-  const list = readOutbox();
-  const old = list.find((entry) => entry.key === key);
-  const merged = { ...(old?.patch || {}), ...patch };
+  const old = readOutbox().find((entry) => entry.key === key);
+  const merged = { ...(old?.patch || {}), ...cleanRating(patch) };
   if (!current && !old && merged.watched_on === undefined) merged.watched_on = todayISO(); // le jour où elle est donnée
-  if (merged.rating != null) merged.rating = state.v7 ? roundHalf(merged.rating) : Math.min(5, Math.max(1, Math.round(merged.rating)));
-  const entry = { key, itemId: item.id, season, episode, patch: merged, at: new Date().toISOString() };
-  writeOutbox([...list.filter((e) => e.key !== key), entry]);
+  const entry = { key, itemId: item.id, season, episode, patch: merged, at: new Date().toISOString(), work: workOf(item) };
+  if (!changeOutbox((list) => [...list.filter((e) => e.key !== key), entry])) {
+    throw new Error('Plus de place sur cet appareil : la note n’a pas pu être gardée hors ligne. Réessaie avec du réseau.');
+  }
   const row = pendingRow(entry, savedRow(current));
   state.ratings = state.ratings.filter((r) => r !== current).concat(row);
   emit();
   return { item, rating: row, removedFromWatchlist: false, offline: true };
 }
 
+/** L'œuvre d'une note en attente, même inconnue de cet onglet (ou effacée ailleurs : elle est alors réenregistrée). */
+async function workOfPending(entry) {
+  const known = state.items.get(entry.itemId);
+  if (known) return known;
+  const online = check(await sb.from('items').select('*').eq('id', entry.itemId).maybeSingle());
+  if (online) { state.items.set(online.id, online); return online; }
+  if (entry.work) return ensureItemNow(entry.work);
+  throw Object.assign(new Error('Cette œuvre a été retirée de ta collection.'), { refused: true });
+}
+
 /**
- * Envoie les notes en attente, dans l'ordre. S'arrête au premier échec réseau (le reste attend).
- * Renvoie { sent, left }.
+ * Envoie les notes en attente, dans l'ordre. Une note ne quitte la file que si elle est enregistrée, ou refusée pour
+ * de bon par la base. Sans réseau on s'arrête (le reste attend) ; une panne passagère laisse la note en attente.
+ * Renvoie { sent, left, refused } (refused : les raisons des refus).
  */
 export const flushPending = serial(async () => {
   const list = readOutbox();
-  if (!list.length || !state.user) return { sent: 0, left: 0 };
+  const refused = [];
   let sent = 0;
-  let rest = [...list];
-  for (const entry of list) {
-    const item = state.items.get(entry.itemId);
-    if (item) {
-      // la ligne en attente s'efface : saveRatingNow repart de la vraie note enregistrée (s'il y en a une)
-      const shown = getRating(entry.itemId, entry.season, entry.episode);
-      const base = shown?.pending ? savedRow(shown) : null;
-      if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== shown).concat(base || []);
-      try {
-        await saveRatingNow(item, { season: entry.season, episode: entry.episode }, entry.patch);
-        sent += 1;
-      } catch (error) {
-        if (isNetworkError(error)) { // toujours pas de réseau : on réessaiera
-          if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== base).concat(shown);
-          break;
-        }
-        console.warn('[Hors ligne] note refusée :', error.message); // refusée par la base : la note d'avant reste
+  let failures = 0;
+  for (const entry of state.user ? list : []) {
+    if (!readOutbox().some((e) => e.key === entry.key && e.at === entry.at)) continue; // un autre onglet vient de l'envoyer, ou de la changer
+    try {
+      await saveRatingNow(await workOfPending(entry), { season: entry.season, episode: entry.episode }, entry.patch);
+      sent += 1;
+      failures = 0;
+    } catch (error) {
+      if (!isRefusal(error)) {
+        failures += 1;
+        if (isNetworkError(error) || failures >= 3) break; // pas de réseau, ou base en panne : on réessaiera
+        continue;
       }
+      console.warn('[Hors ligne] note refusée :', error.message); // la note d'avant reste
+      refused.push(error.message);
+      const shown = getRating(entry.itemId, entry.season, entry.episode);
+      if (shown?.pending) state.ratings = state.ratings.filter((r) => r !== shown).concat(savedRow(shown) || []);
     }
-    rest = rest.filter((e) => e.key !== entry.key);
-    writeOutbox(rest);
+    dropPending(entry);
   }
-  emit();
-  return { sent, left: rest.length };
+  if (list.length) emit();
+  return { sent, left: pendingCount(), refused };
 });
 
 /** Supprime une note. L'œuvre est retirée de la base si plus rien ne s'y rattache. */
@@ -1027,7 +1172,8 @@ export const deleteRating = serial(async (itemId, season = null, episode = null)
   if (!current) return;
   const saved = savedRow(current); // (null : note donnée hors ligne, la base ne la connaît pas encore)
   if (saved) check(await sb.from('ratings').delete().eq('id', saved.id));
-  dropPending(itemId, { season, episode }); // sinon elle reviendrait au retour du réseau
+  const key = targetKey(itemId, season, episode);
+  if (readOutbox().some((entry) => entry.key === key)) changeOutbox((list) => list.filter((entry) => entry.key !== key)); // sinon elle reviendrait au retour du réseau
   ratingRemoved(state.items.get(itemId), season, saved);
   state.ratings = state.ratings.filter((row) => row !== current);
   await cleanupItem(itemId);
@@ -1079,6 +1225,11 @@ export const changeNumbering = serial(async (itemData, numbering, seasons, rows)
   ]);
   state.items.set(fresh.id, fresh);
   state.ratings = state.ratings.filter((row) => row.item_id !== item.id).concat(freshRows);
+  // les notes d'épisodes qui attendaient étaient dans `rows`, donc déjà converties : avec leur ancien numéro, elles iraient au mauvais endroit
+  if (readOutbox().some((entry) => entry.itemId === item.id)) {
+    changeOutbox((list) => list.filter((entry) => !(entry.itemId === item.id && entry.season != null)));
+    overlayPending();
+  }
   emit();
   return fresh;
 });
@@ -1149,13 +1300,15 @@ export const importViewings = serial(async (itemData, rows, { celebrate = false 
   return { item, added: fresh.length, addedEpisodes: fresh.filter((r) => r.episode != null).length, dated: dateOf.size };
 });
 
-export const addToWatchlist = serial(async (itemData) => {
+/** `addedAt` : date d'ajout à remettre (« Annuler », sauvegarde importée) ; sinon maintenant. */
+export const addToWatchlist = serial(async (itemData, { addedAt = null } = {}) => {
   did('a-voir');
-  const item = await ensureItemNow(itemData);
+  let item = await ensureItemNow(itemData);
   if (!state.watchlist.has(item.id)) {
-    const saved = check(await sb.from('watchlist')
-      .upsert({ user_id: state.user.id, item_id: item.id }, { onConflict: 'user_id,item_id', ignoreDuplicates: true })
-      .select());
+    let saved;
+    [item, saved] = await writeOn(item, async (on) => check(await sb.from('watchlist')
+      .upsert({ user_id: state.user.id, item_id: on.id, ...(addedAt && Date.parse(addedAt) <= Date.now() ? { added_at: addedAt } : {}) }, { onConflict: 'user_id,item_id', ignoreDuplicates: true })
+      .select()));
     state.watchlist.set(item.id, saved[0]?.added_at || new Date().toISOString());
   }
   emit();
@@ -1171,9 +1324,23 @@ async function removeFromWatchlistNow(itemId, { silent = false } = {}) {
 
 export const removeFromWatchlist = serial(removeFromWatchlistNow);
 
-/** Supprime une œuvre qui n'a plus ni note ni place dans la liste à voir. */
+/**
+ * Supprime une œuvre qui n'a plus ni note ni place dans la liste à voir.
+ * La base est relue juste avant : supprimer une œuvre efface aussi ses notes, et la mémoire de cet appareil peut
+ * dater d'avant une note donnée ailleurs (téléphone, autre onglet). Au moindre doute, l'œuvre reste.
+ */
 async function cleanupItem(itemId) {
-  if (state.watchlist.has(itemId) || state.ratings.some((row) => row.item_id === itemId)) return;
+  const used = () => state.watchlist.has(itemId) || state.ratings.some((row) => row.item_id === itemId);
+  if (used() || readOutbox().some((entry) => entry.itemId === itemId)) return;
+  const [notes, watch] = await Promise.all([
+    readPages(() => sb.from('ratings').select('*').eq('item_id', itemId).order('id')),
+    sb.from('watchlist').select('added_at').eq('item_id', itemId),
+  ]).catch((error) => [{ error }, {}]);
+  if (notes.error || watch.error) return;
+  // elle sert ailleurs : ce qui y a été fait apparaît ici aussi
+  if (notes.data.length) state.ratings = state.ratings.concat(notes.data);
+  if (watch.data.length) state.watchlist.set(itemId, watch.data[0].added_at);
+  if (used()) return;
   const { error } = await sb.from('items').delete().eq('id', itemId);
   if (!error) state.items.delete(itemId);
 }

@@ -12,7 +12,7 @@
 //    une règle claire (la plus récente par défaut) après une sauvegarde de sécurité.
 // ============================================================================
 import { sb } from './supabase.js';
-import { state, findSameWork, withKnownId, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings, readPages } from './store.js';
+import { state, findSameWork, withKnownId, updateItem, quietly, saveRating, importViewings, addToWatchlist, savePrefs, saveSettings, readPages } from './store.js';
 import { todayISO } from './utils.js';
 import { validRating } from './rating.js';
 import { makeIndex } from './identity.js';
@@ -34,10 +34,12 @@ const withoutOwner = (row) => Object.fromEntries(Object.entries(row).filter(([ke
 async function readLists() {
   if (!state.v4) return [];
   const { data: lists, error } = await sb.from('lists').select('id, name, description, emoji, visibility').eq('user_id', state.user.id);
-  if (error || !lists?.length) return [];
+  if (error) throw new Error(error.message); // (un fichier sans mes listes passerait pour une sauvegarde complète)
+  if (!lists?.length) return [];
   const byList = new Map();
   const all = await readPages(() => sb.from('list_items').select('list_id, source, source_id, type, title, year, poster_url, position, added_at')
     .in('list_id', lists.map((l) => l.id)).order('position').order('id'));
+  if (all.error) throw new Error(all.error.message);
   for (const row of all.data || []) {
     const { list_id, ...rest } = row;
     if (!byList.has(list_id)) byList.set(list_id, []);
@@ -280,6 +282,7 @@ export function planBackup(data, current = {}, { strategy = 'recent' } = {}) {
   const mineAt = new Map(ratings.map((r) => [targetKey(r.item_id, r.season, r.episode), r]));
   const ratedItems = new Set(ratings.map((r) => r.item_id));
   const numberingOf = (item) => item?.numbering || ORIGINAL;
+  const splitItems = new Set(ratings.filter((r) => r.season != null).map((r) => r.item_id)); // séries où j'ai des saisons ou épisodes notés
 
   const works = new Map(); // ancien identifiant → { o, local, rows: [] }
   const counts = { total: data.oeuvres.length, fresh: 0, known: 0 };
@@ -297,7 +300,11 @@ export function planBackup(data, current = {}, { strategy = 'recent' } = {}) {
     notes.total += 1;
     const { o, local } = w;
     // une série numérotée autrement dans mon compte : les numéros de saison / épisode ne correspondent pas
-    if (local && o.type === 'serie' && n.season != null && numberingOf(local) !== numberingOf(o)) { notes.skippedNumbering += 1; continue; }
+    if (local && o.type === 'serie' && n.season != null && numberingOf(local) !== numberingOf(o)) {
+      // (série sans numérotation choisie ni épisode noté chez moi, « à voir » par exemple : celle du fichier est prise)
+      if (local.numbering || splitItems.has(local.id)) { notes.skippedNumbering += 1; continue; }
+      w.adopt = true;
+    }
     const mine = local ? mineAt.get(targetKey(local.id, n.season, n.episode)) : null;
     if (!mine) { notes.fresh += 1; w.rows.push({ kind: 'fresh', n }); continue; }
     const result = mergeNote(mine, n, strategy);
@@ -319,7 +326,7 @@ export function planBackup(data, current = {}, { strategy = 'recent' } = {}) {
     watch.total += 1;
     const alreadySeen = w.o.type === 'film' && ((w.local && ratedItems.has(w.local.id)) || fileWorkHasNote.has(entry.item_id));
     if (alreadySeen || (w.local && watchlist.has(w.local.id))) watch.known += 1;
-    else { watch.fresh += 1; w.watch = true; }
+    else { watch.fresh += 1; w.watch = true; w.addedAt = entry.added_at || null; }
   }
 
   const listInfo = { total: data.listes.length, fresh: data.listes.filter((l) => !listNames.has(l.name)).length };
@@ -359,7 +366,8 @@ function itemData(o) {
  * Importer deux fois le même fichier ne change donc rien la seconde fois.
  * `onProgress(fait, total)` est appelée régulièrement. Renvoie le bilan.
  */
-export async function applyBackup(data, onProgress = () => {}, { strategy = 'recent' } = {}) {
+export const applyBackup = (...args) => quietly(() => applyBackupNow(...args)); // (ni célébration, ni « a noté » chez les amis)
+async function applyBackupNow(data, onProgress = () => {}, { strategy = 'recent' } = {}) {
   const result = { works: 0, added: 0, updated: 0, kept: 0, unchanged: 0, skippedNumbering: 0, watch: 0, lists: 0, badges: 0, errors: 0, safety: false, safetyFailed: false, strategy };
   const listNames = await currentListNames();
   let info = planBackup(data, { listNames }, { strategy });
@@ -390,12 +398,13 @@ export async function applyBackup(data, onProgress = () => {}, { strategy = 'rec
       const fresh = w.rows.filter((r) => r.kind === 'fresh').map(({ n }) => ({
         season: n.season, episode: n.episode, watched_on: n.watched_on, runtime: n.runtime, rating: n.rating, comment: n.comment, seen_with: n.seen_with, seen_where: n.seen_where,
       }));
+      if (w.adopt && state.v5) await updateItem(w.local.id, { numbering: w.o.numbering || ORIGINAL, seasons_meta: w.o.seasons_meta ?? w.local.seasons_meta ?? null, custom_episodes: w.o.custom_episodes ?? null, meta_at: new Date().toISOString() });
       if (fresh.length) result.added += (await importViewings(withKnownId(base), fresh)).added;
       for (const { n, merged } of w.rows.filter((r) => r.kind === 'update')) {
         await saveRating(withKnownId(base), { season: n.season, episode: n.episode }, merged);
         result.updated += 1;
       }
-      if (w.watch) { await addToWatchlist(withKnownId(base)); result.watch += 1; }
+      if (w.watch) { await addToWatchlist(withKnownId(base), { addedAt: w.addedAt }); result.watch += 1; }
       if (!w.local && findSameWork(w.o)) result.works += 1;
     } catch (error) {
       console.warn('[Sauvegarde] œuvre non importée :', w.o.title, error.message);

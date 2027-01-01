@@ -172,6 +172,17 @@ export async function currentSubscription() {
 }
 
 /**
+ * L'abonnement de cet appareil s'il est à CE compte, sinon null (celui d'un autre compte qui s'est
+ * connecté ici : la base ne montre que les miens). Sans réponse de la base : celui de l'appareil.
+ */
+export async function mySubscription() {
+  const sub = await currentSubscription();
+  if (!sub) return null;
+  const { data, error } = await sb.from('push_subscriptions').select('endpoint').eq('endpoint', sub.endpoint).maybeSingle();
+  return data || error ? sub : null;
+}
+
+/**
  * Active les notifications sur cet appareil : permission, abonnement, enregistrement.
  * Lève une erreur au message lisible en cas de refus ou de problème
  * (error.denied = vrai si l'autorisation a été refusée).
@@ -231,6 +242,23 @@ export async function disablePush() {
   if (!sub) return;
   await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
   await sub.unsubscribe().catch(() => {});
+}
+
+/**
+ * Bouton « Se déconnecter » : cet appareil ne reçoit plus les notifications du compte. À attendre AVANT
+ * signOut (il faut encore la session pour effacer la ligne), `ms` au plus. Renvoie la fin du travail, à
+ * appeler une fois déconnecté : si la déconnexion échoue, l'appareil garde son abonnement.
+ */
+export async function leavePush(ms = 3000) {
+  let sub = null;
+  if (pushSupport().api && Notification.permission === 'granted') {
+    const remove = async () => {
+      sub = await currentSubscription();
+      if (sub) await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+    };
+    await Promise.race([remove().catch(() => {}), new Promise((resolve) => setTimeout(resolve, ms))]);
+  }
+  return () => { sub?.unsubscribe().catch(() => {}); };
 }
 
 /**

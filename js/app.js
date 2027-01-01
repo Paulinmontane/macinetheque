@@ -3,7 +3,7 @@
 // ============================================================================
 import { h, icon, toast, navTrail } from './utils.js';
 import { sb, isConfigured, urlAuth } from './supabase.js';
-import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError } from './store.js';
+import { state, loadAll, loadFromDevice, forgetDevice, reset, trackEvent, logError, saveSettings } from './store.js';
 import { renderAuth, authMessage, rememberEmail, codeReset } from './views/auth.js';
 import { renderCollection } from './views/collection.js';
 import { notificationBell } from './views/notifications.js';
@@ -37,7 +37,29 @@ let loadingUser = null; // identifiant du compte en cours de chargement
 let justSignedIn = false; // connexion à l'instant (compteur « connexions » du jour)
 let shownFor = null; // identifiant du compte pour lequel cette page a déjà affiché le site
 let early = null; // { id, ready } : affichage depuis la copie de l'appareil lancé avant la réponse de Supabase
-const scrollMemory = new Map(); // position de défilement de chaque page-liste
+const scrollMemory = new Map(); // position de défilement de chaque page
+let settling = null; // remise en place en cours : { goal, stop } (voir settleAt)
+
+/**
+ * Remet la page à la hauteur `goal`. Une page encore courte (sa liste arrive) ne peut pas y aller tout de suite :
+ * on recommence pendant qu'elle grandit, 4 s au plus, et jamais après un geste de la personne.
+ */
+function settleAt(goal) {
+  window.scrollTo(0, goal);
+  if (window.scrollY >= goal - 2 || !view) return;
+  const gestures = ['touchstart', 'pointerdown', 'wheel', 'keydown'];
+  const watcher = new ResizeObserver(() => { window.scrollTo(0, goal); if (window.scrollY >= goal - 2) stop(); });
+  const end = setTimeout(stop, 4000);
+  function stop() {
+    watcher.disconnect();
+    clearTimeout(end);
+    for (const type of gestures) window.removeEventListener(type, stop);
+    settling = null;
+  }
+  settling = { goal, stop };
+  for (const type of gestures) window.addEventListener(type, stop, { passive: true });
+  watcher.observe(view);
+}
 
 const NAV = [
   { href: '#/', label: 'Collection', icon: 'grid', match: ['', 'collection'] },
@@ -111,7 +133,7 @@ function showLoadError(error) {
     h('p', { class: 'muted' }, `Détail technique : ${error.message}`),
     h('div', { class: 'auth__links' },
       h('button', { class: 'btn btn--primary', type: 'button', onClick: () => location.reload() }, 'Réessayer'),
-      h('button', { class: 'btn', type: 'button', onClick: () => sb.auth.signOut() }, 'Se déconnecter')))));
+      h('button', { class: 'btn', type: 'button', onClick: () => sb.auth.signOut({ scope: 'local' }) }, 'Se déconnecter')))));
 }
 
 // ---------------------------------------------------------------------------
@@ -175,9 +197,11 @@ function route({ keepScroll = false } = {}) {
   // page d'avant / page actuelle (liens « retour » des pages secondaires, js/ui/cards.js backLink)
   const shownNow = location.hash.startsWith('#/') ? location.hash : '#/';
   if (shownNow !== navTrail.current) { navTrail.prev = navTrail.current; navTrail.current = shownNow; }
-  const y = window.scrollY;
+  const y = settling ? settling.goal : window.scrollY;
+  settling?.stop();
   if (shownHash !== null) scrollMemory.set(shownHash, y);
   shownHash = null;
+  const returning = typeof history.state?.mcIdx === 'number'; // entrée d'historique déjà vue (numérotée par transitions.js) : on y revient
   // la page quittée range d'abord ses affaires (le profil d'un ami y note sa position de défilement)…
   leaveView?.();
   leaveView = null;
@@ -258,11 +282,11 @@ function route({ keepScroll = false } = {}) {
     target = lazy(() => import('./views/item.js'), (m) => m.renderItem(view, { source: parts[1], id: parts[2], focusRating: new URLSearchParams(query).has('noter'), reco: new URLSearchParams(query).get('reco') }));
   } else target = { load: null, run: () => renderCollection(view, { query }) };
 
-  // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut.
+  // Les listes retrouvent leur position ; une fiche s'ouvre toujours en haut, sauf quand on y revient (bouton ou geste « retour »).
   const isList = page !== 'oeuvre' && page !== 'personne' && !(page === 'profil' && parts[2] === 'oeuvre');
   const here = location.hash;
   const finish = () => {
-    window.scrollTo(0, keepScroll ? y : isList ? scrollMemory.get(here) || 0 : 0);
+    settleAt(keepScroll ? y : isList || returning ? scrollMemory.get(here) || 0 : 0);
     shownHash = here;
     transitions?.afterRoute(plan); // nouvelle page dessinée et à sa place : la transition peut jouer
     window.dispatchEvent(new CustomEvent('mc:page', { detail: { redraw: keepScroll } })); // astuces (V8, js/tips.js)
@@ -466,6 +490,14 @@ async function bootFromDevice(user) {
  * même sur tous les appareils). Sans thème en ligne, on garde celui de cet appareil.
  */
 function applyRemoteTheme() {
+  // choisie ici pendant une coupure : plus récente que celle du compte, on l'envoie maintenant (js/views/appearance.js)
+  let waiting = null;
+  try { waiting = JSON.parse(localStorage.getItem(window.MCTheme.WAITING_KEY)); } catch { /* rien en attente */ }
+  if (waiting?.theme && waiting.user === state.user?.id && state.v3) {
+    window.MCTheme.set(window.MCTheme.normalize(waiting.theme));
+    saveSettings(waiting.theme).then(() => localStorage.removeItem(window.MCTheme.WAITING_KEY)).catch(() => {}); // (raté : à la prochaine ouverture)
+    return;
+  }
   const remote = state.settings?.theme;
   if (remote && remote.preset) {
     const current = window.MCTheme.get();

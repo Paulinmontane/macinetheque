@@ -132,11 +132,13 @@ async function openAddSheet(item) {
     const [all, contained] = await Promise.all([fetchLists(), listIdsContaining(item.source, item.source_id)]);
     const lists = all.filter((list) => list.mine); // (la liste d'un ami se lit seulement : la base refuserait l'ajout)
     const input = h('input', { class: 'input', type: 'text', maxlength: 80, placeholder: 'Nouvelle liste…', 'aria-label': 'Nom de la nouvelle liste' });
-    const create = h('form', { class: 'social__row', novalidate: true }, input, h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus', 16), 'Créer'));
+    const send = h('button', { class: 'btn btn--primary', type: 'submit' }, icon('plus', 16), 'Créer');
+    const create = h('form', { class: 'social__row', novalidate: true }, input, send);
     create.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!input.value.trim()) return;
-      try { const list = await createList({ name: input.value }); await add(list, create.querySelector('button')); } catch (error) { toast(`Impossible de créer la liste : ${error.message}`, 'error'); }
+      if (send.disabled || !input.value.trim()) return; // (double appui : une seule liste)
+      send.disabled = true;
+      try { const list = await createList({ name: input.value }); await add(list, send); } catch (error) { send.disabled = false; toast(`Impossible de créer la liste : ${error.message}`, 'error'); }
     });
     box.replaceChildren(
       ...(lists.length ? [h('ul', { class: 'picker__list' }, lists.map((list) => {
@@ -329,7 +331,7 @@ export function renderList(root, listId) {
       const remove = h('button', { class: 'icon-btn lrow__remove', type: 'button', 'aria-label': `Retirer ${item.title} de la liste`, title: 'Retirer' }, icon('close', 18));
       remove.addEventListener('click', async () => {
         remove.disabled = true;
-        try { await removeFromList(item.id); node.remove(); positions.delete(item.id); syncEmpty(); toast(`« ${item.title} » retiré de la liste`); } catch (error) { remove.disabled = false; toast(`Impossible de retirer : ${error.message}`, 'error'); }
+        try { await removeFromList(item.id); node.remove(); positions.delete(item.id); syncCount(); toast(`« ${item.title} » retiré de la liste`); } catch (error) { remove.disabled = false; toast(`Impossible de retirer : ${error.message}`, 'error'); }
       });
       const node = h('li', { class: 'lrow', dataset: { id: String(item.id) } },
         handle,
@@ -344,15 +346,20 @@ export function renderList(root, listId) {
     const empty = h('p', { class: 'muted lrows__empty' }, list.mine
       ? 'Cette liste est vide. Ajoute des films et des séries avec le bouton « Ajouter à une liste » sur leur fiche, dans les résultats de recherche ou dans « Pour toi ».'
       : 'Cette liste est vide pour le moment.');
-    const syncEmpty = () => { empty.hidden = rowsBox.children.length > 0; };
-    syncEmpty();
     if (list.mine) cleanupDrag = enableDrag(rowsBox, positions, (message) => { toast(message, 'error'); load(); });
 
     const n = list.items.length;
     const names = list.members.map((m) => m.pseudo);
-    const sub = list.mine
-      ? `${n} œuvre${n > 1 ? 's' : ''} · ${names.length ? `partagée avec ${names.join(', ')}` : 'privée'}`
-      : `Liste de ${list.owner}. Tu peux seulement la lire et ajouter à ton « À voir ».`;
+    const sub = h('p', { class: 'page-sub' });
+    /** Sous-titre et message « liste vide », à jour après « Retirer ». */
+    const syncCount = () => {
+      const left = rowsBox.children.length;
+      empty.hidden = left > 0;
+      sub.textContent = list.mine
+        ? `${left} œuvre${left > 1 ? 's' : ''} · ${names.length ? `partagée avec ${names.join(', ')}` : 'privée'}`
+        : `Liste de ${list.owner}. Tu peux seulement la lire et ajouter à ton « À voir ».`;
+    };
+    syncCount();
 
     // -------- propriétaire : partager, renommer, supprimer (double confirmation)
     const ownerTools = () => h('div', { class: 'lists__tools' },
@@ -375,7 +382,7 @@ export function renderList(root, listId) {
       h('header', { class: 'page-head' },
         h('h1', { class: 'page-title' }, listTitle(list)),
         ...(list.description ? [h('p', { class: 'page-sub' }, list.description)] : []),
-        h('p', { class: 'page-sub' }, sub)),
+        sub),
       h('section', { class: 'panel' },
         ...(list.mine && n > 1 ? [h('p', { class: 'panel__sub lrows__help' }, 'Glisse la poignée ⋮⋮ (au doigt ou à la souris) pour changer l’ordre.')] : []),
         rowsBox, empty),

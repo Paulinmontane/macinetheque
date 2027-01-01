@@ -20,6 +20,7 @@ export function startGestures() {
   if (started) return;
   started = true;
   watchSheets();
+  watchKeyboard();
   document.addEventListener('click', onClick);
   if (isTouch()) startLongPress();
 }
@@ -44,8 +45,9 @@ function onClick(event) {
 //  Panneaux
 // ---------------------------------------------------------------------------
 const sheetQuery = window.matchMedia ? window.matchMedia('(max-width: 559px)') : { matches: true };
-const sheets = new Map(); // fenêtre (.modal) → { panel, id, … }
+const sheets = new Map(); // fenêtre (.modal, ou plein écran : backCloses) → { modal, id, … }
 let sheetCount = 0;
+let leaving = -Infinity; // heure du dernier recul demandé pour une fenêtre fermée, tant que son « popstate » n'est pas arrivé
 
 function watchSheets() {
   new MutationObserver((records) => {
@@ -54,30 +56,57 @@ function watchSheets() {
       for (const node of record.removedNodes) if (node.nodeType === 1 && sheets.has(node)) closed(sheets.get(node));
     }
   }).observe(document.body, { childList: true });
-  // geste ou bouton « retour » du téléphone pendant qu'un panneau est ouvert : on le ferme (la page ne change pas)
-  window.addEventListener('popstate', () => {
-    for (const entry of sheets.values()) {
-      if (entry.closing || history.state?.mcSheet === entry.id) continue;
-      entry.leftHistory = true;
-      dismiss(entry);
-    }
-    // retour sur l'entrée d'un panneau déjà refermé (on avait quitté la page depuis le panneau) :
-    // elle ne sert plus, on la saute (sinon un « retour » de plus ne ferait rien)
-    const id = history.state?.mcSheet;
-    if (id && ![...sheets.values()].some((entry) => entry.id === id && !entry.closing)) history.back();
-  });
+}
+// geste ou bouton « retour » du téléphone pendant qu'une fenêtre est ouverte : on la ferme (la page ne change pas)
+window.addEventListener('popstate', () => {
+  leaving = -Infinity;
+  for (const entry of sheets.values()) {
+    if (entry.closing || entry.waiting || history.state?.mcSheet === entry.id) continue;
+    entry.leftHistory = true;
+    dismiss(entry);
+  }
+  // retour sur l'entrée d'une fenêtre déjà refermée (on avait quitté la page depuis elle) :
+  // elle ne sert plus, on la saute (sinon un « retour » de plus ne ferait rien)
+  const id = history.state?.mcSheet;
+  if (id && ![...sheets.values()].some((entry) => entry.id === id && !entry.closing)) { stepBack(); return; }
+  for (const entry of sheets.values()) if (entry.waiting && !entry.closing) pushEntry(entry);
+});
+function stepBack() { leaving = performance.now(); history.back(); }
+
+/** Une entrée d'historique par fenêtre : c'est elle que le retour du téléphone retire. */
+function pushEntry(entry) {
+  // une autre fenêtre vient de se fermer : son recul, encore en route, emporterait aussi cette entrée → on l'attend
+  entry.waiting = performance.now() - leaving < 1500;
+  if (entry.waiting) return;
+  try { history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state : {}), mcIdx: historyIndex(), mcSheet: entry.id }, ''); entry.pushed = true; } catch { entry.pushed = false; }
+}
+const newId = () => { sheetCount += 1; return `p${Date.now().toString(36)}${sheetCount}`; };
+
+/**
+ * Fenêtre plein écran qui n'est pas un panneau (récap, choix pour un ami, explication des notifications) :
+ * le retour du téléphone la ferme aussi. `close` = sa fermeture ; renvoie la fonction à appeler quand elle se ferme.
+ */
+export function backCloses(node, close) {
+  const entry = { modal: node, id: newId(), close, closing: false, opener: lastInPage };
+  sheets.set(node, entry);
+  node.addEventListener('click', (event) => onSheetLink(entry, event), true);
+  pushEntry(entry);
+  // (un instant après, comme pour un panneau : si la fermeture vient d'un changement de page, on ne recule pas)
+  return () => queueMicrotask(() => { closing(entry); sheets.delete(node); });
 }
 
 function enhance(modal) {
   const panel = modal.querySelector(':scope > .modal__panel');
   if (!panel || sheets.has(modal)) return;
-  sheetCount += 1;
-  const entry = { modal, panel, id: `p${Date.now().toString(36)}${sheetCount}`, closing: false, visible: false };
+  const entry = { modal, panel, id: newId(), closing: false, visible: false, opener: lastInPage };
   sheets.set(modal, entry);
   panel.prepend(h('div', { class: 'sheet__grab', 'aria-hidden': 'true' }));
   modal.classList.add('is-sheet');
-  // une entrée d'historique : le retour du téléphone fermera ce panneau
-  try { history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state : {}), mcIdx: historyIndex(), mcSheet: entry.id }, ''); entry.pushed = true; } catch { entry.pushed = false; }
+  modal.addEventListener('click', (event) => onSheetLink(entry, event), true);
+  // deux touchers rapprochés sur une carte : le 2e tombe sur le voile à peine arrivé, il ne doit pas refermer la fenêtre
+  const born = performance.now();
+  modal.addEventListener('click', (event) => { if (event.target === modal && event.isTrusted && performance.now() - born < 350) event.stopImmediatePropagation(); }, true);
+  pushEntry(entry);
   // le panneau se ferme (bouton, voile, Échap…) dès que sa classe « is-visible » disparaît
   entry.watch = new MutationObserver(() => {
     if (modal.classList.contains('is-visible')) entry.visible = true;
@@ -93,13 +122,23 @@ function enhance(modal) {
   panel.addEventListener('touchcancel', (event) => onSheetTouchEnd(entry, event), { passive: true });
 }
 
+/** Lien du site touché dans la fenêtre : la page suivante la remplace. Reculer dans l'historique déferait ce changement de page. */
+function onSheetLink(entry, event) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // (nouvel onglet : on reste ici)
+  const link = event.target.closest?.('a[href^="#/"]');
+  if (link && link.getAttribute('href') !== location.hash) entry.leftHistory = true;
+}
+
 /** Le panneau commence à se fermer : on retire son entrée d'historique (si on y est encore). */
 function closing(entry) {
   if (entry.closing) return;
   entry.closing = true;
+  // au clavier : on repart du bouton qui avait ouvert la fenêtre
+  const focused = document.activeElement;
+  if (lastKey && entry.opener?.isConnected && (!focused || focused === document.body || entry.modal.contains(focused))) entry.opener.focus({ preventScroll: true });
   if (entry.pushed && !entry.leftHistory && history.state?.mcSheet === entry.id) {
     entry.leftHistory = true;
-    history.back();
+    stepBack();
   }
 }
 function closed(entry) {
@@ -110,11 +149,29 @@ function closed(entry) {
 
 /** Ferme un panneau comme si l'on touchait le voile autour (chaque fenêtre sait se fermer ainsi), sinon par Échap. */
 function dismiss(entry) {
+  if (entry.close) { entry.close(); return; }
   if (entry.closing && !entry.modal.classList.contains('is-visible')) return;
   entry.modal.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   setTimeout(() => {
     if (entry.modal.isConnected && entry.modal.classList.contains('is-visible')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }, 60);
+}
+
+// -- clavier (ordinateur) : la touche Tab reste dans la fenêtre ouverte, pas dans la page cachée derrière
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+let lastKey = ''; // dernière touche ('' dès qu'on se sert du doigt ou de la souris)
+let lastInPage = null; // dernier élément choisi dans la page (le bouton qui a ouvert la fenêtre)
+function watchKeyboard() {
+  document.addEventListener('keydown', (event) => { lastKey = event.key === 'Tab' && event.shiftKey ? 'ShiftTab' : event.key; }, true);
+  document.addEventListener('pointerdown', () => { lastKey = ''; }, true);
+  document.addEventListener('focusin', (event) => {
+    if (!event.target.closest?.('#app')) return;
+    const top = [...sheets.values()].filter((entry) => !entry.closing).pop();
+    if (!top) { lastInPage = event.target; return; }
+    if (!/Tab$/.test(lastKey) || document.querySelector('.confirm.is-visible')) return;
+    const inside = [...top.modal.querySelectorAll(FOCUSABLE)].filter((node) => node.getClientRects().length);
+    (lastKey === 'Tab' ? inside[0] : inside[inside.length - 1])?.focus();
+  });
 }
 
 // -- glisser le panneau

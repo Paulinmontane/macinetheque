@@ -14,7 +14,7 @@
 //  Les chiffres restent volontairement peu précis (visites par jour, nombre
 //  de notes) : jamais le détail de ce que chacun regarde ou note.
 // ============================================================================
-import { h, icon, formatNumber, formatDate, toast } from '../utils.js';
+import { h, icon, formatNumber, formatDate, shiftDate, toast } from '../utils.js';
 import { sb } from '../supabase.js';
 import { authMessage } from './auth.js';
 import { captchaBox } from '../ui/captcha.js';
@@ -102,7 +102,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       h('h1', { class: 'auth__title' }, 'Administration'), h('p', { class: 'auth__sub' }, text),
       h('div', { class: 'auth__links' },
         ...(standalone ? [h('a', { class: 'link', href: './' }, 'Retour au site')] : []),
-        ...(withLogout ? [h('button', { class: 'link', type: 'button', onClick: async () => { await sb.auth.signOut(); loginScreen(); } }, 'Changer de compte')] : [])))));
+        ...(withLogout ? [h('button', { class: 'link', type: 'button', onClick: async () => { await sb.auth.signOut({ scope: 'local' }); loginScreen(); } }, 'Changer de compte')] : [])))));
   }
 
   function shell() {
@@ -111,7 +111,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
       h('div', { class: 'admin__head-actions' }, status,
         h('button', { class: 'btn btn--small', type: 'button', onClick: () => refresh(true) }, icon('refresh', 15), 'Rafraîchir'),
         ...(standalone ? [h('a', { class: 'btn btn--small', href: './' }, icon('back', 15), 'Le site'),
-          h('button', { class: 'btn btn--small', type: 'button', onClick: async () => { await sb.auth.signOut(); loginScreen(); } }, 'Se déconnecter')] : [])));
+          h('button', { class: 'btn btn--small', type: 'button', onClick: async () => { await sb.auth.signOut({ scope: 'local' }); loginScreen(); } }, 'Se déconnecter')] : [])));
     root.replaceChildren(...(standalone ? [h('div', { class: 'admin__page' }, head, tabs, body)] : [backLink('#/reglages', 'Réglages'), head, tabs, body])); // V7 : retour vers Moi → Réglages
   }
 
@@ -170,7 +170,7 @@ export function renderAdmin(root, { standalone = false } = {}) {
   function dashboard() {
     const o = data.o;
     const byDay = new Map(data.daily.map((d) => [d.jour, d]));
-    const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10));
+    const days = Array.from({ length: 30 }, (_, i) => shiftDate(today(), i - 29)); // jours de Paris, comme dans la base
     const bad = data.health.filter((c) => c.statut !== 'ok');
     const recent = [...data.users].filter((u) => u.derniere_visite).sort((a, b) => b.derniere_visite.localeCompare(a.derniere_visite)).slice(0, 8);
     const newcomers = [...data.users].sort((a, b) => b.inscrit_le.localeCompare(a.inscrit_le)).slice(0, 5);
