@@ -1,6 +1,6 @@
 // Relecture de décembre 2026, « notes et avis » : rien ne se perd entre deux appareils, deux onglets ou hors ligne.
 // Contre la pile Supabase LOCALE de test, dans un vrai navigateur.
-//   KEYS_FILE=<dossier de la pile>/keys.env node tests/revue/donnees.test.mjs   (ONLY=1,2… pour une partie, ENGINE=webkit)
+//   KEYS_FILE=<dossier de la pile>/keys.env node tests/revue/donnees.test.mjs   (ONLY=1,2… pour une partie, ENGINE=webkit DEVICE="iPhone 17 Pro" SCHEME=light)
 import { account, addItem, addNote, notes, toWatch, rest, pw, device, tab, second, login, go, inStore, save, shown, waiting, bar, onWrite, reply, same, check, done, parts, casaItem, CASA, NETFLIX, tvmaze } from './donnees.lib.mjs';
 
 const brief = (rows) => rows.map((r) => [r.season, r.episode, r.rating, r.comment]);

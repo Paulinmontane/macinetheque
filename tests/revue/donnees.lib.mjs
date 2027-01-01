@@ -61,7 +61,7 @@ async function fakeTvmaze(page) {
 
 /** Un « appareil » : un navigateur à part (ses propres données gardées). */
 export async function device(b, more = {}) {
-  const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris', ...more });
+  const ctx = await b.newContext({ ...(process.env.DEVICE ? pw.devices[process.env.DEVICE] : { viewport: { width: 1280, height: 900 } }), colorScheme: process.env.SCHEME || 'dark', serviceWorkers: 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris', ...more });
   await ctx.addInitScript(() => { try { localStorage.setItem('macinetheque:sans-guide', '1'); } catch { /* indisponible */ } });
   return ctx;
 }
