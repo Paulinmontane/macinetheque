@@ -13,6 +13,7 @@ import { h, svg } from '../utils.js';
 import { vanish, liteMotion } from './motion.js';
 import { logo } from './logo.js';
 import { formatRating, splitRating } from '../rating.js';
+import { friendsLine } from './friendsline.js';
 import { playAdded, startAdded } from './added.js';
 import { findItem, removeFromWatchlist } from '../store.js';
 
@@ -20,6 +21,7 @@ const STAR_PATH = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.
 const FADE_MS = 250; // durée du fondu d'apparition / de disparition
 const HOLD_MS = 1200; // temps d'affichage d'une note enregistrée
 const HOLD_SHORT_MS = 800; // … et d'une action secondaire (liste à voir, refus…)
+const FRIENDS_HOLD_MS = 3500; // … quand les notes des amis s'affichent aussi (V9)
 
 let current = null; // écran affiché en ce moment : { node, timer, onKey }
 
@@ -74,11 +76,13 @@ export function mark(kind = 'ok') {
  *   from   : bouton ou étoiles touchés (une coche s'y dessine)
  *   poster : affiche qui file vers l'onglet `to` ('collection' | 'avoir')
  *   onUndo : bouton « Annuler » dans le bandeau
+ *   work   : l'œuvre (entière) qu'on vient de noter → notes des amis (V9, js/ui/friendsline.js)
  *   started : coche et affiche déjà parties au toucher (startAdded, js/ui/added.js) : seulement le bandeau
  * Le grand écran ci-dessous reste au choix (Réglages > Appli et animations > Après un ajout).
  */
-export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false, from = null, poster = null, to = null, onUndo = null, started = null } = {}) {
-  if (playAdded({ label, title: [title, detail].filter(Boolean).join(' · '), rating, from, poster, to, onUndo, started })) return;
+export function showSaved({ label = 'Note enregistrée', title = '', detail = '', rating = null, short = false, from = null, poster = null, to = null, onUndo = null, started = null, work = null } = {}) {
+  const friends = work ? friendsLine(work) : null; // V9 : notes des amis, après la mienne
+  if (playAdded({ label, title: [title, detail].filter(Boolean).join(' · '), rating, from, poster, to, onUndo, started, friends })) return;
   const stars = rating
     ? h('div', { class: 'confirm__stars', role: 'img', 'aria-label': `${formatRating(rating)} sur 5` },
       [1, 2, 3, 4, 5].map((n) => {
@@ -101,6 +105,13 @@ export function showSaved({ label = 'Note enregistrée', title = '', detail = ''
       stars));
   node.addEventListener('click', () => close()); // un appui n'importe où ferme l'écran
   open(node, { hold: short ? HOLD_SHORT_MS : HOLD_MS });
+  // grand écran : la ligne « Tes amis » s'ajoute sous les étoiles, et l'écran reste un peu plus longtemps
+  friends?.then((line) => {
+    if (!line || current?.node !== node) return;
+    node.querySelector('.confirm__box').append(line);
+    clearTimeout(current.timer);
+    current.timer = setTimeout(() => close(), FRIENDS_HOLD_MS);
+  });
 }
 
 /** Affiche de la carte (ou de la case) où se trouve le bouton touché. */
