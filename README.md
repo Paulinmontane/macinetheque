@@ -575,7 +575,9 @@ La version 8 arrive en plusieurs missions. Le site marche à chaque étape, mêm
 
 `supabase/migration_v8_vie_privee.sql`, à coller **après** `migration_v8_potes.sql` (rejouable, rien d'effacé). Chacun ne lit plus que son propre profil et passe par les fonctions du site pour voir ce que ses amis partagent ; une note cachée reste cachée dans le fil ; un ami retiré quitte aussi tes défis.
 
-> **État au 25/12/2026** : tous les SQL de la V8 (notifications, potes, visite, vie privée) sont collés en prod, et les fonctions `send-notifications` et `health-check` sont à jour. Une copie de la base d'avant la V8 est gardée (`avant_v8`, voir [`supabase/sauvegarde/RETOUR.md`](supabase/sauvegarde/RETOUR.md)).
+**Suite (janvier 2027)** : `supabase/migration_v8_revue.sql`, à coller **après** (rejouable). Un compte supprimé disparaît aussi des notifications des autres ; un ami retiré quitte les listes partagées, les défis et les soirées à venir ; un compte suspendu ou bloqué n'apparaît plus dans les défis, commentaires et soirées ; un ami est **invité** à un défi (il rejoint lui-même) ; pas plus de 60 notifications par jour venant d'une même personne. Test : `node tests/revue/base.test.mjs`.
+
+> **État au 02/01/2027** : tous les SQL de la V8 (notifications, potes, visite, vie privée, revue) sont collés en prod, et les fonctions `send-notifications` et `health-check` sont à jour. Deux copies de la base sont gardées (`avant_v8` et `avant_revue`, voir [`supabase/sauvegarde/RETOUR.md`](supabase/sauvegarde/RETOUR.md)).
 
 ### 8.7 Tout glisse, rien ne saute (rien à coller)
 
